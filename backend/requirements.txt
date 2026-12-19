@@ -1,0 +1,5 @@
+# Phase 0: only what the connection check needs. Later phases add their own.
+sqlalchemy>=2.1,<2.2
+psycopg[binary]>=3.3,<4
+python-dotenv>=1.2,<2
+langchain-google-genai>=4.6,<5
