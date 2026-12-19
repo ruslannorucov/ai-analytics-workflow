@@ -52,11 +52,16 @@ def check_llm() -> bool:
         llm = ChatGoogleGenerativeAI(
             model=model,
             api_key=os.environ["GEMINI_API_KEY"],
-            max_output_tokens=20,
+            max_output_tokens=256,
             timeout=30,
         )
         reply = llm.invoke("Reply with exactly one word: ready")
-        print(f"[ OK ] llm: {model} replied {reply.text.strip()!r}")
+        text = reply.text.strip()
+        if not text:
+            print(f"[FAIL] llm: {model} returned an empty reply")
+            return False
+        tokens = (reply.usage_metadata or {}).get("total_tokens", "?")
+        print(f"[ OK ] llm: {model} replied {text!r} ({tokens} tokens)")
         return True
     except Exception as exc:
         print(f"[FAIL] llm: {type(exc).__name__}: {str(exc).splitlines()[0]}")
