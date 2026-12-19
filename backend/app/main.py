@@ -4,6 +4,8 @@ Run it from backend/:
     uvicorn app.main:app --reload
 
 then open http://127.0.0.1:8000/docs for the interactive API documentation.
+After `npm run build` in frontend/, http://127.0.0.1:8000 also serves the web
+interface, as in production (see app/web.py).
 """
 
 import logging
@@ -22,6 +24,7 @@ from app.workflow.runner import WorkflowRunner
 
 from .api import events, health, runs, workflow
 from .api.errors import register_error_handlers
+from .web import ApiPrefixMiddleware, mount_frontend
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +64,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(workflow.router)
     app.include_router(runs.router)
     app.include_router(events.router)
+    # One address for everything (Phase 7): /api/... reaches the routes above,
+    # every other path is the built web interface, when there is one.
+    app.add_middleware(ApiPrefixMiddleware)
+    mount_frontend(app)
     return app
 
 

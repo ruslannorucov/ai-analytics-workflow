@@ -1,0 +1,13 @@
+# Only what the image needs; never secrets or local data.
+.git
+.github
+docs
+data
+**/.env
+**/.env.*
+**/node_modules
+**/dist
+**/__pycache__
+**/.pytest_cache
+backend/tests
+*.md
