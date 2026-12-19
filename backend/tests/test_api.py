@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from app.api.deps import get_run_executor
 from app.config import load_settings
 from app.main import create_app
+from app.models.enums import RunStatus
 
 QUESTION = "[test] Analyze why customer delivery delays increased during the last three months."
 
@@ -148,3 +149,22 @@ def test_access_code_lets_the_owner_in_and_reading_stays_open(locked_client, exe
     assert locked_client.get(f"/runs/{run_id}").status_code == 200  # anyone can read and replay
     assert locked_client.get("/runs").status_code == 200
     assert locked_client.get("/workflow").status_code == 200
+
+
+def test_delete_run(client, repository):
+    run = repository.create_run(QUESTION, "test-model")
+    assert client.delete(f"/runs/{run.id}").status_code == 409  # still pending
+    repository.finish_run(run.id, RunStatus.FAILED, error="stopped in test")
+
+    assert client.delete(f"/runs/{run.id}").status_code == 204
+    assert client.get(f"/runs/{run.id}").status_code == 404
+    assert client.get(f"/runs/{run.id}/events").status_code == 404
+    assert str(run.id) not in [r["id"] for r in client.get("/runs", params={"limit": 100}).json()["items"]]
+    assert client.delete(f"/runs/{run.id}").status_code == 404
+
+
+def test_delete_needs_the_access_code(locked_client, repository):
+    run = repository.create_run(QUESTION, "test-model")
+    repository.finish_run(run.id, RunStatus.FAILED, error="stopped in test")
+    assert locked_client.delete(f"/runs/{run.id}").status_code == 401
+    assert locked_client.delete(f"/runs/{run.id}", headers={"X-Access-Code": "open-sesame-2026"}).status_code == 204

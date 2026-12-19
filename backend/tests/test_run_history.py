@@ -9,7 +9,7 @@ import uuid
 import pytest
 from sqlalchemy import text
 
-from app.history import RunHistoryError, RunNotFoundError
+from app.history import RunHistoryError, RunNotFoundError, RunStillActiveError
 from app.models.agent_outputs import OrchestratorOutput
 from app.models.enums import NodeId, RunStatus, StepStatus
 
@@ -117,3 +117,23 @@ def test_app_writer_role_is_limited(repository, sql):
     with pytest.raises(RunHistoryError, match="permission denied|must be owner"):
         with repository._transaction() as conn:
             conn.execute(text(sql))
+
+
+def test_hidden_run_leaves_the_history_but_still_counts(repository, run):
+    repository.start_run(run.id)
+    with pytest.raises(RunStillActiveError):
+        repository.hide_run(run.id)  # a run that is still working stays visible
+
+    step = repository.start_step(run.id, NodeId.ORCHESTRATOR)
+    repository.finish_step(step.id, StepStatus.COMPLETED, output=PLAN_OUTPUT, prompt_tokens=40, completion_tokens=2)
+    repository.finish_run(run.id, RunStatus.COMPLETED, final_result={"headline": "ok"})
+    tokens_before = repository.tokens_used_today()
+
+    repository.hide_run(run.id)
+    assert repository.get_run(run.id) is None
+    assert run.id not in [r.id for r in repository.list_runs(limit=100)]
+    assert repository.tokens_used_today() == tokens_before  # hiding does not refill the daily budget
+    with pytest.raises(RunNotFoundError):
+        repository.hide_run(run.id)  # already gone
+    with pytest.raises(RunNotFoundError):
+        repository.hide_run(uuid.uuid4())
