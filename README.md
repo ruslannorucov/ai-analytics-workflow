@@ -33,6 +33,7 @@ docs/       Architecture notes and diagrams
 - Phase 3: FastAPI backend skeleton. Settings, logging, `GET /health`, `GET /workflow`, `POST /runs`, `GET /runs`, `GET /runs/{id}`, structured agent output models and run history storage. See [docs/api.md](docs/api.md).
 - Phase 4: LangGraph agents. Orchestrator, SQL & Data Analysis (with human approval of the SQL) and Insight agents, Pandas metrics, budget guard, run history events. See [docs/agents.md](docs/agents.md).
 - Phase 5: live events. `POST /runs` runs the agents in the background, `GET /runs/{id}/events` streams every event over SSE (live, replay, reconnect), `POST /runs/{id}/approval` answers the SQL approval. See [docs/live-events.md](docs/live-events.md).
+- Phase 6: web interface. A chat for the question and the answer, a React Flow workflow of the agents driven only by real SSE events, SQL approval in the chat, a report panel, run history with replay, light and dark mode. See [docs/frontend.md](docs/frontend.md).
 
 ## Configuration
 
@@ -87,3 +88,14 @@ python scripts/run_question.py "Analyze why customer delivery delays increased d
 
 The run pauses to show you the generated SQL; approve it, reject it, or type
 feedback. Details in [docs/agents.md](docs/agents.md).
+
+## Run the web interface
+
+With the API running (above), from `frontend/` (Node.js LTS):
+
+```
+npm install
+npm run dev
+```
+
+Then open http://localhost:5173. Details in [docs/frontend.md](docs/frontend.md).

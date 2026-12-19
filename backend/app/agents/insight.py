@@ -42,6 +42,8 @@ Rules:
   row counts, in limitations.
 - headline: one sentence that answers the question. answer: 2-4 short paragraphs
   in plain business English. recommendations: concrete actions.
+- follow_up_questions: up to 3 short questions (under 80 characters) a business
+  user could ask next to go deeper, answerable from the same approved data.
 """
 
 
