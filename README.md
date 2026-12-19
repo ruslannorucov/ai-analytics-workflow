@@ -32,6 +32,7 @@ docs/       Architecture notes and diagrams
 - Phase 2: Data Source Layer. `DataSource` interface, PostgreSQL implementation and SQL guard. See [docs/data-source-layer.md](docs/data-source-layer.md).
 - Phase 3: FastAPI backend skeleton. Settings, logging, `GET /health`, `GET /workflow`, `POST /runs`, `GET /runs`, `GET /runs/{id}`, structured agent output models and run history storage. See [docs/api.md](docs/api.md).
 - Phase 4: LangGraph agents. Orchestrator, SQL & Data Analysis (with human approval of the SQL) and Insight agents, Pandas metrics, budget guard, run history events. See [docs/agents.md](docs/agents.md).
+- Phase 5: live events. `POST /runs` runs the agents in the background, `GET /runs/{id}/events` streams every event over SSE (live, replay, reconnect), `POST /runs/{id}/approval` answers the SQL approval. See [docs/live-events.md](docs/live-events.md).
 
 ## Configuration
 

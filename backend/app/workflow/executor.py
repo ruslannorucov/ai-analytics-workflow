@@ -1,0 +1,60 @@
+"""RunExecutor: runs workflows in background threads, so HTTP requests return at once.
+
+A run takes 10 s to minutes (LLM calls, SQL) and may wait hours for a human. An
+HTTP request must not wait that long, so the API hands the work to this executor
+and answers immediately; the browser follows the run through its SSE events.
+
+    POST /runs                 -> executor.start(run_id)            -> runner.start()        in a worker
+    POST /runs/{id}/approval   -> executor.submit_decision(...)
+                                    runner.accept_decision()  now, in the request (fast checks, 409 on error)
+                                    runner.continue_run()     later, in a worker
+
+The pool has MAX_CONCURRENT_RUNS worker threads. More runs wait in its queue with
+status "pending" until a worker is free; that also caps LLM spending per moment.
+A paused run holds no thread: graph.invoke() returns at the interrupt.
+
+Threads, not asyncio: the agents, the LLM client and the database code are
+synchronous, and a thread per active run is simple and enough for an MVP.
+"""
+
+import logging
+from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
+from uuid import UUID
+
+from app.agents import ApprovalDecision
+
+from .runner import RunOutcome, WorkflowRunner
+
+logger = logging.getLogger(__name__)
+
+
+class RunExecutor:
+    def __init__(self, runner: WorkflowRunner, max_workers: int):
+        self.runner = runner
+        self._pool = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="workflow-run")
+
+    def start(self, run_id: UUID) -> Future:
+        """Queue a pending run."""
+        return self._pool.submit(self._execute, self.runner.start, run_id)
+
+    def submit_decision(self, run_id: UUID, decision: ApprovalDecision) -> Future:
+        """Accept a reviewer's decision now (raises RunNotResumableError) and continue the run in the background."""
+        self.runner.accept_decision(run_id, decision)
+        return self._pool.submit(self._execute, self.runner.continue_run, run_id)
+
+    def shutdown(self) -> None:
+        """Stop taking work. Queued runs are dropped (the next start marks them failed);
+        a run that is executing finishes its current node before the process exits."""
+        self._pool.shutdown(wait=False, cancel_futures=True)
+
+    @staticmethod
+    def _execute(step: Callable[[UUID], RunOutcome], run_id: UUID) -> RunOutcome | None:
+        # Nobody waits for this result: log failures here, or they would vanish with the thread.
+        try:
+            outcome = step(run_id)
+        except Exception:
+            logger.exception("Run %s: %s failed", run_id, step.__name__)
+            return None
+        logger.info("Run %s: %s -> %s", run_id, step.__name__, outcome.status.value)
+        return outcome

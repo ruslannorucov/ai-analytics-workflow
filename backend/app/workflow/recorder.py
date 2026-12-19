@@ -11,7 +11,7 @@ import logging
 from typing import Any, Literal
 from uuid import UUID
 
-from app.history import RunRepository
+from app.history import Run, RunRepository, RunStep
 from app.llm import LlmCall, TokenUsage
 from app.models.agent_outputs import AgentResult
 from app.models.enums import RunStatus, StepStatus
@@ -45,6 +45,18 @@ class RunRecorder:
             "status": status.value, "error": error, "duration_ms": run.duration_ms, "total_tokens": run.total_tokens,
         })
         logger.info("Run %s finished: %s (%s tokens)", self.run_id, status.value, run.total_tokens)
+
+    def run_interrupted(self, run: Run, failed_steps: list[RunStep]) -> None:
+        """Events for a run the repository already marked failed after a server stop."""
+        for step in failed_steps:
+            self._event(EventType.NODE_FAILED, step.node_id, {
+                "status": step.status.value, "summary": f"{step.node_id} was interrupted.", "error": step.error,
+                "tokens": step.prompt_tokens + step.completion_tokens, "output": None,
+            })
+        self._event(EventType.RUN_COMPLETED, None, {
+            "status": run.status.value, "error": run.error, "duration_ms": run.duration_ms,
+            "total_tokens": run.total_tokens,
+        })
 
     # -- nodes ---------------------------------------------------------------------------
 

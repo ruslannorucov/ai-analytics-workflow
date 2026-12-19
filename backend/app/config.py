@@ -66,6 +66,8 @@ class Settings(BaseSettings):
     # -- API --
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     max_question_length: PositiveInt = 2000
+    max_concurrent_runs: int = Field(default=2, ge=1, le=20)  # worker threads; more runs wait as "pending"
+    sse_poll_interval_seconds: float = Field(default=0.5, gt=0, le=10)  # how often a live stream reads new events
 
     @field_validator("analytics_allowed_tables", "llm_allowed_models", mode="before")
     @classmethod

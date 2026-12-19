@@ -12,6 +12,7 @@ from fastapi import Depends, Request
 from app.config import Settings
 from app.datasource import DataSource
 from app.history import RunRepository
+from app.workflow.executor import RunExecutor
 
 
 def get_settings_dep(request: Request) -> Settings:
@@ -26,6 +27,11 @@ def get_run_repository(request: Request) -> RunRepository:
     return request.app.state.run_repository
 
 
+def get_run_executor(request: Request) -> RunExecutor:
+    return request.app.state.run_executor
+
+
 SettingsDep = Annotated[Settings, Depends(get_settings_dep)]
 DataSourceDep = Annotated[DataSource, Depends(get_data_source)]
 RunRepositoryDep = Annotated[RunRepository, Depends(get_run_repository)]
+RunExecutorDep = Annotated[RunExecutor, Depends(get_run_executor)]
