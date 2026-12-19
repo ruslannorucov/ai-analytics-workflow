@@ -9,13 +9,20 @@
 The LangGraph thread id is the run id, so the checkpoints of a run belong to its
 row in app.runs.
 
+The API (Phase 5) drives runs from background threads (see executor.py) and
+splits resume() in two: accept_decision() checks and claims the paused run while
+the HTTP request waits, continue_run() does the slow work in the background. A lock
+guards the paused-run registry, so two approvals of the same run cannot both win.
+
 Checkpointer: InMemorySaver keeps paused runs in this process's memory. That is
 enough while the terminal script or one API process drives the runs; a paused run
-is lost when the process stops. A database checkpointer
-(langgraph-checkpoint-postgres) can replace it without changing the agents.
+is lost when the process stops (recover_interrupted_runs() marks such runs failed
+at the next start). A database checkpointer (langgraph-checkpoint-postgres) can
+replace it without changing the agents.
 """
 
 import logging
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -43,6 +50,9 @@ logger = logging.getLogger(__name__)
 
 #: Creates the LLM of one run: (model name, budget, observer) -> StructuredLlm.
 LlmFactory = Callable[[str, TokenBudget, Callable[[LlmCall], None]], StructuredLlm]
+
+
+INTERRUPTED_ERROR = "The server stopped while this run was active, so it cannot continue. Start a new run."
 
 
 class RunNotResumableError(Exception):
@@ -73,7 +83,9 @@ class WorkflowRunner:
         self.repository = repository
         self.graph = build_workflow_graph(checkpointer or create_checkpointer(), WORKFLOW)
         self._llm_factory = llm_factory or self._default_llm
-        self._active: dict[UUID, WorkflowContext] = {}  # paused runs
+        self._lock = threading.Lock()  # guards the two registries below (runs execute in several threads)
+        self._paused: dict[UUID, WorkflowContext] = {}  # waiting for a human decision
+        self._decided: dict[UUID, tuple[WorkflowContext, ApprovalDecision]] = {}  # decision accepted, not continued yet
 
     # -- public --------------------------------------------------------------------------
 
@@ -87,33 +99,81 @@ class WorkflowRunner:
         run = self.repository.get_run(run_id)
         if run is None or run.status is not RunStatus.PENDING:
             raise RunNotResumableError(f"Run {run_id} is not pending.")
-        budget = TokenBudget(
-            max_tokens_per_run=self.settings.llm_max_tokens_per_run,
-            daily_token_limit=self.settings.llm_daily_token_limit,
-            used_today=self.repository.tokens_used_today(),
-        )
         recorder = RunRecorder(self.repository, run_id, WORKFLOW)
+        recorder.run_started(run.question, run.model)  # raises if another thread started it first
+        try:
+            budget = TokenBudget(
+                max_tokens_per_run=self.settings.llm_max_tokens_per_run,
+                daily_token_limit=self.settings.llm_daily_token_limit,
+                used_today=self.repository.tokens_used_today(),
+            )
+            llm = self._llm_factory(run.model, budget, recorder.llm_call)
+        except Exception as exc:  # e.g. no API key: the run fails visibly instead of staying "running"
+            logger.exception("Run %s could not start", run_id)
+            error = f"The run could not start: {exc}"[:500]
+            recorder.run_finished(RunStatus.FAILED, error=error)
+            return RunOutcome(run_id, RunStatus.FAILED, error=error)
         ctx = WorkflowContext(
             run_id=run_id,
-            llm=self._llm_factory(run.model, budget, recorder.llm_call),
+            llm=llm,
             data_source=self.data_source,
             activity=recorder,
             recorder=recorder,
             sql_approval_mode=self.settings.sql_approval_mode,
             sql_max_attempts=self.settings.sql_max_attempts,
         )
-        recorder.run_started(run.question, run.model)
         return self._drive(ctx, {"question": run.question})
 
     def resume(self, run_id: UUID, decision: ApprovalDecision) -> RunOutcome:
-        """Continue a paused run with the reviewer's decision."""
-        ctx = self._active.get(run_id)
-        snapshot = self.graph.get_state(_config(run_id), subgraphs=True) if ctx else None
-        requests = _approval_requests(snapshot) if snapshot else []
-        if ctx is None or not requests:
-            raise RunNotResumableError(f"Run {run_id} is not waiting for approval in this process.")
-        ctx.recorder.approval_received(requests[0]["node_id"], decision.approved, decision.feedback)
+        """Continue a paused run with the reviewer's decision (both halves in this thread)."""
+        self.accept_decision(run_id, decision)
+        return self.continue_run(run_id)
+
+    def accept_decision(self, run_id: UUID, decision: ApprovalDecision) -> None:
+        """Check that the run waits for approval here, claim it and record the decision. Fast.
+
+        Raises RunNotResumableError when the run is not paused in this process, or when
+        another decision for it was accepted first.
+        """
+        with self._lock:
+            ctx = self._paused.get(run_id)
+            snapshot = self.graph.get_state(_config(run_id), subgraphs=True) if ctx else None
+            requests = _approval_requests(snapshot) if snapshot else []
+            if ctx is None or not requests:
+                raise RunNotResumableError(f"Run {run_id} is not waiting for approval in this process.")
+            del self._paused[run_id]
+            self._decided[run_id] = (ctx, decision)
+        try:
+            ctx.recorder.approval_received(requests[0]["node_id"], decision.approved, decision.feedback)
+        except Exception:
+            with self._lock:  # not recorded: the run keeps waiting for a decision
+                del self._decided[run_id]
+                self._paused[run_id] = ctx
+            raise
+
+    def continue_run(self, run_id: UUID) -> RunOutcome:
+        """Run an accepted decision until the run ends or pauses again. Slow (LLM, SQL)."""
+        with self._lock:
+            claimed = self._decided.pop(run_id, None)
+        if claimed is None:
+            raise RunNotResumableError(f"Run {run_id} has no accepted decision to continue with.")
+        ctx, decision = claimed
         return self._drive(ctx, Command(resume=decision.model_dump()))
+
+    def recover_interrupted_runs(self) -> list[UUID]:
+        """Mark runs that a stopped process left unfinished as failed. Call once at startup.
+
+        Their paused graph state lived in that process's memory, so nothing can
+        continue them. Each one gets node_failed / run_completed events, so a browser
+        following or replaying it sees it end.
+        """
+        recovered = self.repository.fail_unfinished_runs(INTERRUPTED_ERROR)
+        for run, steps in recovered:
+            recorder = RunRecorder(self.repository, run.id, WORKFLOW)
+            recorder.run_interrupted(run, steps)
+        if recovered:
+            logger.warning("Marked %d interrupted run(s) as failed", len(recovered))
+        return [run.id for run, _ in recovered]
 
     # -- internals -----------------------------------------------------------------------
 
@@ -128,7 +188,8 @@ class WorkflowRunner:
         interrupts = state.get("__interrupt__")
         if interrupts:
             request = interrupts[0].value
-            self._active[run_id] = ctx
+            with self._lock:  # registered before the event, so an approval can follow it at once
+                self._paused[run_id] = ctx
             ctx.recorder.awaiting_approval(request["node_id"], request)
             return RunOutcome(run_id, RunStatus.AWAITING_APPROVAL, approval_request=request)
 
@@ -139,7 +200,8 @@ class WorkflowRunner:
     def _finish(
         self, ctx: WorkflowContext, status: RunStatus, *, insight: InsightOutput | None = None, error: str | None = None
     ) -> RunOutcome:
-        self._active.pop(ctx.run_id, None)
+        with self._lock:
+            self._paused.pop(ctx.run_id, None)
         final = insight.model_dump(mode="json") if insight and insight.payload else None
         ctx.recorder.run_finished(status, final_result=final, error=error)
         return RunOutcome(ctx.run_id, status, result=insight, error=error)

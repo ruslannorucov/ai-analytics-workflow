@@ -5,7 +5,9 @@ Browser (React + React Flow)
    |  HTTP (POST /runs, approvals)      ^  SSE (live execution events)
    v                                    |
 FastAPI backend ------------------------+
-   |  /health  /workflow  /runs  (see api.md)
+   |  /health  /workflow  /runs  /runs/{id}/events  /runs/{id}/approval  (see api.md)
+   |
+   +-- RunExecutor: runs execute in background threads (see live-events.md)
    |
    +-- Run history (RunRepository, role app_writer, schema app)
    |

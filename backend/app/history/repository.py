@@ -144,6 +144,38 @@ class RunRepository:
             {"status": status.value, "final_result": _json(final_result), "error": error, "cost": cost_estimate_usd},
         )
 
+    def fail_unfinished_runs(self, error: str) -> list[tuple[Run, list[RunStep]]]:
+        """Mark every unfinished run (pending, running, awaiting approval) and its open steps failed.
+
+        For startup, after a stop lost the runs this process was executing. Returns the
+        runs and the steps it changed, so the caller can record events for them.
+        """
+        unfinished = ", ".join(f"'{s.value}'" for s in RunStatus if s not in FINAL_RUN_STATUSES)
+        open_steps = ", ".join(f"'{s.value}'" for s in StepStatus if s not in FINAL_STEP_STATUSES)
+        elapsed = f"CASE WHEN started_at IS NULL THEN NULL ELSE {_ELAPSED_MS} END"
+        with self._transaction() as conn:
+            run_rows = conn.execute(
+                text(
+                    f"""UPDATE app.runs SET status = 'failed', finished_at = now(), duration_ms = {elapsed},
+                        error = :error
+                    WHERE status IN ({unfinished}) RETURNING {_RUN_COLUMNS}"""
+                ),
+                {"error": error},
+            ).all()
+            step_rows = conn.execute(
+                text(
+                    f"""UPDATE app.run_steps SET status = 'failed', finished_at = now(), duration_ms = {elapsed},
+                        error = :error
+                    WHERE run_id = ANY(:run_ids) AND status IN ({open_steps}) RETURNING {_STEP_COLUMNS}"""
+                ),
+                {"error": error, "run_ids": [row.id for row in run_rows]},
+            ).all()
+        steps = [RunStep.model_validate(row) for row in step_rows]
+        return [
+            (run, sorted((s for s in steps if s.run_id == run.id), key=lambda s: s.id))
+            for run in (Run.model_validate(row) for row in run_rows)
+        ]
+
     # -- steps ---------------------------------------------------------------------
 
     def start_step(self, run_id: UUID, node_id: str, input: JsonInput = None) -> RunStep:
