@@ -1,12 +1,66 @@
 # AI Analytics Workflow
 
-An AI-powered analytics platform where multiple AI agents collaborate to answer a
-business question in natural language, and every step of the execution is shown live
-in an interactive node-based workflow.
+![CI](https://github.com/ruslannorucov/ai-analytics-workflow/actions/workflows/ci.yml/badge.svg)
+
+Ask a business question in plain English. Three AI agents plan the analysis, write
+SQL, run it on a real database after **you approve it**, compute the numbers with
+Pandas and explain the result. Every step is shown live as a node-based workflow.
+
+**Live demo:** https://ai-analytics-workflow.onrender.com (free hosting: the first
+visit after a quiet period takes about a minute to wake up). Anyone can open and
+replay past runs; asking new questions needs an access code.
 
 Example question: *"Analyze why customer delivery delays increased during the last three months."*
 
-## Stack
+## What it shows
+
+- **Multi-agent orchestration with LangGraph.** An Orchestrator plans, a SQL & Data
+  Analysis agent queries and computes, an Insight agent separates verified findings
+  from hypotheses.
+- **A live workflow, not an animation.** Every node state, edge and log line in the
+  React Flow view comes from a real backend event streamed over Server-Sent Events.
+  Finished runs are stored and can be replayed step by step.
+- **Human in the loop.** The run pauses before any generated SQL touches the
+  database; you approve it, or reject it with feedback and the agent rewrites it.
+- **Four security layers for AI-written SQL.** A read-only database role that sees
+  only approved views; read-only transactions with a timeout; a SQL guard (sqlglot)
+  that parses every query and allows one SELECT on approved views with a forced
+  LIMIT; and the human approval above. A test bypasses the guard on purpose and the
+  database still refuses the DELETE.
+- **Database independence.** Agents talk to a `DataSource` interface, not to
+  Supabase. PostgreSQL today; other SQL databases plug in behind the same interface.
+- **Provider-independent LLM layer** with a token budget guard (per run and per day).
+
+## Architecture
+
+```mermaid
+flowchart LR
+    user([User]) --> ui
+
+    subgraph browser [Browser]
+        ui["React + React Flow<br/>chat, live workflow, SQL approval, report"]
+    end
+
+    subgraph service [FastAPI service: one Docker image]
+        routes["REST: /runs, /runs/{id}/approval<br/>SSE: /runs/{id}/events"]
+        agents["LangGraph workflow<br/>Orchestrator → SQL & Data Analysis → Insight"]
+        llm["LLM layer<br/>budget guard"]
+        ds["Data Source Layer<br/>SQL guard, read-only role"]
+        history["Run history<br/>runs, steps, events"]
+    end
+
+    subgraph store [PostgreSQL on Supabase]
+        views[("analytics<br/>approved views")]
+        app[("app<br/>run history")]
+    end
+
+    ui -- "question, approval (HTTP)" --> routes
+    routes -- "live events (SSE)" --> ui
+    routes --> agents
+    agents --> llm --> gemini[["Gemini API"]]
+    agents --> ds --> views
+    agents --> history --> app
+```
 
 | Layer | Technology |
 |---|---|
@@ -16,6 +70,12 @@ Example question: *"Analyze why customer delivery delays increased during the la
 | Data processing | SQL, Pandas |
 | Real-time | Server-Sent Events (SSE) |
 | Frontend | React, React Flow |
+| Delivery | Docker, GitHub Actions (CI, database setup), Render |
+
+More detail: [architecture](docs/architecture.md), [agents](docs/agents.md),
+[live events](docs/live-events.md), [Data Source Layer](docs/data-source-layer.md),
+[database](docs/database.md), [API](docs/api.md), [web interface](docs/frontend.md),
+[deployment](docs/deployment.md).
 
 ## Repository layout
 
@@ -23,6 +83,7 @@ Example question: *"Analyze why customer delivery delays increased during the la
 backend/    FastAPI app, LangGraph agents, Data Source Layer
 frontend/   React + React Flow workflow interface
 docs/       Architecture notes and diagrams
+.github/    CI, database setup and keep-alive workflows
 ```
 
 ## Status
@@ -34,7 +95,7 @@ docs/       Architecture notes and diagrams
 - Phase 4: LangGraph agents. Orchestrator, SQL & Data Analysis (with human approval of the SQL) and Insight agents, Pandas metrics, budget guard, run history events. See [docs/agents.md](docs/agents.md).
 - Phase 5: live events. `POST /runs` runs the agents in the background, `GET /runs/{id}/events` streams every event over SSE (live, replay, reconnect), `POST /runs/{id}/approval` answers the SQL approval. See [docs/live-events.md](docs/live-events.md).
 - Phase 6: web interface. A chat for the question and the answer, a React Flow workflow of the agents driven only by real SSE events, SQL approval in the chat, a report panel, run history with replay, light and dark mode. See [docs/frontend.md](docs/frontend.md).
-- Phase 7: integration and deployment. Database setup and all tests on GitHub Actions, one Docker image that serves the interface and the API. See [docs/deployment.md](docs/deployment.md).
+- Phase 7: integration and deployment. Database setup and all tests on GitHub Actions, one Docker image that serves the interface and the API, deployed on Render with an optional demo access code. See [docs/deployment.md](docs/deployment.md).
 
 ## Configuration
 
