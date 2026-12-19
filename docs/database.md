@@ -61,6 +61,30 @@ python scripts/load_olist.py         # COPY all files in one transaction (~15 s 
 python scripts/verify_database.py    # 34 checks: row counts, FKs, permissions
 ```
 
+`python scripts/check_database_urls.py` checks the shape of the three URLs first
+(placeholders left in, Supabase's IPv6-only direct connection, pooler port, role
+names, project refs, weak or reused role passwords) without connecting.
+
+### Setup without a computer: GitHub Actions (Phase 7)
+
+`.github/workflows/setup-database.yml` runs the same scripts on a GitHub runner.
+
+1. In Supabase: **Connect > Session pooler**. Copy the URI (port 5432, user
+   `postgres.<project-ref>`). Put the database password in place of `[YOUR-PASSWORD]`.
+2. In GitHub: **Settings > Secrets and variables > Actions > New repository secret**:
+   - `DATABASE_ADMIN_URL`: the URI from step 1.
+   - `ANALYTICS_DATABASE_URL`: the same URI with the user `analytics_reader.<project-ref>`
+     and a new password (16+ letters and digits).
+   - `APP_DATABASE_URL`: the same URI with the user `app_writer.<project-ref>`
+     and another new password.
+3. **Actions > Set up database > Run workflow** (mode `full`). The last step must
+   print `34/34 checks passed`. Mode `verify` runs only the checks.
+
+The role passwords are set by the workflow itself: the database roles get the
+passwords written in the URLs. Use the session pooler, not the direct connection:
+GitHub's runners have no IPv6. The loaded database takes about 260 MB of
+Supabase's 500 MB free quota.
+
 Migrations live in `backend/db/migrations/` and are applied in name order. An
 applied migration is never edited: changes go into a new numbered file.
 
