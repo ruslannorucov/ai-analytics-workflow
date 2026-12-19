@@ -1,0 +1,123 @@
+"""LLM layer: budget guard, structured calls and the provider factory (no network)."""
+
+import pytest
+from langchain_core.messages import AIMessage
+from pydantic import BaseModel, ValidationError
+
+from app.config import load_settings
+from app.llm import (
+    BudgetExceededError,
+    LlmCallError,
+    LlmClient,
+    LlmOutputError,
+    TokenBudget,
+    TokenUsage,
+    create_chat_model,
+)
+from app.llm.errors import LlmConfigError
+
+
+class Answer(BaseModel):
+    value: int
+
+
+class StubChatModel:
+    """Plays the provider: returns queued answers in LangChain's include_raw format."""
+
+    def __init__(self, answers):
+        self.answers = list(answers)
+        self.prompts = []
+
+    def with_structured_output(self, schema, method, include_raw):
+        assert method == "json_schema" and include_raw
+        return self
+
+    def invoke(self, messages):
+        self.prompts.append(messages)
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        parsed, error = answer
+        raw = AIMessage("{}", usage_metadata={"input_tokens": 40, "output_tokens": 10, "total_tokens": 50})
+        return {"raw": raw, "parsed": parsed, "parsing_error": error}
+
+
+def _budget(per_run=1000, daily=10_000, used_today=0):
+    return TokenBudget(max_tokens_per_run=per_run, daily_token_limit=daily, used_today=used_today)
+
+
+def test_usage_from_metadata_counts_thinking_tokens_as_output():
+    usage = TokenUsage.from_metadata(
+        {"input_tokens": 30, "output_tokens": 708, "output_token_details": {"reasoning": 601}}
+    )
+    assert usage.total_tokens == 738
+
+
+def test_budget_stops_at_run_and_daily_limit():
+    budget = _budget(per_run=100, daily=10_000)
+    budget.record("orchestrator", TokenUsage(60, 20))
+    budget.check()
+    assert budget.remaining == 20
+    budget.record("insight", TokenUsage(15, 5))
+    with pytest.raises(BudgetExceededError, match="this run"):
+        budget.check()
+
+    daily = _budget(per_run=1000, daily=500, used_today=480)
+    daily.record("orchestrator", TokenUsage(15, 5))
+    with pytest.raises(BudgetExceededError, match="Daily"):
+        daily.check()
+
+
+def test_structured_call_records_usage_and_reports_it():
+    calls = []
+    client = LlmClient(StubChatModel([(Answer(value=7), None)]), _budget(), model_name="stub", observer=calls.append)
+    assert client.structured("orchestrator", Answer, system="s", user="u") == Answer(value=7)
+    assert client.usage_for("orchestrator") == TokenUsage(40, 10)
+    assert calls[0].valid and calls[0].schema == "Answer" and calls[0].usage.total_tokens == 50
+
+
+def test_invalid_answer_is_retried_once_with_the_error():
+    error = ValidationError.from_exception_data("Answer", [])
+    model = StubChatModel([(None, error), (Answer(value=1), None)])
+    client = LlmClient(model, _budget(), model_name="stub")
+    assert client.structured("insight", Answer, system="s", user="u").value == 1
+    assert "did not match" in model.prompts[1][-1].content
+    assert client.usage_for("insight").total_tokens == 100  # both calls are paid for
+
+    client = LlmClient(StubChatModel([(None, error), (None, error)]), _budget(), model_name="stub")
+    with pytest.raises(LlmOutputError):
+        client.structured("insight", Answer, system="s", user="u")
+
+
+def test_no_call_when_budget_is_used_up():
+    model = StubChatModel([])
+    budget = _budget(per_run=50)
+    budget.record("orchestrator", TokenUsage(40, 10))
+    with pytest.raises(BudgetExceededError):
+        LlmClient(model, budget, model_name="stub").structured("insight", Answer, system="s", user="u")
+    assert model.prompts == []
+
+
+def test_provider_errors_become_llm_call_errors():
+    client = LlmClient(StubChatModel([TimeoutError("deadline exceeded\nmore")]), _budget(), model_name="stub")
+    with pytest.raises(LlmCallError, match="stub call failed: deadline exceeded$"):
+        client.structured("insight", Answer, system="s", user="u")
+
+
+def test_quota_and_overload_errors_get_short_messages():
+    quota = RuntimeError("429 RESOURCE_EXHAUSTED. {'error': {'code': 429, 'message': 'You exceeded your quota ...'}}")
+    client = LlmClient(StubChatModel([quota, RuntimeError("503 UNAVAILABLE. {...}")]), _budget(), model_name="stub")
+    with pytest.raises(LlmCallError, match=r"^stub: the provider's quota or rate limit is reached \(429\)"):
+        client.structured("insight", Answer, system="s", user="u")
+    with pytest.raises(LlmCallError, match=r"overloaded \(503\)"):
+        client.structured("insight", Answer, system="s", user="u")
+
+
+def test_factory_checks_provider_and_key():
+    base = {"analytics_database_url": "postgresql://a:b@h/db", "app_database_url": "postgresql://a:b@h/db"}
+    with pytest.raises(LlmConfigError, match="not supported"):
+        create_chat_model(load_settings(**base, llm_provider="nope"))
+    with pytest.raises(LlmConfigError, match="GEMINI_API_KEY"):
+        create_chat_model(load_settings(**base, gemini_api_key=None))
+    model = create_chat_model(load_settings(**base, gemini_api_key="test-key", llm_thinking_budget=0), "gemini-x")
+    assert model.model.endswith("gemini-x") and model.thinking_budget == 0
