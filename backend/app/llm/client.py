@@ -1,0 +1,122 @@
+"""LlmClient: structured LLM calls with the budget guard and token accounting."""
+
+import logging
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Protocol, TypeVar
+
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
+from pydantic import BaseModel
+
+from .budget import TokenBudget, TokenUsage
+from .errors import LlmCallError, LlmOutputError
+
+logger = logging.getLogger(__name__)
+
+T = TypeVar("T", bound=BaseModel)
+
+
+class StructuredLlm(Protocol):
+    """What agents need from an LLM. Tests pass a fake with the same two methods."""
+
+    def structured(self, node: str, schema: type[T], *, system: str, user: str) -> T: ...
+
+    def usage_for(self, node: str) -> TokenUsage: ...
+
+
+@dataclass(frozen=True)
+class LlmCall:
+    """One finished provider call, reported to the observer (logs, run events)."""
+
+    node: str
+    model: str
+    schema: str
+    usage: TokenUsage
+    duration_ms: int
+    valid: bool
+
+
+class LlmClient:
+    def __init__(
+        self,
+        chat_model: BaseChatModel,
+        budget: TokenBudget,
+        *,
+        model_name: str,
+        max_attempts: int = 2,
+        observer: Callable[[LlmCall], None] | None = None,
+    ):
+        self._chat_model = chat_model
+        self.budget = budget
+        self.model_name = model_name
+        self.max_attempts = max_attempts
+        self._observer = observer
+
+    def structured(self, node: str, schema: type[T], *, system: str, user: str) -> T:
+        """Ask the model for an instance of `schema`, validated by Pydantic.
+
+        The provider receives the JSON schema of the model (Field descriptions
+        included) and must answer in that shape. When the answer does not
+        validate, the model sees the validation error and gets one more try.
+        """
+        runnable = self._chat_model.with_structured_output(schema, method="json_schema", include_raw=True)
+        messages: list[BaseMessage] = [SystemMessage(system), HumanMessage(user)]
+        error: Exception | None = None
+        for attempt in range(1, self.max_attempts + 1):
+            self.budget.check()  # raises BudgetExceededError before spending anything
+            started = time.perf_counter()
+            try:
+                answer = runnable.invoke(messages)
+            except Exception as exc:  # provider SDKs raise many types; the run needs one
+                raise LlmCallError(_describe_provider_error(self.model_name, exc)) from exc
+            raw: AIMessage = answer["raw"]
+            usage = TokenUsage.from_metadata(raw.usage_metadata)
+            self.budget.record(node, usage)
+            parsed, error = answer["parsed"], answer["parsing_error"]
+            valid = parsed is not None and error is None
+            self._report(LlmCall(node, self.model_name, schema.__name__, usage, _ms(started), valid))
+            if valid:
+                return parsed
+            logger.warning("%s answer for %s did not match %s (attempt %d): %s",
+                           self.model_name, node, schema.__name__, attempt, error)
+            messages = [
+                *messages,
+                raw,
+                HumanMessage(
+                    f"Your answer did not match the required {schema.__name__} schema: {_short(error)}. "
+                    "Answer again with valid JSON for the same schema."
+                ),
+            ]
+        raise LlmOutputError(f"The model's answer did not match {schema.__name__}: {_short(error)}")
+
+    def usage_for(self, node: str) -> TokenUsage:
+        return self.budget.usage_for(node)
+
+    def _report(self, call: LlmCall) -> None:
+        logger.info("LLM %s -> %s for %s: %d tokens (%d in, %d out) in %d ms",
+                    call.model, call.schema, call.node, call.usage.total_tokens,
+                    call.usage.input_tokens, call.usage.output_tokens, call.duration_ms)
+        if self._observer is not None:
+            self._observer(call)
+
+
+def _describe_provider_error(model: str, exc: Exception) -> str:
+    """A short message for the UI; the full provider error stays in the server log."""
+    text = str(exc)
+    if "RESOURCE_EXHAUSTED" in text or " 429" in f" {text}":
+        return f"{model}: the provider's quota or rate limit is reached (429). Try again later or use another model."
+    if "UNAVAILABLE" in text or " 503" in f" {text}":
+        return f"{model}: the provider is overloaded (503). Try again in a few minutes."
+    first_line = (text.strip().splitlines() or [type(exc).__name__])[0][:300]
+    return f"{model} call failed: {first_line}"
+
+
+def _ms(started: float) -> int:
+    return round((time.perf_counter() - started) * 1000)
+
+
+def _short(error: Exception | None) -> str:
+    text = str(error) if error else "no structured answer"
+    return " ".join(text.split())[:400]

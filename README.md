@@ -31,6 +31,7 @@ docs/       Architecture notes and diagrams
 - Phase 1: database. Olist data, analytical views, read-only agent role and run history schema. See [docs/database.md](docs/database.md).
 - Phase 2: Data Source Layer. `DataSource` interface, PostgreSQL implementation and SQL guard. See [docs/data-source-layer.md](docs/data-source-layer.md).
 - Phase 3: FastAPI backend skeleton. Settings, logging, `GET /health`, `GET /workflow`, `POST /runs`, `GET /runs`, `GET /runs/{id}`, structured agent output models and run history storage. See [docs/api.md](docs/api.md).
+- Phase 4: LangGraph agents. Orchestrator, SQL & Data Analysis (with human approval of the SQL) and Insight agents, Pandas metrics, budget guard, run history events. See [docs/agents.md](docs/agents.md).
 
 ## Configuration
 
@@ -74,3 +75,14 @@ uvicorn app.main:app --reload
 ```
 
 Then open http://127.0.0.1:8000/docs. Details in [docs/api.md](docs/api.md).
+
+## Ask the agents a question (terminal)
+
+From `backend/`:
+
+```
+python scripts/run_question.py "Analyze why customer delivery delays increased during the last three months."
+```
+
+The run pauses to show you the generated SQL; approve it, reject it, or type
+feedback. Details in [docs/agents.md](docs/agents.md).
