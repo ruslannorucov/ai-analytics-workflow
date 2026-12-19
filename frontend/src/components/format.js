@@ -1,0 +1,61 @@
+// Display helpers: statuses, durations and numbers in the words the UI uses.
+
+// Status of a node, a checkpoint or a run -> label and pill colour class.
+export const STATUS = {
+  pending: { label: 'Waiting', tone: 'muted' },
+  running: { label: 'Working', tone: 'run' },
+  awaiting_approval: { label: 'Needs you', tone: 'wait' },
+  completed: { label: 'Done', tone: 'ok' },
+  needs_review: { label: 'Check result', tone: 'wait' },
+  failed: { label: 'Failed', tone: 'bad' },
+  rejected: { label: 'Rejected', tone: 'bad' },
+  cancelled: { label: 'Cancelled', tone: 'muted' },
+  skipped: { label: 'Skipped', tone: 'muted' },
+};
+export const statusInfo = (status) => STATUS[status] ?? { label: status, tone: 'muted' };
+
+// Short names for the chat and the workflow nodes (the backend labels are longer).
+export const SHORT_NAMES = {
+  orchestrator: 'Orchestrator',
+  sql_analysis: 'SQL Agent',
+  sql_review: 'Your review',
+  insight: 'Insight',
+};
+export const shortName = (id, fallback) => SHORT_NAMES[id] ?? fallback ?? id;
+
+export function formatDuration(ms) {
+  if (ms == null || Number.isNaN(ms)) return '';
+  const seconds = Math.max(0, Math.round(ms / 1000));
+  if (seconds < 60) return `${seconds} s`;
+  const minutes = Math.floor(seconds / 60);
+  return `${minutes} min ${seconds % 60} s`;
+}
+
+/** "0:42" since the run started: the time column of the activity list. */
+export function clock(fromIso, atIso) {
+  const seconds = Math.max(0, Math.round((Date.parse(atIso) - Date.parse(fromIso)) / 1000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+export const formatNumber = (value) =>
+  typeof value === 'number' ? value.toLocaleString('en-US', { maximumFractionDigits: 2 }) : String(value ?? '');
+
+export function formatMetric(metric) {
+  const unit = metric.unit === '%' ? '%' : '';
+  return `${formatNumber(metric.value)}${unit}`;
+}
+
+/** "q1_late_delivery_pct_max" -> "Late delivery pct max", when a metric has no description. */
+export function humanize(name) {
+  const text = name.replace(/^q\d+_/, '').replace(/_/g, ' ');
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+export function relativeDay(iso) {
+  const date = new Date(iso);
+  const today = new Date();
+  const days = Math.round((new Date(today.toDateString()) - new Date(date.toDateString())) / 86400000);
+  if (days === 0) return 'Today';
+  if (days === 1) return 'Yesterday';
+  return date.toLocaleDateString('en-US', { day: 'numeric', month: 'short' });
+}

@@ -1,0 +1,126 @@
+# Web interface (Phase 6)
+
+A chat for the question and the answer, with the agents' work visible next to it.
+Built with React and React Flow; it talks only to the FastAPI backend.
+
+```
++--------------+-------------------------------+--------------------------+
+| Sidebar      | Chat                          | Detail panel (closable)  |
+| New question | question                      | Workflow | SQL | Report  |
+| run history  | status line (agent icons)     |  React Flow graph        |
+|  (replay)    | SQL approval card             |  selected step details   |
+| data sources | answer + Open report          |  SQL attempts, guard     |
+|              | Ask next suggestions          |  full report             |
+|              | message box (+ Excel/CSV soon)|                          |
++--------------+-------------------------------+--------------------------+
+```
+
+On a phone the sidebar opens from the menu button and the panel opens full screen
+from the chat ("Workflow", "Open report").
+
+## How the browser talks to the backend
+
+```
+Browser (React)                         Vite dev server              FastAPI
+  fetch /api/workflow       ------->    proxy /api -> :8000  ----->  GET /workflow
+  fetch /api/runs           ------->                         ----->  GET /runs
+  POST  /api/runs           ------->                         ----->  POST /runs
+  EventSource /api/runs/{id}/events ->                       ----->  GET /runs/{id}/events (SSE)
+  POST  /api/runs/{id}/approval ---->                         ----->  POST /runs/{id}/approval
+```
+
+The Vite proxy makes the browser see one origin, so the backend needs no CORS
+setup during development. `src/api/client.js` is the only file that knows URLs.
+
+## Where every state comes from
+
+The rule of the project: the picture must reflect real execution. So:
+
+| On screen | Comes from |
+|---|---|
+| Nodes, edges, edge labels, the "Your review" checkpoint | `GET /workflow` (structure only, no states) |
+| Node state (waiting, working, needs you, done, failed) | `node_started`, `awaiting_approval`, `approval_received`, `node_completed`, `node_failed` |
+| A node's line ("Writing SQL (attempt 1 of 3)") | its latest `log` event |
+| Moving edge (blue dashes) | `data_passed` for that edge while the target node works |
+| Green edge | `data_passed` and the target node finished |
+| SQL approval card | the last `awaiting_approval` without an `approval_received` |
+| Answer, findings, hypotheses, key numbers | `node_completed` of the Insight and SQL agents |
+| Run status, duration, tokens | `run_started`, `run_completed` |
+
+`src/state/runState.js` turns the event list into that state with a pure function
+`applyEvent(state, event)`, applied to every event in order (like a reducer, or a
+running total in SQL). Nothing depends on timers. The same function serves:
+
+- a live run (events arrive one by one over SSE),
+- a reconnect (the browser's `EventSource` sends `Last-Event-ID`; events already
+  applied are skipped by their `seq`),
+- a past run from the history (the stream replays all recorded events at once),
+- "Replay run": the recorded events are fed in again one by one, with the pauses
+  shortened (150-900 ms), so a run that took minutes plays in seconds.
+
+Approving or rejecting the SQL sends a POST, but the card stays until the
+`approval_received` event comes back: the screen never runs ahead of the backend.
+
+## Files
+
+```
+frontend/
+  index.html            page shell; applies the saved theme before the first paint
+  vite.config.js        dev server, /api proxy to FastAPI, test settings
+  src/
+    main.jsx            mounts <App/>
+    App.jsx             layout and app state: open run, panel, tab, theme, history
+    styles.css          all styles; colours per theme as CSS variables
+    api/
+      client.js         fetch wrappers for every endpoint
+      useRunStream.js   one run: record + SSE events (EventSource)
+    state/
+      runState.js       events -> screen state (+ selectors), tested
+      runState.test.js  tests with the events of a real recorded run
+      useReplay.js      replays recorded events
+      useTheme.js       light/dark, remembered in localStorage
+      workflow.js       workflow nodes in display order
+    components/
+      Sidebar.jsx       new question, history, data sources
+      Header.jsx        title, theme switch, panel toggle
+      Conversation.jsx  the chat: status line, decisions, final answer
+      ApprovalCard.jsx  SQL review in the chat
+      Composer.jsx      message box, "+" menu (Excel/CSV: not active yet)
+      DetailPanel.jsx   the three tabs
+      WorkflowTab.jsx   React Flow graph + selected step details
+      SqlTab.jsx        guard checks, attempts, SQL that ran
+      ReportTab.jsx     full report
+```
+
+## Run it
+
+Backend first (from `backend/`, see the main README):
+
+```
+uvicorn app.main:app --reload
+```
+
+Then, from `frontend/`:
+
+```
+npm install
+npm run dev        # http://localhost:5173
+npm test           # tests of the event -> state logic
+npm run build      # production files in frontend/dist
+```
+
+If the API runs elsewhere, start Vite with `API_TARGET=http://host:port` (PowerShell:
+`$env:API_TARGET="http://host:port"; npm run dev`).
+
+## Backend additions in this phase
+
+- `GET /workflow` nodes may carry a `checkpoint` (the SQL review), so the UI draws
+  the human step from the backend's definition instead of inventing it.
+- `InsightReport.follow_up_questions` (up to 3): the "Ask next" buttons. Older runs
+  have none, and the UI simply shows no suggestions for them.
+
+## Not yet (placeholders only)
+
+- Excel / CSV upload (the "+" menu and the sidebar show it as "soon").
+- Charts and PDF export of the report.
+- Several conversations in one chat: today each question is its own run.

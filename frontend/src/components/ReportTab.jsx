@@ -1,0 +1,131 @@
+import { activeNodeId, analysisResult, insightReport, isFinished, keyMetrics } from '../state/runState';
+import { formatDuration, formatMetric, formatNumber, humanize } from './format';
+import { CheckIcon, DownloadIcon, FlaskIcon } from './icons';
+
+/** The Report tab: the Insight Agent's full report, with the numbers behind it. */
+export default function ReportTab({ state }) {
+  const report = insightReport(state);
+
+  if (!report) {
+    const active = activeNodeId(state);
+    return (
+      <div className="empty">
+        <div className="h3">{isFinished(state) ? 'This run has no report' : 'The report appears when the analysis finishes'}</div>
+        <p className="muted">
+          {isFinished(state)
+            ? state.result?.error || 'The run ended before the Insight Agent.'
+            : (active && state.nodes[active].activity) || 'Waiting for the agents.'}
+        </p>
+      </div>
+    );
+  }
+
+  const metrics = keyMetrics(state);
+  const analysis = analysisResult(state);
+  const rows = analysis?.queries.reduce((sum, q) => sum + q.row_count, 0);
+  const meta = [
+    'Olist e-commerce',
+    rows != null && `${formatNumber(rows)} result rows`,
+    state.result?.duration_ms != null && formatDuration(state.result.duration_ms),
+    state.model,
+  ].filter(Boolean);
+
+  return (
+    <article className="report">
+      <header className="report-head">
+        <div>
+          <h2 className="report-title">{report.headline}</h2>
+          <p className="muted small">{meta.join(' · ')}</p>
+        </div>
+        <button type="button" className="btn btn-small" disabled title="PDF export comes in a later version">
+          <DownloadIcon size={15} />
+          PDF · soon
+        </button>
+      </header>
+
+      {state.status === 'needs_review' && (
+        <div className="notice tone-wait" role="status">
+          Check this result before you use it. {state.nodes.insight?.error}
+        </div>
+      )}
+
+      {metrics.length > 0 && (
+        <section aria-label="Key numbers" className="tiles">
+          {metrics.map((metric) => (
+            <div className="tile-num" key={metric.name}>
+              <div className="tile-value">{formatMetric(metric)}</div>
+              <div className="tile-caption">{metric.description || humanize(metric.name)}</div>
+            </div>
+          ))}
+        </section>
+      )}
+
+      <section>
+        <h3 className="label">Answer</h3>
+        {report.answer.split(/\n\s*\n/).map((paragraph) => (
+          <p key={paragraph.slice(0, 40)}>{paragraph}</p>
+        ))}
+      </section>
+
+      <section className="stack">
+        <h3 className="label tone-text-ok">
+          <CheckIcon size={15} /> Verified findings
+        </h3>
+        {report.verified_findings.length === 0 && <p className="muted">No finding could be verified with the data.</p>}
+        {report.verified_findings.map((finding) => (
+          <div className="finding" key={finding.statement}>
+            <p>{finding.statement}</p>
+            <p className="evidence">Based on: {finding.evidence.join(', ')}</p>
+          </div>
+        ))}
+      </section>
+
+      {report.hypotheses.length > 0 && (
+        <section className="stack">
+          <h3 className="label tone-text-hyp">
+            <FlaskIcon size={15} /> Hypotheses to check
+          </h3>
+          {report.hypotheses.map((h) => (
+            <div className="hypothesis" key={h.statement}>
+              <p>
+                {h.statement} <span className="confidence">{h.confidence} confidence</span>
+              </p>
+              <p className="small">
+                <span className="muted">Why: </span>
+                {h.rationale}
+              </p>
+              <p className="small">
+                <span className="muted">How to check: </span>
+                {h.how_to_verify}
+              </p>
+            </div>
+          ))}
+        </section>
+      )}
+
+      {report.recommendations.length > 0 && (
+        <section>
+          <h3 className="label">Recommendations</h3>
+          <ul className="value-list">
+            {report.recommendations.map((r) => (
+              <li key={r}>{r}</li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {report.limitations.length > 0 && (
+        <section>
+          <h3 className="label">Limitations</h3>
+          <ul className="value-list muted">
+            {report.limitations.map((l) => (
+              <li key={l}>{l}</li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <p className="soon-box">Charts and PDF export come in a later version.</p>
+    </article>
+  );
+}

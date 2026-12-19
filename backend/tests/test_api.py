@@ -51,6 +51,7 @@ def test_workflow_structure(client):
         ("orchestrator", "sql_analysis"), ("sql_analysis", "insight"),
     ]
     assert "status" not in body["nodes"][0]  # states come only from real execution events
+    assert [n["checkpoint"] and n["checkpoint"]["id"] for n in body["nodes"]] == [None, "sql_review", None]
 
 
 def test_create_and_read_run(client, db_settings, executor):

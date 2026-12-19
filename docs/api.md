@@ -40,7 +40,7 @@ from the code, where every endpoint can be tried from the browser.
 | Method and path | What it does | Status codes |
 |---|---|---|
 | `GET /health` | Checks both databases: a real guarded query as `analytics_reader`, and a read of `app.runs` as `app_writer`. | 200 ok, 503 degraded |
-| `GET /workflow` | The workflow graph: nodes (agents), edges (what travels between them), entry node. No states. | 200 |
+| `GET /workflow` | The workflow graph: nodes (agents), edges (what travels between them), entry node, and human checkpoints inside a node (the SQL review). No states. | 200 |
 | `POST /runs` | Records a new run and starts it in the background. Body: `{"question": "...", "model": null}`. Returns the run with status `pending` and a `Location` header at once. | 201, 422 invalid input, 503 database down |
 | `GET /runs?limit=20&offset=0` | Most recent runs first (limit 1 to 100). | 200 |
 | `GET /runs/{id}` | One run with its steps (`steps` fills as agents run). | 200, 404, 422 not a UUID |
@@ -101,7 +101,7 @@ Every agent returns the same envelope with a typed payload:
 |---|---|---|
 | Orchestrator | `OrchestratorOutput` | `AnalysisPlan`: objective, ordered steps (each for `sql_analysis` or `insight`, with `depends_on`), views to read, assumptions. |
 | SQL & Data Analysis | `SqlAnalysisOutput` | `SqlAnalysisResult`: executed queries (SQL after the guard, columns, row count, up to 10 sample rows), computed metrics, data notes. |
-| Insight | `InsightOutput` | `InsightReport`: headline, answer, verified findings (each with evidence), hypotheses (rationale, how to verify, confidence), recommendations, limitations. |
+| Insight | `InsightOutput` | `InsightReport`: headline, answer, verified findings (each with evidence), hypotheses (rationale, how to verify, confidence), recommendations, limitations, up to 3 follow-up questions (shown as "Ask next" in the UI). |
 
 Agents never pass raw DataFrames or full result sets: `QueryOutput.from_query_result`
 keeps the row count, the columns and a few sample rows, with database values
