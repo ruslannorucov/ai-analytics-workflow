@@ -18,8 +18,7 @@ DATA_SOURCE_TYPES: dict[str, type[DataSource]] = {
 }
 
 
-def create_data_source(settings: DataSourceSettings | None = None) -> DataSource:
-    settings = settings or DataSourceSettings.from_env()
+def create_data_source(settings: DataSourceSettings) -> DataSource:
     try:
         backend = make_url(settings.url).get_backend_name()
     except ArgumentError:

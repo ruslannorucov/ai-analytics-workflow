@@ -1,0 +1,98 @@
+"""API tests with FastAPI's TestClient (requests go to the app in-process, no server needed)."""
+
+import uuid
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.config import load_settings
+from app.main import create_app
+
+QUESTION = "[test] Analyze why customer delivery delays increased during the last three months."
+
+
+@pytest.fixture(scope="module")
+def client(db_settings, repository):  # repository: skips when the database is not reachable
+    with TestClient(create_app(db_settings)) as test_client:
+        yield test_client
+
+
+def test_health_ok(client):
+    response = client.get("/health")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "ok"
+    assert body["checks"]["analytics_database"] == {"status": "ok", "detail": "9 approved views"}
+    assert body["checks"]["run_history_database"]["status"] == "ok"
+
+
+def test_workflow_structure(client):
+    body = client.get("/workflow").json()
+    assert [n["id"] for n in body["nodes"]] == ["orchestrator", "sql_analysis", "insight"]
+    assert [(e["source"], e["target"]) for e in body["edges"]] == [
+        ("orchestrator", "sql_analysis"), ("sql_analysis", "insight"),
+    ]
+    assert "status" not in body["nodes"][0]  # states come only from real execution events
+
+
+def test_create_and_read_run(client, db_settings):
+    response = client.post("/runs", json={"question": f"  {QUESTION}  "})
+    assert response.status_code == 201
+    run = response.json()
+    assert run["question"] == QUESTION
+    assert run["status"] == "pending"
+    assert run["model"] == db_settings.available_models[0]
+    assert response.headers["location"] == f"/runs/{run['id']}"
+
+    detail = client.get(f"/runs/{run['id']}").json()
+    assert detail["id"] == run["id"] and detail["steps"] == []
+
+    listed = client.get("/runs", params={"limit": 5}).json()
+    assert listed["limit"] == 5 and run["id"] in [r["id"] for r in listed["items"]]
+
+
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        ({"question": "   "}, "The question is empty."),
+        ({"question": "x" * 5000}, "longer than"),
+        ({"question": QUESTION, "model": "unknown-model"}, "is not available"),
+    ],
+)
+def test_create_run_rejects_bad_input(client, body, message):
+    response = client.post("/runs", json=body)
+    assert response.status_code == 422
+    assert message in response.json()["detail"]
+
+
+def test_create_run_requires_question(client):
+    assert client.post("/runs", json={}).status_code == 422
+
+
+def test_unknown_run_is_404(client):
+    assert client.get(f"/runs/{uuid.uuid4()}").status_code == 404
+    assert client.get("/runs/not-a-uuid").status_code == 422
+
+
+def test_list_limit_is_bounded(client):
+    assert client.get("/runs", params={"limit": 1000}).status_code == 422
+
+
+def test_health_reports_unreachable_databases_without_secrets():
+    """No database needed: both URLs point to a closed port."""
+    settings = load_settings(
+        _env_file=None,
+        analytics_database_url="postgresql://analytics_reader:ReaderSecret1@127.0.0.1:1/postgres",
+        app_database_url="postgresql://app_writer:WriterSecret1@127.0.0.1:1/postgres",
+    )
+    with TestClient(create_app(settings)) as client:
+        response = client.get("/health")
+        assert response.status_code == 503
+        body = response.json()
+        assert body["status"] == "degraded"
+        assert {c["status"] for c in body["checks"].values()} == {"error"}
+        assert "Secret1" not in response.text
+
+        runs = client.get("/runs")
+        assert runs.status_code == 503
+        assert runs.json() == {"detail": "The run history database is not reachable."}

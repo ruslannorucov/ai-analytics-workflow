@@ -1,8 +1,9 @@
 """Data Source Layer: the only way agents reach a database.
 
+    from app.config import get_settings
     from app.datasource import create_data_source
 
-    with create_data_source() as source:          # settings from the environment
+    with create_data_source(get_settings().data_source) as source:
         schema = source.get_schema()              # approved views + descriptions
         result = source.execute_query("SELECT ...")  # guarded, read-only, limited
 """
