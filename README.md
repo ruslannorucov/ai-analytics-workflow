@@ -27,7 +27,8 @@ docs/       Architecture notes and diagrams
 
 ## Status
 
-Phase 0: environment setup. See [docs/architecture.md](docs/architecture.md).
+- Phase 0: environment setup. See [docs/architecture.md](docs/architecture.md).
+- Phase 1: database. Olist data, analytical views, read-only agent role and run history schema. See [docs/database.md](docs/database.md).
 
 ## Configuration
 
@@ -39,3 +40,16 @@ environment variables. Never commit real credentials.
 During early development the backend runs against a local PostgreSQL (same engine as
 Supabase). `backend/scripts/start_local_postgres.sh` starts it in a Linux container.
 Switching to Supabase only changes the connection URLs in the configuration.
+
+## Database setup
+
+From `backend/`:
+
+```
+python scripts/download_olist.py
+python scripts/setup_database.py
+python scripts/load_olist.py
+python scripts/verify_database.py
+```
+
+Details in [docs/database.md](docs/database.md).
