@@ -1,23 +1,31 @@
-"""Runs: submit an analytical question and read run history.
+"""Runs: submit an analytical question, answer the SQL approval, read run history.
 
-Phase 3 records the run with status "pending". The agents that pick it up and
-execute it arrive in Phase 4, the live events in Phase 5.
+POST /runs records the run and hands it to the RunExecutor, which executes it in
+a background thread; the response comes back at once with status "pending".
+The browser then follows the run live with GET /runs/{id}/events (events.py)
+and answers the SQL approval with POST /runs/{id}/approval.
 """
 
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
 
+from app.agents import ApprovalDecision
 from app.history import Run
+from app.models.enums import RunStatus
+from app.workflow.runner import RunNotResumableError
 
-from .deps import RunRepositoryDep, SettingsDep
+from .deps import RunExecutorDep, RunRepositoryDep, SettingsDep
 from .schemas import RunCreate, RunDetail, RunList
 
 router = APIRouter(prefix="/runs", tags=["runs"])
 
 
 @router.post("", response_model=Run, status_code=status.HTTP_201_CREATED)
-def create_run(body: RunCreate, response: Response, settings: SettingsDep, runs: RunRepositoryDep) -> Run:
+def create_run(
+    body: RunCreate, response: Response, settings: SettingsDep, runs: RunRepositoryDep, executor: RunExecutorDep
+) -> Run:
+    """Record the run and start it in the background. Follow it at /runs/{id}/events."""
     question = body.question.strip()
     if len(question) < 3:
         raise HTTPException(status_code=422, detail="The question is empty.")
@@ -32,6 +40,7 @@ def create_run(body: RunCreate, response: Response, settings: SettingsDep, runs:
             detail=f"Model {model!r} is not available. Available: {', '.join(settings.available_models)}.",
         )
     run = runs.create_run(question=question, model=model)
+    executor.start(run.id)
     response.headers["Location"] = f"/runs/{run.id}"
     return run
 
@@ -52,3 +61,34 @@ def get_run(run_id: UUID, runs: RunRepositoryDep) -> RunDetail:
     if run is None:
         raise HTTPException(status_code=404, detail=f"Run {run_id} not found.")
     return RunDetail(**run.model_dump(), steps=runs.list_steps(run_id))
+
+
+@router.post(
+    "/{run_id}/approval",
+    response_model=Run,
+    status_code=status.HTTP_202_ACCEPTED,
+    responses={404: {"description": "No such run."}, 409: {"description": "The run is not waiting for approval."}},
+)
+def submit_approval(run_id: UUID, decision: ApprovalDecision, runs: RunRepositoryDep, executor: RunExecutorDep) -> Run:
+    """Answer the SQL approval request of a paused run.
+
+    - approved=true: the SQL runs and the workflow continues.
+    - approved=false with feedback: the agent writes new SQL using the feedback.
+    - approved=false without feedback: the run ends as rejected.
+
+    202 Accepted: the decision is recorded and the run continues in the background;
+    its events show what happens next.
+    """
+    run = runs.get_run(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail=f"Run {run_id} not found.")
+    if run.status is not RunStatus.AWAITING_APPROVAL:
+        raise HTTPException(status_code=409, detail=f"Run {run_id} is {run.status.value}, not awaiting approval.")
+    try:
+        executor.submit_decision(run_id, decision)
+    except RunNotResumableError:
+        # Another decision was accepted a moment earlier, or the run waits in a server process that stopped.
+        raise HTTPException(
+            status_code=409, detail=f"Run {run_id} cannot take a decision now (already answered or no longer active)."
+        ) from None
+    return runs.get_run(run_id)

@@ -15,10 +15,12 @@ from fastapi import FastAPI
 from app import __version__
 from app.config import Settings, get_settings
 from app.datasource import create_data_source
-from app.history import RunRepository
+from app.history import RunHistoryError, RunRepository
 from app.logging_config import configure_logging
+from app.workflow.executor import RunExecutor
+from app.workflow.runner import WorkflowRunner
 
-from .api import health, runs, workflow
+from .api import events, health, runs, workflow
 from .api.errors import register_error_handlers
 
 logger = logging.getLogger(__name__)
@@ -37,9 +39,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.settings = app_settings
         app.state.data_source = create_data_source(app_settings.data_source)
         app.state.run_repository = RunRepository(app_settings.app_database_url.get_secret_value())
+        runner = WorkflowRunner(app_settings, app.state.data_source, app.state.run_repository)
+        _recover_interrupted_runs(runner)
+        app.state.run_executor = RunExecutor(runner, max_workers=app_settings.max_concurrent_runs)
         logger.info("AI Analytics Workflow API %s started (default model %s)", __version__, app_settings.llm_model)
         yield
-        # Shutdown: release the connection pools.
+        # Shutdown: stop taking runs, then release the connection pools.
+        app.state.run_executor.shutdown()
         app.state.run_repository.close()
         app.state.data_source.close()
         logger.info("API stopped")
@@ -54,7 +60,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(health.router)
     app.include_router(workflow.router)
     app.include_router(runs.router)
+    app.include_router(events.router)
     return app
+
+
+def _recover_interrupted_runs(runner: WorkflowRunner) -> None:
+    """Runs left unfinished by the previous process cannot continue: mark them failed.
+
+    Assumes one API process (the paused runs live in its memory). The API still
+    starts when the run history database is down; GET /health reports it.
+    """
+    try:
+        runner.recover_interrupted_runs()
+    except RunHistoryError as exc:
+        logger.warning("Could not check for interrupted runs: %s", exc)
 
 
 app = create_app()

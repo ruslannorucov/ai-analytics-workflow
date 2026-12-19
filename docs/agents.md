@@ -73,8 +73,8 @@ nodes: resuming never calls the LLM again.
 
 `run_started`, `node_started`, `log`, `node_completed` / `node_failed`, `data_passed`,
 `awaiting_approval`, `approval_received`, `run_completed`. Every LLM call is a `log`
-event with its model, tokens and duration. Phase 5 streams these events over SSE;
-the UI changes node states only from them.
+event with its model, tokens and duration. Phase 5 streams these events over SSE
+([live-events.md](live-events.md)); the UI changes node states only from them.
 
 ## LLM layer and budget guard
 
