@@ -1,5 +1,5 @@
-import { Background, Handle, MarkerType, Position, ReactFlow } from '@xyflow/react';
-import { useEffect, useMemo, useState } from 'react';
+import { Background, Handle, MarkerType, Position, ReactFlow, useReactFlow } from '@xyflow/react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   activeNodeId,
@@ -27,6 +27,7 @@ const CHECKPOINT_X = 240;
  */
 export default function WorkflowTab({ state, workflow, replaying }) {
   const [selected, setSelected] = useState(null);
+  const flowBox = useRef(null);
   const active = activeNodeId(state);
   const shown = selected ?? active ?? lastTouched(state) ?? workflow?.entry_node;
 
@@ -41,7 +42,7 @@ export default function WorkflowTab({ state, workflow, replaying }) {
         <RunPill state={state} replaying={replaying} />
       </div>
 
-      <div className="flow-box">
+      <div className="flow-box" ref={flowBox}>
         <ReactFlow
           nodes={nodes}
           edges={edges}
@@ -59,12 +60,33 @@ export default function WorkflowTab({ state, workflow, replaying }) {
           maxZoom={1.5}
         >
           <Background gap={18} size={1} />
+          <FitViewOnResize boxRef={flowBox} />
         </ReactFlow>
       </div>
 
       <NodeDetails id={shown} state={state} workflow={workflow} />
     </div>
   );
+}
+
+/** When the panel gets wider or narrower, the graph is fitted again to use the new space. */
+function FitViewOnResize({ boxRef }) {
+  const { fitView } = useReactFlow();
+  useEffect(() => {
+    const box = boxRef.current;
+    if (!box) return undefined;
+    let lastWidth = box.offsetWidth;
+    const observer = new ResizeObserver(([entry]) => {
+      const width = Math.round(entry.contentRect.width);
+      if (width && width !== lastWidth) {
+        lastWidth = width;
+        fitView({ padding: 0.12 });
+      }
+    });
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [boxRef, fitView]);
+  return null;
 }
 
 function RunPill({ state, replaying }) {
