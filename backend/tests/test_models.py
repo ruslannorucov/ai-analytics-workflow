@@ -124,6 +124,9 @@ def test_insight_report_separates_findings_and_hypotheses():
     assert report.hypotheses[0].confidence == "low"
     with pytest.raises(ValidationError):  # a finding needs evidence
         InsightReport.model_validate({**report.model_dump(), "verified_findings": [{"statement": "x", "evidence": []}]})
+    assert report.follow_up_questions == []  # optional: older runs have none
+    with pytest.raises(ValidationError):  # at most 3 suggestions for the chat
+        InsightReport.model_validate({**report.model_dump(), "follow_up_questions": ["a?", "b?", "c?", "d?"]})
 
 
 def test_query_output_summarises_rows_as_json_values():

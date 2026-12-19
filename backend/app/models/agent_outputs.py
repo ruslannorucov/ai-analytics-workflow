@@ -205,6 +205,11 @@ class InsightReport(_Model):
         default_factory=list, description="Concrete business actions that follow from the findings."
     )
     limitations: list[str] = Field(default_factory=list, description="What the data cannot tell.")
+    follow_up_questions: list[str] = Field(
+        default_factory=list,
+        max_length=3,
+        description="Up to 3 short next questions the user could ask, answerable with the same data.",
+    )
 
 
 class InsightOutput(AgentResult):

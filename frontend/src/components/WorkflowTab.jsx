@@ -1,0 +1,275 @@
+import { Background, Handle, MarkerType, Position, ReactFlow } from '@xyflow/react';
+import { useEffect, useMemo, useState } from 'react';
+
+import {
+  activeNodeId,
+  edgeStatus,
+  isFinished,
+  nodeStatus,
+  reviewEdgeStatus,
+  reviewStatus,
+} from '../state/runState';
+import { orderedNodes } from '../state/workflow';
+import { clock, formatDuration, formatNumber, shortName } from './format';
+import { nodeIcon } from './icons';
+import StatusPill from './StatusPill';
+import ValueView from './ValueView';
+
+// Layout: agents from top to bottom, a human checkpoint to the right of its agent.
+const ROW_HEIGHT = 215;
+const CHECKPOINT_X = 240;
+
+/**
+ * The Workflow tab: a React Flow graph of the agents plus details of the selected one.
+ *
+ * Structure (nodes, edges, labels) comes from GET /workflow. Every state (colour,
+ * ring, badge, moving edge) comes from runState, i.e. from recorded events.
+ */
+export default function WorkflowTab({ state, workflow, replaying }) {
+  const [selected, setSelected] = useState(null);
+  const active = activeNodeId(state);
+  const shown = selected ?? active ?? lastTouched(state) ?? workflow?.entry_node;
+
+  const { nodes, edges } = useMemo(() => buildGraph(workflow, state, shown), [workflow, state, shown]);
+
+  if (!workflow) return <p className="muted">Loading the workflow…</p>;
+
+  return (
+    <div className="stack-lg">
+      <div className="row-between">
+        <div className="h3">Agents</div>
+        <RunPill state={state} replaying={replaying} />
+      </div>
+
+      <div className="flow-box">
+        <ReactFlow
+          nodes={nodes}
+          edges={edges}
+          nodeTypes={NODE_TYPES}
+          onNodeClick={(_, node) => setSelected(node.id)}
+          fitView
+          fitViewOptions={{ padding: 0.12 }}
+          nodesDraggable={false}
+          nodesConnectable={false}
+          elementsSelectable
+          zoomOnScroll={false}
+          panOnScroll={false}
+          preventScrolling={false}
+          minZoom={0.5}
+          maxZoom={1.5}
+        >
+          <Background gap={18} size={1} />
+        </ReactFlow>
+      </div>
+
+      <NodeDetails id={shown} state={state} workflow={workflow} />
+    </div>
+  );
+}
+
+function RunPill({ state, replaying }) {
+  const [now, setNow] = useState(Date.now());
+  const running = state.startedAt && !isFinished(state) && !replaying;
+  useEffect(() => {
+    if (!running) return undefined;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [running]);
+
+  let time = '';
+  if (state.result?.duration_ms != null) time = formatDuration(state.result.duration_ms);
+  else if (running) time = formatDuration(now - Date.parse(state.startedAt));
+  const status = state.status === 'pending' ? 'pending' : state.status;
+  return (
+    <div className="row-gap">
+      {time && <span className="muted small tabular">{time}</span>}
+      <StatusPill status={status} label={status === 'pending' ? 'Queued' : undefined} />
+    </div>
+  );
+}
+
+// -- graph ---------------------------------------------------------------------------------------
+
+function buildGraph(workflow, state, selectedId) {
+  if (!workflow) return { nodes: [], edges: [] };
+  const nodes = [];
+  const edges = [];
+  orderedNodes(workflow).forEach((node, row) => {
+    const status = nodeStatus(state, node.id);
+    nodes.push({
+      id: node.id,
+      type: 'step',
+      position: { x: 0, y: row * ROW_HEIGHT },
+      selected: node.id === selectedId,
+      data: { name: shortName(node.id, node.label), status, line: nodeLine(state, node.id, status), checkpoint: false },
+    });
+    if (node.checkpoint) {
+      const cp = node.checkpoint;
+      const cpStatus = reviewStatus(state, node.id);
+      nodes.push({
+        id: cp.id,
+        type: 'step',
+        position: { x: CHECKPOINT_X, y: row * ROW_HEIGHT },
+        selected: cp.id === selectedId,
+        data: { name: cp.label, status: cpStatus, line: checkpointLine(state, node.id, cpStatus), checkpoint: true },
+      });
+      edges.push(edge(`${node.id}-${cp.id}`, node.id, cp.id, 'right', 'left', 'SQL', reviewEdgeStatus(state, node.id)));
+    }
+  });
+  for (const e of workflow.edges) {
+    edges.push(edge(e.id, e.source, e.target, 'bottom', 'top', e.label, edgeStatus(state, e)));
+  }
+  return { nodes, edges };
+}
+
+function edge(id, source, target, sourceHandle, targetHandle, label, status) {
+  return {
+    id,
+    source,
+    target,
+    sourceHandle,
+    targetHandle,
+    label,
+    type: 'smoothstep',
+    animated: status === 'flowing', // moving dashes: data is on its way and the target works with it
+    className: `edge-${status}`,
+    markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14, color: EDGE_COLORS[status] },
+    focusable: false,
+  };
+}
+
+function nodeLine(state, id, status) {
+  const node = state.nodes[id];
+  if (status === 'pending') return 'Waiting';
+  if (status === 'awaiting_approval') return 'Paused for your review';
+  if (status === 'running') return node.activity || 'Working…';
+  return node.summary || node.error || '';
+}
+
+function checkpointLine(state, nodeId, status) {
+  if (status === 'awaiting_approval') return 'Needs your approval';
+  const decided = state.approvals.filter((a) => a.nodeId === nodeId && a.decision);
+  if (status === 'completed') return decided.length > 1 ? `Approved after ${decided.length - 1} rejection(s)` : 'Approved';
+  if (status === 'rejected') return 'Rejected';
+  if (status === 'skipped') return 'Not needed';
+  return 'Waits for the SQL';
+}
+
+const lastTouched = (state) => Object.keys(state.nodes).at(-1);
+
+/** One workflow node, n8n style: an icon tile with its status, the name and one line below. */
+function StepNode({ id, data, selected }) {
+  const Icon = nodeIcon(id);
+  const badge = { completed: '✓', awaiting_approval: '!', needs_review: '!', failed: '×', rejected: '×' }[data.status];
+  return (
+    <div className={`flow-node s-${data.status} ${selected ? 'is-selected' : ''}`}>
+      {data.checkpoint ? (
+        <Handle type="target" position={Position.Left} id="left" isConnectable={false} />
+      ) : (
+        <>
+          <Handle type="target" position={Position.Top} id="top" isConnectable={false} />
+          <Handle type="source" position={Position.Bottom} id="bottom" isConnectable={false} />
+          <Handle type="source" position={Position.Right} id="right" isConnectable={false} />
+        </>
+      )}
+      <div className="tile">
+        <span className="tile-ring" aria-hidden="true" />
+        <Icon size={26} strokeWidth={1.8} />
+        {badge && (
+          <span className="tile-badge" aria-hidden="true">
+            {badge}
+          </span>
+        )}
+      </div>
+      <div className="flow-node-name">{data.name}</div>
+      <div className="flow-node-line">{data.line}</div>
+      <span className="sr-only">Status: {data.status.replace('_', ' ')}</span>
+    </div>
+  );
+}
+
+const NODE_TYPES = { step: StepNode };
+const EDGE_COLORS = { idle: 'var(--bd)', flowing: 'var(--run)', done: 'var(--ok)' };
+
+// -- details of the selected node ---------------------------------------------------------------------
+
+function NodeDetails({ id, state, workflow }) {
+  if (!id) return null;
+  const agent = workflow.nodes.find((n) => n.id === id);
+  const checkpointOf = workflow.nodes.find((n) => n.checkpoint?.id === id);
+
+  if (checkpointOf) {
+    const approvals = state.approvals.filter((a) => a.nodeId === checkpointOf.id);
+    return (
+      <section className="details" aria-label="Selected step">
+        <div className="row-gap wrap">
+          <b>{checkpointOf.checkpoint.label}</b>
+          <StatusPill status={reviewStatus(state, checkpointOf.id)} />
+        </div>
+        <p className="muted">{checkpointOf.checkpoint.description}</p>
+        {approvals.length === 0 && <p className="small">No SQL to review yet.</p>}
+        <ol className="plain-list">
+          {approvals.map((a) => (
+            <li key={a.seq}>
+              Attempt {a.attempt}: {a.queries.length} {a.queries.length === 1 ? 'query' : 'queries'}
+              {' · '}
+              {a.decision ? (a.decision.approved ? 'approved' : `rejected${a.decision.feedback ? `: “${a.decision.feedback}”` : ''}`) : 'waiting for you'}
+            </li>
+          ))}
+        </ol>
+      </section>
+    );
+  }
+
+  const node = state.nodes[id] ?? {};
+  const status = nodeStatus(state, id);
+  const logs = state.logs.filter((log) => log.nodeId === id);
+  const duration = node.finishedAt && node.startedAt ? Date.parse(node.finishedAt) - Date.parse(node.startedAt) : null;
+
+  return (
+    <section className="details" aria-label="Selected step">
+      <div className="row-gap wrap">
+        <b>{agent?.label ?? id}</b>
+        <StatusPill status={status} />
+        {node.attempt > 1 && <span className="muted small">attempt {node.attempt}</span>}
+      </div>
+      <p className="muted">{agent?.description}</p>
+
+      {node.error && <p className="error-text">{node.error}</p>}
+      {node.summary && (
+        <div>
+          <div className="label">Output</div>
+          <p>{node.summary}</p>
+        </div>
+      )}
+      {node.input && (
+        <details className="disclosure">
+          <summary>Input this agent received</summary>
+          <ValueView value={node.input} />
+        </details>
+      )}
+      {(duration != null || node.tokens) && (
+        <p className="muted small">
+          {[duration != null && formatDuration(duration), node.tokens && `${formatNumber(node.tokens)} tokens`]
+            .filter(Boolean)
+            .join(' · ')}
+        </p>
+      )}
+
+      {logs.length > 0 && (
+        <div>
+          <div className="label">Activity</div>
+          <ol className="activity">
+            {logs.map((log) => (
+              <li key={log.seq} className={log.level === 'warning' ? 'is-warning' : ''}>
+                <span className="activity-time tabular">{state.startedAt ? clock(state.startedAt, log.at) : ''}</span>
+                <span>{log.message}</span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+      {status === 'pending' && <p className="small muted">This agent has not started yet.</p>}
+    </section>
+  );
+}

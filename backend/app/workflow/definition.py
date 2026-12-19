@@ -15,12 +15,26 @@ from pydantic import BaseModel
 from app.models.enums import NodeId
 
 
+class HumanCheckpoint(BaseModel):
+    """A point inside a node where the run pauses for a person (roadmap addition A).
+
+    It is not a LangGraph node of its own: the agent calls interrupt() inside its
+    node. The UI draws it next to that node; its state comes from the
+    awaiting_approval and approval_received events of the node.
+    """
+
+    id: str
+    label: str
+    description: str
+
+
 class WorkflowNode(BaseModel):
     id: NodeId
     label: str
     kind: Literal["agent"]
     description: str
     output_model: str  # name of the payload model this node produces (see app/models/agent_outputs.py)
+    checkpoint: HumanCheckpoint | None = None
 
 
 class WorkflowEdge(BaseModel):
@@ -61,6 +75,11 @@ WORKFLOW = WorkflowDefinition(
             kind="agent",
             description="Writes SQL, runs it through the Data Source Layer and analyses the results with Pandas.",
             output_model="SqlAnalysisResult",
+            checkpoint=HumanCheckpoint(
+                id="sql_review",
+                label="Your review",
+                description="You approve the SQL before it runs, or reject it with feedback.",
+            ),
         ),
         WorkflowNode(
             id=NodeId.INSIGHT,

@@ -1,0 +1,247 @@
+import { useEffect, useRef } from 'react';
+
+import { workflowSteps } from '../state/workflow';
+import { activeNodeId, insightReport, isFinished, nodeStatus, openApproval, reviewStatus } from '../state/runState';
+import ApprovalCard from './ApprovalCard';
+import { formatDuration, formatNumber, shortName } from './format';
+import { AlertIcon, ChartIcon, ReplayIcon, SparkIcon, nodeIcon } from './icons';
+
+const EXAMPLES = [
+  'Analyze why customer delivery delays increased during the last three months.',
+  'Which product categories have the lowest review scores, and is it related to late delivery?',
+  'How did monthly revenue develop in 2018 compared with 2017?',
+];
+
+/** The middle column: one run told as a conversation, built only from the run's events. */
+export default function Conversation({
+  runId, state, workflow, stream, replaying, loadError, onShowPanel, onReplay, onStopReplay, onSuggest,
+}) {
+  const end = useRef(null);
+  const count = state.lastSeq;
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: 'end', behavior: 'smooth' });
+  }, [count, runId]);
+
+  const suggest = (text) => {
+    onSuggest(text);
+    document.getElementById('question')?.focus();
+  };
+
+  if (!runId) return <Welcome onSuggest={suggest} error={loadError} />;
+
+  const open = openApproval(state);
+  const finished = isFinished(state);
+
+  return (
+    <div className="chat-scroll">
+      <div className="chat-col">
+        {replaying && (
+          <div className="replay-bar" role="status">
+            <ReplayIcon size={16} />
+            <span>Replaying the recorded events of this run</span>
+            <button type="button" className="link-btn" onClick={onStopReplay}>
+              Skip to the end
+            </button>
+          </div>
+        )}
+        {stream.error && <Notice tone="bad">{stream.error}</Notice>}
+        {stream.connection === 'reconnecting' && <Notice tone="wait">Connection lost. Reconnecting…</Notice>}
+
+        {state.question && <div className="bubble-user">{state.question}</div>}
+
+        <StatusCard state={state} workflow={workflow} onShowPanel={onShowPanel} />
+
+        {state.approvals.map((approval) => (
+          <div key={approval.seq} className="stack">
+            {approval === open ? (
+              <ApprovalCard runId={runId} approval={approval} replaying={replaying} />
+            ) : (
+              approval.decision && <DecisionBubble decision={approval.decision} />
+            )}
+          </div>
+        ))}
+
+        {finished && (
+          <FinalMessage state={state} onShowPanel={onShowPanel} onReplay={onReplay} onSuggest={suggest} replaying={replaying} />
+        )}
+        <div ref={end} />
+      </div>
+    </div>
+  );
+}
+
+function Welcome({ onSuggest, error }) {
+  return (
+    <div className="chat-scroll">
+      <div className="chat-col welcome">
+        <div className="welcome-icon" aria-hidden="true">
+          <SparkIcon size={26} />
+        </div>
+        <h2>What do you want to know?</h2>
+        <p className="muted">
+          Ask a business question in plain English. Three AI agents plan the analysis, query the data and explain the
+          result, and you can watch every step.
+        </p>
+        {error && <Notice tone="bad">{error}</Notice>}
+        <div className="chips">
+          {EXAMPLES.map((text) => (
+            <button type="button" key={text} className="chip" onClick={() => onSuggest(text)}>
+              {text}
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** One line that follows the run: small node icons plus what the active agent does now. */
+function StatusCard({ state, workflow, onShowPanel }) {
+  const steps = workflowSteps(workflow);
+  const active = activeNodeId(state);
+  let title;
+  let line;
+  if (isFinished(state)) {
+    title = { completed: 'Analysis complete', needs_review: 'Analysis complete, please check it', failed: 'The run failed', rejected: 'The run stopped', cancelled: 'The run was cancelled' }[state.status];
+    const parts = [];
+    if (state.result?.duration_ms != null) parts.push(formatDuration(state.result.duration_ms));
+    if (state.result?.total_tokens) parts.push(`${formatNumber(state.result.total_tokens)} tokens`);
+    line = parts.join(' · ');
+  } else if (active) {
+    title = shortName(active);
+    line = state.nodes[active].status === 'awaiting_approval' ? 'Waiting for your review' : state.nodes[active].activity || 'Working…';
+  } else if (state.status === 'pending' && !state.startedAt) {
+    title = 'Queued';
+    line = 'Waiting for a free worker';
+  } else {
+    title = 'Working';
+    line = 'Moving to the next step';
+  }
+
+  return (
+    <div className="agent-row">
+      <div className="avatar" aria-hidden="true">
+        <SparkIcon size={17} />
+      </div>
+      <div className="status-card">
+        <div className="mini-steps" aria-hidden="true">
+          {steps.map((step) => {
+            const Icon = nodeIcon(step.id);
+            const status = step.checkpointOf ? reviewStatus(state, step.checkpointOf) : nodeStatus(state, step.id);
+            return (
+              <span key={step.id} className={`mini-tile s-${status}`}>
+                <Icon size={13} strokeWidth={2.2} />
+              </span>
+            );
+          })}
+        </div>
+        <div className="status-text" aria-live="polite">
+          <b>{title}</b>
+          {line && <span className="muted"> · {line}</span>}
+        </div>
+        <button type="button" className="btn btn-small" onClick={() => onShowPanel('workflow')}>
+          Workflow
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function DecisionBubble({ decision }) {
+  return (
+    <div className="bubble-user">
+      {decision.approved ? (
+        <b>Approved the SQL</b>
+      ) : (
+        <>
+          <b>Rejected the SQL{decision.feedback ? ':' : ''}</b> {decision.feedback}
+        </>
+      )}
+    </div>
+  );
+}
+
+function FinalMessage({ state, onShowPanel, onReplay, onSuggest, replaying }) {
+  const report = insightReport(state);
+  const actions = (
+    <div className="actions">
+      {report && (
+        <button type="button" className="btn btn-primary" onClick={() => onShowPanel('report')}>
+          <ChartIcon size={16} />
+          Open report
+        </button>
+      )}
+      {!replaying && (
+        <button type="button" className="btn" onClick={onReplay}>
+          <ReplayIcon size={16} />
+          Replay run
+        </button>
+      )}
+    </div>
+  );
+
+  if (!report) {
+    const message =
+      state.status === 'rejected'
+        ? 'You rejected the SQL, so the run stopped. Ask again with more detail if you want a new attempt.'
+        : state.result?.error || 'The run ended without an answer.';
+    return (
+      <div className="agent-row">
+        <div className="avatar is-bad" aria-hidden="true">
+          <AlertIcon size={17} />
+        </div>
+        <div className="answer">
+          <p className="answer-lead">{message}</p>
+          {actions}
+        </div>
+      </div>
+    );
+  }
+
+  const findings = report.verified_findings.slice(0, 2);
+  const hypothesis = report.hypotheses[0];
+  return (
+    <div className="agent-row">
+      <div className="avatar" aria-hidden="true">
+        <SparkIcon size={17} />
+      </div>
+      <div className="answer">
+        {state.status === 'needs_review' && (
+          <Notice tone="wait">Please check this answer before you use it. {state.nodes.insight?.error}</Notice>
+        )}
+        <p className="answer-lead">{report.headline}</p>
+        <ul className="answer-points">
+          {findings.map((finding) => (
+            <li key={finding.statement}>{finding.statement}</li>
+          ))}
+          {hypothesis && (
+            <li>
+              <span className="hyp-word">Hypothesis:</span> {hypothesis.statement}
+            </li>
+          )}
+        </ul>
+        {actions}
+        {report.follow_up_questions?.length > 0 && !replaying && (
+          <div className="ask-next">
+            <div className="muted small">Ask next</div>
+            <div className="chips">
+              {report.follow_up_questions.map((text) => (
+                <button type="button" key={text} className="chip" onClick={() => onSuggest(text)}>
+                  {text}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function Notice({ tone, children }) {
+  return (
+    <div className={`notice tone-${tone}`} role={tone === 'bad' ? 'alert' : 'status'}>
+      {children}
+    </div>
+  );
+}
