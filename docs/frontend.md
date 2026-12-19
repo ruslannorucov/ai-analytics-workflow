@@ -79,6 +79,7 @@ frontend/
       runState.test.js  tests with the events of a real recorded run
       useReplay.js      replays recorded events
       useTheme.js       light/dark, remembered in localStorage
+      usePanelWidth.js  width of the right panel, remembered in localStorage
       workflow.js       workflow nodes in display order
     components/
       Sidebar.jsx       new question, history, data sources
@@ -87,6 +88,7 @@ frontend/
       ApprovalCard.jsx  SQL review in the chat
       Composer.jsx      message box, "+" menu (Excel/CSV: not active yet)
       DetailPanel.jsx   the three tabs
+      PanelResizer.jsx  the panel's left edge: drag (or arrow keys) to resize
       WorkflowTab.jsx   React Flow graph + selected step details
       SqlTab.jsx        guard checks, attempts, SQL that ran
       ReportTab.jsx     full report
@@ -119,8 +121,23 @@ If the API runs elsewhere, start Vite with `API_TARGET=http://host:port` (PowerS
 - `InsightReport.follow_up_questions` (up to 3): the "Ask next" buttons. Older runs
   have none, and the UI simply shows no suggestions for them.
 
+## Resizable panel and PDF download
+
+- **Panel width.** On a desktop the left edge of the Workflow / SQL / Report panel
+  can be dragged. While dragging, only the panel's CSS variable `--panel-w`
+  changes (no React render per mouse move); the final width goes into React
+  state and `localStorage`, so it is kept after a reload. Limits: the panel is
+  at least 340 px and the chat keeps at least 360 px; in a smaller window the
+  panel gives way first. Arrow keys resize it from the keyboard, a double-click
+  resets it to 460 px. The workflow graph is fitted again whenever its box
+  changes width, so a wider panel shows larger nodes. On a phone the panel is
+  full screen and has no resize edge.
+- **PDF.** "Download PDF" in the chat answer and "PDF" in the Report tab are
+  plain links to `GET /api/runs/{id}/report.pdf`; the browser downloads the file
+  the backend builds (see [api.md](api.md#report-pdf)).
+
 ## Not yet (placeholders only)
 
 - Excel / CSV upload (the "+" menu and the sidebar show it as "soon").
-- Charts and PDF export of the report.
+- Charts in the report.
 - Several conversations in one chat: today each question is its own run.

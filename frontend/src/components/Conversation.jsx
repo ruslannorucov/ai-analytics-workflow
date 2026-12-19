@@ -1,10 +1,11 @@
 import { useEffect, useRef } from 'react';
 
+import { reportPdfUrl } from '../api/client';
 import { workflowSteps } from '../state/workflow';
 import { activeNodeId, insightReport, isFinished, nodeStatus, openApproval, reviewStatus } from '../state/runState';
 import ApprovalCard from './ApprovalCard';
 import { formatDuration, formatNumber, shortName } from './format';
-import { AlertIcon, ChartIcon, ReplayIcon, SparkIcon, nodeIcon } from './icons';
+import { AlertIcon, ChartIcon, DownloadIcon, ReplayIcon, SparkIcon, nodeIcon } from './icons';
 
 const EXAMPLES = [
   'Analyze why customer delivery delays increased during the last three months.',
@@ -170,6 +171,12 @@ function FinalMessage({ state, onShowPanel, onReplay, onSuggest, replaying }) {
           <ChartIcon size={16} />
           Open report
         </button>
+      )}
+      {report && (
+        <a className="btn" href={reportPdfUrl(state.runId)} download>
+          <DownloadIcon size={16} />
+          Download PDF
+        </a>
       )}
       {!replaying && (
         <button type="button" className="btn" onClick={onReplay}>

@@ -1,4 +1,5 @@
 import { CloseIcon } from './icons';
+import PanelResizer from './PanelResizer';
 import ReportTab from './ReportTab';
 import SqlTab from './SqlTab';
 import WorkflowTab from './WorkflowTab';
@@ -9,10 +10,14 @@ const TABS = [
   { id: 'report', label: 'Report' },
 ];
 
-/** Right column (full screen on a phone): how the answer was made, and the full report. */
-export default function DetailPanel({ tab, onTab, onClose, state, workflow, replaying }) {
+/**
+ * Right column (full screen on a phone): how the answer was made, and the full report.
+ * On a desktop its left edge can be dragged to make it wider or narrower.
+ */
+export default function DetailPanel({ tab, onTab, onClose, state, workflow, replaying, width, onResize, getMaxWidth }) {
   return (
-    <aside className="panel" aria-label="Run details">
+    <aside className="panel" aria-label="Run details" style={{ '--panel-w': `${width}px` }}>
+      <PanelResizer width={width} onResize={onResize} getMaxWidth={getMaxWidth} />
       <div className="panel-head">
         <div className="tabs" role="tablist">
           {TABS.map((t) => (

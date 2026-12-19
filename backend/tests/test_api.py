@@ -8,7 +8,9 @@ from fastapi.testclient import TestClient
 from app.api.deps import get_run_executor
 from app.config import load_settings
 from app.main import create_app
-from app.models.enums import RunStatus
+from app.models.agent_outputs import InsightOutput, OrchestratorOutput, SqlAnalysisOutput
+from app.models.enums import RunStatus, StepStatus
+from test_reports import ANALYSIS, PLAN, REPORT
 
 QUESTION = "[test] Analyze why customer delivery delays increased during the last three months."
 
@@ -168,3 +170,25 @@ def test_delete_needs_the_access_code(locked_client, repository):
     repository.finish_run(run.id, RunStatus.FAILED, error="stopped in test")
     assert locked_client.delete(f"/runs/{run.id}").status_code == 401
     assert locked_client.delete(f"/runs/{run.id}", headers={"X-Access-Code": "open-sesame-2026"}).status_code == 204
+
+
+def test_report_pdf(client, repository):
+    run = repository.create_run(QUESTION, "test-model")
+    assert client.get(f"/runs/{run.id}/report.pdf").status_code == 409  # no report yet
+
+    outputs = [
+        OrchestratorOutput(status="completed", summary="Plan.", next_action="continue", payload=PLAN),
+        SqlAnalysisOutput(status="completed", summary="Ran.", next_action="continue", payload=ANALYSIS),
+        InsightOutput(status="completed", summary="Done.", next_action="stop", payload=REPORT),
+    ]
+    for output in outputs:
+        step = repository.start_step(run.id, output.agent.value)
+        repository.finish_step(step.id, StepStatus.COMPLETED, output=output.model_dump(mode="json"))
+    repository.finish_run(run.id, RunStatus.COMPLETED)
+
+    response = client.get(f"/runs/{run.id}/report.pdf")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/pdf"
+    assert response.headers["content-disposition"].startswith('attachment; filename="analytics-report-')
+    assert response.content.startswith(b"%PDF-")
+    assert client.get(f"/runs/{uuid.uuid4()}/report.pdf").status_code == 404

@@ -12,11 +12,13 @@ backend/app/
   api/               HTTP layer: routers, request/response schemas, errors
     health.py        GET /health
     workflow.py      GET /workflow
-    runs.py          POST /runs, GET /runs, GET /runs/{id}, POST /runs/{id}/approval
+    runs.py          POST /runs, GET /runs, GET /runs/{id}, POST /runs/{id}/approval,
+                     GET /runs/{id}/report.pdf
     events.py        GET /runs/{id}/events (SSE, Phase 5)
   workflow/          workflow definition, LangGraph graph, runner, background executor
   models/            statuses, node ids and structured agent outputs
   history/           run history in the app schema (RunRepository, role app_writer)
+  reports/           a run's report as a PDF file (ReportLab, embedded Noto Sans fonts)
   datasource/        Data Source Layer (Phase 2, role analytics_reader)
 ```
 
@@ -45,6 +47,7 @@ from the code, where every endpoint can be tried from the browser.
 | `GET /runs?limit=20&offset=0` | Most recent runs first (limit 1 to 100). | 200 |
 | `GET /runs/{id}` | One run with its steps (`steps` fills as agents run). | 200, 404, 422 not a UUID |
 | `GET /runs/{id}/events` | Live events of the run over SSE, from the start (or after `Last-Event-ID` / `?after=`) to `run_completed`. A finished run is replayed. See [live-events.md](live-events.md). | 200 `text/event-stream`, 404 |
+| `GET /runs/{id}/report.pdf` | The run's report as a PDF download. See "Report PDF" below. | 200 `application/pdf`, 404, 409 no report |
 | `POST /runs/{id}/approval` | Answers the SQL approval. Body: `{"approved": true}` or `{"approved": false, "feedback": "..."}` (no feedback = reject and stop). The run continues in the background. | 202, 404, 409 not awaiting approval, 422 |
 
 Errors always have the shape `{"detail": "..."}` and never contain SQL,
@@ -157,3 +160,23 @@ Removes a finished run from the history: `204 No Content`. The run is hidden
 token budget, and the writer role keeps having no DELETE privilege. A run that is
 still working answers `409`. With `DEMO_ACCESS_CODE` set it needs the
 `X-Access-Code` header, like asking a question.
+
+## Report PDF
+
+`GET /runs/{id}/report.pdf` returns the Insight Agent's report as a file
+(`Content-Disposition: attachment`, named `analytics-report-<date>-<run>.pdf`).
+It has the same sections as the Report tab (headline, question, key numbers,
+answer, verified findings, hypotheses, recommendations, limitations), then an
+appendix "How this answer was made" with the plan, every SQL query that ran with
+a few sample rows, and all computed metrics.
+
+- Built only from the recorded run history (`app/reports/content.py` reads the
+  latest successful step of each agent). No LLM call, so a download costs no
+  tokens, needs no access code, and always matches what the interface showed.
+- A run without an Insight Agent result (still working, failed earlier, SQL
+  rejected) answers `409` with the reason.
+- Layout with ReportLab (`app/reports/pdf.py`), a pure Python PDF library: no
+  browser or system packages in the Docker image. Answers can be in any
+  language the agents answer in (Azerbaijani letters like ə, ş, ğ), so the PDF
+  embeds Noto Sans (SIL Open Font License, `app/reports/fonts/OFL.txt`); the
+  built-in PDF fonts have only Western European letters.

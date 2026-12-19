@@ -1,3 +1,4 @@
+import { reportPdfUrl } from '../api/client';
 import { activeNodeId, analysisResult, insightReport, isFinished, keyMetrics } from '../state/runState';
 import { formatDuration, formatMetric, formatNumber, humanize } from './format';
 import { CheckIcon, DownloadIcon, FlaskIcon } from './icons';
@@ -37,10 +38,10 @@ export default function ReportTab({ state }) {
           <h2 className="report-title">{report.headline}</h2>
           <p className="muted small">{meta.join(' · ')}</p>
         </div>
-        <button type="button" className="btn btn-small" disabled title="PDF export comes in a later version">
+        <a className="btn btn-small" href={reportPdfUrl(state.runId)} download title="Download this report as a PDF file">
           <DownloadIcon size={15} />
-          PDF · soon
-        </button>
+          PDF
+        </a>
       </header>
 
       {state.status === 'needs_review' && (
@@ -125,7 +126,7 @@ export default function ReportTab({ state }) {
         </section>
       )}
 
-      <p className="soon-box">Charts and PDF export come in a later version.</p>
+      <p className="soon-box">Charts come in a later version.</p>
     </article>
   );
 }
