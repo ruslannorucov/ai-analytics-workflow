@@ -42,14 +42,15 @@ from the code, where every endpoint can be tried from the browser.
 | `GET /workflow` | The workflow graph: nodes (agents), edges (what travels between them), entry node. No states. | 200 |
 | `POST /runs` | Records a new run for a question. Body: `{"question": "...", "model": null}`. Returns the run with status `pending` and a `Location` header. | 201, 422 invalid input, 503 database down |
 | `GET /runs?limit=20&offset=0` | Most recent runs first (limit 1 to 100). | 200 |
-| `GET /runs/{id}` | One run with its steps (`steps` is empty until Phase 4). | 200, 404, 422 not a UUID |
+| `GET /runs/{id}` | One run with its steps (`steps` fills as agents run). | 200, 404, 422 not a UUID |
 
 Errors always have the shape `{"detail": "..."}` and never contain SQL,
 connection URLs or stack traces; those go to the server log only.
 
-In Phase 3 a run stays `pending`: nothing executes it yet. Phase 4 adds the
-agents that pick it up, Phase 5 the live events (`GET /runs/{id}/events`, SSE)
-and the SQL approval endpoint.
+A run created with `POST /runs` stays `pending` for now. Phase 4 built the agents
+that execute runs ([agents.md](agents.md), started from the terminal with
+`scripts/run_question.py`); Phase 5 connects them to the API with the live events
+(`GET /runs/{id}/events`, SSE) and the SQL approval endpoint.
 
 ## Settings
 
@@ -66,10 +67,14 @@ without showing any secret.
 | `ANALYTICS_SCHEMA`, `ANALYTICS_ALLOWED_TABLES` | `analytics`, all | See [data-source-layer.md](data-source-layer.md). |
 | `SQL_MAX_ROWS`, `SQL_TIMEOUT_SECONDS` | `1000`, `30` | Query limits. |
 | `SQL_APPROVAL_MODE` | `always` | Human approval of generated SQL (Phase 4). |
+| `SQL_MAX_ATTEMPTS` | `3` | SQL generations per run (guard errors, rejections with feedback, failed queries). |
 | `LLM_PROVIDER`, `LLM_MODEL` | `google_genai`, `gemini-flash-latest` | Default model of a run. |
 | `LLM_ALLOWED_MODELS` | only `LLM_MODEL` | Comma-separated models `POST /runs` accepts in `model`. |
 | `GEMINI_API_KEY` | none | LLM key (Phase 4). |
 | `LLM_MAX_TOKENS_PER_RUN`, `LLM_DAILY_TOKEN_LIMIT` | `50000`, `500000` | Budget guard (Phase 4). |
+| `LLM_TEMPERATURE`, `LLM_MAX_OUTPUT_TOKENS` | `0`, `8192` | Per call; output includes thinking tokens. |
+| `LLM_THINKING_BUDGET` | `1024` | Gemini thinking tokens per call (`0` off where allowed, `-1` model decides). |
+| `LLM_TIMEOUT_SECONDS`, `LLM_MAX_RETRIES` | `180`, `4` | Provider call timeout and retries on 429/503. |
 | `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR`. |
 | `MAX_QUESTION_LENGTH` | `2000` | Longest question `POST /runs` accepts. |
 
@@ -132,6 +137,7 @@ python -m pytest
 | `test_run_history.py` | yes | Run lifecycle, attempts, token totals, event order, app_writer limits |
 | `test_api.py` | yes (one test no) | Every endpoint, input validation, 404/422/503 |
 | `test_postgres_datasource.py` | yes | Data Source Layer (Phase 2) |
+| `test_llm.py`, `test_analysis.py`, `test_workflow.py` | see [agents.md](agents.md) | Agents (Phase 4) |
 
 Database tests are skipped when the URLs are not configured. Test runs stay in
 `app.runs` with questions starting with `[test]`.

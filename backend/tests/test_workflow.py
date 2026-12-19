@@ -1,0 +1,274 @@
+"""The LangGraph workflow end to end, with a fake LLM and the real local database.
+
+Every path a run can take: approved, revised after feedback, rejected, SQL guard
+errors, database errors, unanswerable questions, crashes and needs_review.
+Test runs stay in app.runs with questions starting with "[test]".
+"""
+
+import pytest
+from fakes import TOKENS_PER_CALL, FakeLlm
+
+from app.agents import ApprovalDecision
+from app.agents.orchestrator import OrchestratorDecision
+from app.agents.state import SqlProposal
+from app.datasource import DataSourceConnectionError, create_data_source
+from app.models.agent_outputs import InsightReport
+from app.models.enums import RunStatus, StepStatus
+from app.workflow.runner import RunNotResumableError, WorkflowRunner
+
+QUESTION = "[test] Analyze why customer delivery delays increased during the last three months."
+
+MONTHLY_SQL = """
+SELECT purchase_month, count(*) AS orders,
+       round(100.0 * count(*) FILTER (WHERE is_late) / count(*), 2) AS late_rate_pct
+FROM analytics.order_delivery
+WHERE order_status = 'delivered' AND order_delivered_customer_date IS NOT NULL
+  AND purchase_month BETWEEN '2017-10-01' AND '2018-08-01'
+GROUP BY purchase_month ORDER BY purchase_month
+"""
+STATE_SQL = """
+SELECT customer_state, count(*) AS orders, round(avg(delay_days), 2) AS avg_delay_days
+FROM analytics.order_delivery WHERE is_late GROUP BY customer_state ORDER BY orders DESC
+"""
+
+PLAN = OrchestratorDecision(
+    answerable=True,
+    reason="order_delivery has delivery dates and lateness per order.",
+    plan={
+        "objective": "Measure how the late delivery rate changed in the last three complete months and where.",
+        "steps": [
+            {"step_id": 1, "agent": "sql_analysis", "task": "Monthly late delivery rate."},
+            {"step_id": 2, "agent": "sql_analysis", "task": "Late orders by customer state."},
+            {"step_id": 3, "agent": "insight", "task": "Explain the change.", "depends_on": [1, 2]},
+        ],
+        "required_views": ["order_delivery", "not_a_view"],
+        "assumptions": ["The last three complete months are June to August 2018."],
+    },
+)
+SQL = SqlProposal(
+    approach="Trend by month, then by state.",
+    queries=[
+        {"purpose": "Monthly late delivery rate", "sql": MONTHLY_SQL},
+        {"purpose": "Late orders by customer state", "sql": STATE_SQL},
+    ],
+)
+REPORT = InsightReport(
+    headline="Late deliveries rose in early 2018.",
+    answer="The late delivery rate peaked in the first months of 2018.",
+    verified_findings=[{
+        "statement": "The late rate peaked in 2018.",
+        "evidence": ["q1_late_rate_pct_peak", "Monthly late delivery rate"],
+    }],
+    hypotheses=[{
+        "statement": "Carrier capacity was short.", "rationale": "Delays rose with volume.",
+        "how_to_verify": "Compare carrier transit days by month.", "confidence": "medium",
+    }],
+)
+
+
+@pytest.fixture(scope="module")
+def data_source(db_settings):
+    source = create_data_source(db_settings.data_source)
+    try:
+        source.get_schema()
+    except DataSourceConnectionError as exc:
+        pytest.skip(f"analytics database not reachable: {exc}")
+    yield source
+    source.close()
+
+
+@pytest.fixture
+def make_runner(db_settings, data_source, repository):
+    def make(answers: dict[str, list], **overrides) -> tuple[WorkflowRunner, FakeLlm]:
+        llm = FakeLlm(answers)
+        settings = db_settings.model_copy(update=overrides)
+        runner = WorkflowRunner(settings, data_source, repository, llm_factory=lambda model, budget, observer: llm)
+        return runner, llm
+
+    return make
+
+
+def _answers(sql=None, report=None, plan=None):
+    return {
+        "OrchestratorDecision": [plan or PLAN],
+        "SqlProposal": list(sql or [SQL]),
+        "InsightReport": [report or REPORT],
+    }
+
+
+def _events(repository, run_id):
+    return [(e.event_type, e.node_id) for e in repository.list_events(run_id) if e.event_type != "log"]
+
+
+def test_approved_run_completes_and_records_everything(make_runner, repository):
+    runner, llm = make_runner(_answers())
+    outcome = runner.submit(QUESTION)
+
+    # 1. The run pauses before any SQL runs.
+    assert outcome.status is RunStatus.AWAITING_APPROVAL
+    request = outcome.approval_request
+    assert request["kind"] == "sql_approval" and request["node_id"] == "sql_analysis"
+    assert [q["purpose"] for q in request["queries"]] == ["Monthly late delivery rate", "Late orders by customer state"]
+    assert all("LIMIT" in q["sql"] for q in request["queries"])  # the guarded SQL is what the reviewer sees
+    assert repository.get_run(outcome.run_id).status is RunStatus.AWAITING_APPROVAL
+    steps = repository.list_steps(outcome.run_id)
+    assert [(s.node_id, s.status) for s in steps] == [
+        ("orchestrator", StepStatus.COMPLETED), ("sql_analysis", StepStatus.AWAITING_APPROVAL),
+    ]
+    assert steps[0].output["payload"]["required_views"] == ["order_delivery"]  # unknown view dropped
+
+    # 2. Approve: the SQL runs, Pandas computes metrics, the Insight Agent answers.
+    outcome = runner.resume(outcome.run_id, ApprovalDecision(approved=True))
+    assert outcome.status is RunStatus.COMPLETED, outcome.error
+    assert len(llm.calls_for("SqlProposal")) == 1  # resuming did not ask the LLM again
+
+    run = repository.get_run(outcome.run_id)
+    assert run.status is RunStatus.COMPLETED and run.final_result["payload"]["headline"] == REPORT.headline
+    assert run.total_tokens == 3 * TOKENS_PER_CALL.total_tokens
+    steps = repository.list_steps(outcome.run_id)
+    assert [(s.node_id, s.status, s.attempt) for s in steps] == [
+        ("orchestrator", StepStatus.COMPLETED, 1),
+        ("sql_analysis", StepStatus.COMPLETED, 1),
+        ("insight", StepStatus.COMPLETED, 1),
+    ]
+    analysis = steps[1].output["payload"]
+    assert [q["row_count"] for q in analysis["queries"]][0] == 11
+    metrics = {m["name"]: m["value"] for m in analysis["metrics"]}
+    assert metrics["q1_periods"] == 11 and "q1_late_rate_pct_peak" in metrics
+    assert "q2_avg_delay_days_max" in metrics
+
+    assert _events(repository, outcome.run_id) == [
+        ("run_started", None),
+        ("node_started", "orchestrator"), ("node_completed", "orchestrator"), ("data_passed", "orchestrator"),
+        ("node_started", "sql_analysis"), ("awaiting_approval", "sql_analysis"),
+        ("approval_received", "sql_analysis"),
+        ("node_completed", "sql_analysis"), ("data_passed", "sql_analysis"),
+        ("node_started", "insight"), ("node_completed", "insight"),
+        ("run_completed", None),
+    ]
+    logs = [e.payload["message"] for e in repository.list_events(outcome.run_id) if e.event_type == "log"]
+    assert any("Query 1 returned 11 rows" in message for message in logs)
+
+    # The Insight Agent saw the real query rows and metric names.
+    insight_prompt = llm.calls_for("InsightReport")[0]["user"]
+    assert "q1_late_rate_pct_latest" in insight_prompt and "2018-08-01" in insight_prompt
+
+
+def test_rejection_with_feedback_writes_new_sql(make_runner, repository):
+    better = SqlProposal(
+        approach="Only the trend.", queries=[{"purpose": "Monthly late delivery rate", "sql": MONTHLY_SQL}]
+    )
+    runner, llm = make_runner(_answers(sql=[SQL, better]))
+    outcome = runner.submit(QUESTION)
+    outcome = runner.resume(outcome.run_id, ApprovalDecision(approved=False, feedback="Only the monthly trend."))
+
+    assert outcome.status is RunStatus.AWAITING_APPROVAL
+    assert outcome.approval_request["attempt"] == 2 and len(outcome.approval_request["queries"]) == 1
+    second_prompt = llm.calls_for("SqlProposal")[1]["user"]
+    assert "The reviewer rejected the SQL: Only the monthly trend." in second_prompt
+    assert "Late orders by customer state" in second_prompt  # the previous SQL is shown to the LLM
+
+    outcome = runner.resume(outcome.run_id, ApprovalDecision(approved=True))
+    assert outcome.status is RunStatus.COMPLETED
+    assert [s.node_id for s in repository.list_steps(outcome.run_id)] == ["orchestrator", "sql_analysis", "insight"]
+
+
+def test_rejection_without_feedback_ends_the_run(make_runner, repository):
+    runner, llm = make_runner(_answers())
+    outcome = runner.submit(QUESTION)
+    outcome = runner.resume(outcome.run_id, ApprovalDecision(approved=False))
+
+    assert outcome.status is RunStatus.REJECTED and outcome.error == "The reviewer rejected the SQL."
+    steps = repository.list_steps(outcome.run_id)
+    assert [(s.node_id, s.status) for s in steps] == [
+        ("orchestrator", StepStatus.COMPLETED), ("sql_analysis", StepStatus.REJECTED),
+    ]
+    assert llm.calls_for("InsightReport") == []
+    assert ("node_failed", "sql_analysis") in _events(repository, outcome.run_id)
+    with pytest.raises(RunNotResumableError):
+        runner.resume(outcome.run_id, ApprovalDecision(approved=True))
+
+
+def test_guard_errors_go_back_to_the_llm_before_review(make_runner):
+    bad = SqlProposal(approach="Raw table.", queries=[{"purpose": "Orders", "sql": "SELECT * FROM olist.orders"}])
+    runner, llm = make_runner(_answers(sql=[bad, SQL]))
+    outcome = runner.submit(QUESTION)
+
+    assert outcome.status is RunStatus.AWAITING_APPROVAL and outcome.approval_request["attempt"] == 2
+    assert "refused by the SQL guard" in llm.calls_for("SqlProposal")[1]["user"]
+    assert runner.resume(outcome.run_id, ApprovalDecision(approved=True)).status is RunStatus.COMPLETED
+
+
+def test_database_error_after_approval_asks_for_new_sql(make_runner):
+    broken = SqlProposal(approach="Typo.", queries=[
+        {"purpose": "Monthly late delivery rate", "sql": "SELECT no_such_column FROM analytics.order_delivery"},
+    ])
+    runner, llm = make_runner(_answers(sql=[broken, SQL]))
+    outcome = runner.submit(QUESTION)
+    outcome = runner.resume(outcome.run_id, ApprovalDecision(approved=True))
+
+    assert outcome.status is RunStatus.AWAITING_APPROVAL and outcome.approval_request["attempt"] == 2
+    assert "failed in the database" in llm.calls_for("SqlProposal")[1]["user"]
+
+
+def test_too_many_attempts_fail_the_run(make_runner, repository):
+    bad = SqlProposal(approach="Raw table.", queries=[{"purpose": "Orders", "sql": "DELETE FROM analytics.orders"}])
+    runner, llm = make_runner(_answers(sql=[bad, bad]), sql_max_attempts=2)
+    outcome = runner.submit(QUESTION)
+
+    assert outcome.status is RunStatus.FAILED and "No valid SQL after 2 attempts" in outcome.error
+    assert len(llm.calls_for("SqlProposal")) == 2
+    assert repository.list_steps(outcome.run_id)[-1].status is StepStatus.FAILED
+
+
+def test_unanswerable_question_stops_at_the_orchestrator(make_runner, repository):
+    no = OrchestratorDecision(answerable=False, reason="There is no weather data.")
+    runner, _ = make_runner(_answers(plan=no))
+    outcome = runner.submit("[test] What will the weather be tomorrow?")
+
+    assert outcome.status is RunStatus.FAILED and outcome.error == "There is no weather data."
+    assert [s.node_id for s in repository.list_steps(outcome.run_id)] == ["orchestrator"]
+
+
+def test_agent_crash_becomes_a_failed_step(make_runner, repository):
+    runner, _ = make_runner({"OrchestratorDecision": [RuntimeError("boom")]})
+    outcome = runner.submit(QUESTION)
+
+    assert outcome.status is RunStatus.FAILED and outcome.error == "Unexpected error (RuntimeError): boom"
+    step = repository.list_steps(outcome.run_id)[0]
+    assert step.status is StepStatus.FAILED and step.output["status"] == "failed"
+
+
+def test_unsupported_evidence_needs_review(make_runner, repository):
+    loose = InsightReport.model_validate({**REPORT.model_dump(), "verified_findings": [
+        {"statement": "Late rate tripled.", "evidence": ["late_rate_tripled_metric"]},
+    ]})
+    runner, _ = make_runner(_answers(report=loose))
+    outcome = runner.submit(QUESTION)
+    outcome = runner.resume(outcome.run_id, ApprovalDecision(approved=True))
+
+    assert outcome.status is RunStatus.NEEDS_REVIEW
+    assert "do not match any metric" in outcome.error
+    assert repository.list_steps(outcome.run_id)[-1].status is StepStatus.NEEDS_REVIEW
+    assert repository.get_run(outcome.run_id).final_result is not None
+
+
+def test_budget_error_fails_the_run_cleanly(make_runner):
+    from app.llm import BudgetExceededError
+
+    limit = BudgetExceededError("Daily token limit of 10 tokens is reached.")
+    runner, _ = make_runner({"OrchestratorDecision": [limit]})
+    outcome = runner.submit(QUESTION)
+    assert outcome.status is RunStatus.FAILED and outcome.error == "Daily token limit of 10 tokens is reached."
+
+
+def test_daily_token_usage_is_read_from_history(repository):
+    assert repository.tokens_used_today() >= 0
+
+
+def test_checkpoints_load_without_unregistered_types(make_runner, caplog):
+    runner, _ = make_runner(_answers())
+    outcome = runner.submit(QUESTION)
+    with caplog.at_level("WARNING", logger="langgraph"):
+        assert runner.resume(outcome.run_id, ApprovalDecision(approved=True)).status is RunStatus.COMPLETED
+    assert not [r for r in caplog.records if "unregistered type" in r.getMessage()]

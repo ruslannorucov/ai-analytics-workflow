@@ -1,0 +1,102 @@
+"""Insight Agent: turns query results and metrics into a business answer.
+
+Input:  the question, the plan's objective and assumptions, and SqlAnalysisResult
+        (queries with sample rows, Pandas metrics, data notes). No database access.
+Output: InsightOutput with an InsightReport.
+
+Verified findings vs hypotheses: a verified finding must cite evidence, and every
+evidence item must be the exact name of a metric or the purpose of a query from
+the analysis. Our code checks this after the LLM answers. A finding with
+evidence that does not exist puts the result in needs_review, so a human checks
+it before anybody trusts it.
+"""
+
+import json
+
+from langchain_core.runnables import RunnableConfig
+
+from app.models.agent_outputs import AgentStatus, InsightOutput, InsightReport, NextAction
+from app.models.enums import NodeId
+
+from .base import Agent
+from .context import AgentContext
+from .state import WorkflowState
+
+NODE = NodeId.INSIGHT
+
+SYSTEM_PROMPT = """\
+You are the Insight Agent of an AI analytics platform. You explain analysis
+results to business users. You never see the database; you only get the results
+below.
+
+Rules:
+- verified_findings: only statements the results show directly, with the numbers.
+  Each evidence item must be copied exactly from the metric names or the query
+  purposes listed below. No evidence, no verified finding.
+- hypotheses: possible causes the data does not prove. Say why each is plausible,
+  how to verify it, and your confidence.
+- Mention data limits, e.g. incomplete months at the edge of the data or small
+  row counts, in limitations.
+- headline: one sentence that answers the question. answer: 2-4 short paragraphs
+  in plain business English. recommendations: concrete actions.
+"""
+
+
+def run(state: WorkflowState, ctx: AgentContext, config: RunnableConfig) -> dict:
+    plan = state["orchestrator"].payload
+    analysis = state["sql_analysis"].payload
+    results = {
+        "queries": [
+            {"purpose": q.purpose, "sql": q.sql, "columns": q.columns, "row_count": q.row_count,
+             "rows": q.sample_rows, "rows_shown": len(q.sample_rows)}
+            for q in analysis.queries
+        ],
+        "metrics": [m.model_dump(exclude_none=True) for m in analysis.metrics],
+        "notes": analysis.notes,
+    }
+    user = "\n\n".join([
+        f"Question: {state['question']}",
+        f"Objective: {plan.objective}",
+        "Assumptions:\n" + "\n".join(f"- {a}" for a in plan.assumptions) if plan.assumptions else "Assumptions: none",
+        f"Analysis results (JSON):\n{json.dumps(results, ensure_ascii=False, default=str)}",
+    ])
+    ctx.log(NODE, f"Interpreting {len(analysis.queries)} results and {len(analysis.metrics)} metrics")
+    report = ctx.llm.structured(NODE, InsightReport, system=SYSTEM_PROMPT, user=user)
+
+    known = {m.name.lower() for m in analysis.metrics} | {q.purpose.lower() for q in analysis.queries}
+    unsupported = [
+        f"{finding.statement[:80]} -> {item}"
+        for finding in report.verified_findings
+        for item in finding.evidence
+        if item.strip().lower() not in known
+    ]
+    reasons = []
+    if unsupported:
+        reasons.append(f"{len(unsupported)} evidence references do not match any metric or query")
+        ctx.log(NODE, "Some evidence does not match the analysis", level="warning", unsupported=unsupported)
+    if not report.verified_findings:
+        reasons.append("no verified findings")
+    if state["sql_analysis"].status is AgentStatus.NEEDS_REVIEW:
+        reasons.append("the data analysis itself needs review")
+
+    ctx.log(NODE, f"{len(report.verified_findings)} verified findings, {len(report.hypotheses)} hypotheses")
+    summary = report.headline if len(report.headline) <= 500 else report.headline[:497] + "..."
+    return {NODE: InsightOutput(
+        status=AgentStatus.NEEDS_REVIEW if reasons else AgentStatus.COMPLETED,
+        summary=summary,
+        error=("Needs review: " + "; ".join(reasons)) if reasons else None,
+        next_action=NextAction.STOP,  # last agent of the workflow
+        payload=report,
+    )}
+
+
+INSIGHT_AGENT = Agent(
+    node_id=NODE,
+    run=run,
+    output_model=InsightOutput,
+    step_input=lambda state: {
+        "objective": state["orchestrator"].payload.objective,
+        "queries": [q.purpose for q in state["sql_analysis"].payload.queries],
+        "metrics": len(state["sql_analysis"].payload.metrics),
+    },
+)

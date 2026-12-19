@@ -104,6 +104,16 @@ class RunRepository:
             ).all()
         return [Run.model_validate(row) for row in rows]
 
+    def tokens_used_today(self) -> int:
+        """Tokens used by all runs created since midnight UTC (for the daily budget)."""
+        with self._transaction() as conn:
+            return conn.execute(
+                text(
+                    "SELECT COALESCE(sum(total_tokens), 0) FROM app.runs "
+                    "WHERE created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'"
+                )
+            ).scalar_one()
+
     def start_run(self, run_id: UUID) -> Run:
         return self._update_run(run_id, "status = 'running', started_at = now()", "status = 'pending'", {})
 

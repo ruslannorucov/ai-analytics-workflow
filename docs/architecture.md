@@ -9,7 +9,8 @@ FastAPI backend ------------------------+
    |
    +-- Run history (RunRepository, role app_writer, schema app)
    |
-   +-- LangGraph workflow: Orchestrator -> SQL & Data Analysis -> Insight
+   +-- LangGraph workflow: Orchestrator -> SQL & Data Analysis -> Insight  (see agents.md)
+   |        |   pauses for human approval before any generated SQL runs
    |        |
    |        +-- LLM layer (provider-independent, budget guard) --> Gemini API
    |
