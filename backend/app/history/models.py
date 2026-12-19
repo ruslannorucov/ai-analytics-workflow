@@ -1,0 +1,61 @@
+"""Records of the run history tables (schema app), as returned by RunRepository.
+
+The API returns these models directly, so the JSON the browser receives has
+exactly the shape of the stored history.
+"""
+
+import datetime as dt
+from decimal import Decimal
+from typing import Any
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict
+
+from app.models.enums import RunStatus, StepStatus
+
+
+class _Record(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+
+class Run(_Record):
+    id: UUID
+    question: str
+    model: str
+    status: RunStatus
+    created_at: dt.datetime
+    started_at: dt.datetime | None
+    finished_at: dt.datetime | None
+    duration_ms: int | None
+    prompt_tokens: int
+    completion_tokens: int
+    total_tokens: int
+    cost_estimate_usd: Decimal | None
+    final_result: dict[str, Any] | None
+    error: str | None
+
+
+class RunStep(_Record):
+    id: int
+    run_id: UUID
+    node_id: str
+    attempt: int
+    status: StepStatus
+    started_at: dt.datetime | None
+    finished_at: dt.datetime | None
+    duration_ms: int | None
+    prompt_tokens: int
+    completion_tokens: int
+    input: dict[str, Any] | None
+    output: dict[str, Any] | None
+    error: str | None
+
+
+class RunEvent(_Record):
+    id: int
+    run_id: UUID
+    seq: int
+    event_type: str
+    node_id: str | None
+    payload: dict[str, Any]
+    created_at: dt.datetime

@@ -1,0 +1,137 @@
+# Backend API (Phase 3)
+
+The FastAPI application is the single entry point of the backend. The browser
+(Phase 6) talks only to it; it talks to the databases and, from Phase 4, to the
+agents.
+
+```
+backend/app/
+  main.py            create_app(): settings, logging, shared objects, routers
+  config.py          Settings (pydantic-settings), read once from the environment
+  logging_config.py  log format and levels
+  api/               HTTP layer: routers, request/response schemas, errors
+    health.py        GET /health
+    workflow.py      GET /workflow
+    runs.py          POST /runs, GET /runs, GET /runs/{id}
+  workflow/          workflow graph definition (nodes and edges), one source of truth
+  models/            statuses, node ids and structured agent outputs
+  history/           run history in the app schema (RunRepository, role app_writer)
+  datasource/        Data Source Layer (Phase 2, role analytics_reader)
+```
+
+Layers only call downwards: `api` -> `workflow` / `history` / `datasource`.
+Nothing below `api` knows about HTTP.
+
+## Run it
+
+From `backend/`, with `backend/.env` filled in (see `.env.example`):
+
+```
+pip install -r requirements.txt
+uvicorn app.main:app --reload
+```
+
+Open http://127.0.0.1:8000/docs: FastAPI generates interactive documentation
+from the code, where every endpoint can be tried from the browser.
+
+## Endpoints
+
+| Method and path | What it does | Status codes |
+|---|---|---|
+| `GET /health` | Checks both databases: a real guarded query as `analytics_reader`, and a read of `app.runs` as `app_writer`. | 200 ok, 503 degraded |
+| `GET /workflow` | The workflow graph: nodes (agents), edges (what travels between them), entry node. No states. | 200 |
+| `POST /runs` | Records a new run for a question. Body: `{"question": "...", "model": null}`. Returns the run with status `pending` and a `Location` header. | 201, 422 invalid input, 503 database down |
+| `GET /runs?limit=20&offset=0` | Most recent runs first (limit 1 to 100). | 200 |
+| `GET /runs/{id}` | One run with its steps (`steps` is empty until Phase 4). | 200, 404, 422 not a UUID |
+
+Errors always have the shape `{"detail": "..."}` and never contain SQL,
+connection URLs or stack traces; those go to the server log only.
+
+In Phase 3 a run stays `pending`: nothing executes it yet. Phase 4 adds the
+agents that pick it up, Phase 5 the live events (`GET /runs/{id}/events`, SSE)
+and the SQL approval endpoint.
+
+## Settings
+
+`app/config.py` defines one `Settings` class. pydantic-settings reads each field
+from the environment variable with the same name in upper case, falling back to
+`backend/.env`, converts it to the declared type and validates it. The API does
+not start with a missing or invalid value, and the error names the variable
+without showing any secret.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `ANALYTICS_DATABASE_URL` | required | Read-only role for the agents (Data Source Layer). |
+| `APP_DATABASE_URL` | required | Writer role for run history (schema `app`). |
+| `ANALYTICS_SCHEMA`, `ANALYTICS_ALLOWED_TABLES` | `analytics`, all | See [data-source-layer.md](data-source-layer.md). |
+| `SQL_MAX_ROWS`, `SQL_TIMEOUT_SECONDS` | `1000`, `30` | Query limits. |
+| `SQL_APPROVAL_MODE` | `always` | Human approval of generated SQL (Phase 4). |
+| `LLM_PROVIDER`, `LLM_MODEL` | `google_genai`, `gemini-flash-latest` | Default model of a run. |
+| `LLM_ALLOWED_MODELS` | only `LLM_MODEL` | Comma-separated models `POST /runs` accepts in `model`. |
+| `GEMINI_API_KEY` | none | LLM key (Phase 4). |
+| `LLM_MAX_TOKENS_PER_RUN`, `LLM_DAILY_TOKEN_LIMIT` | `50000`, `500000` | Budget guard (Phase 4). |
+| `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR`. |
+| `MAX_QUESTION_LENGTH` | `2000` | Longest question `POST /runs` accepts. |
+
+## Structured agent outputs
+
+`app/models/agent_outputs.py` defines what each agent returns (roadmap addition B).
+Every agent returns the same envelope with a typed payload:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `agent` | node id | Fixed per output type. |
+| `status` | `completed`, `needs_review`, `failed` | Not free text: anything else fails validation. |
+| `summary` | text | One or two sentences for the workflow UI. |
+| `next_action` | `continue`, `retry`, `await_human`, `stop` | What the workflow does next. |
+| `error` | text | Required when `status` is `failed`. |
+| `payload` | per agent | Required unless `status` is `failed`. |
+
+| Agent | Output | Payload |
+|---|---|---|
+| Orchestrator | `OrchestratorOutput` | `AnalysisPlan`: objective, ordered steps (each for `sql_analysis` or `insight`, with `depends_on`), views to read, assumptions. |
+| SQL & Data Analysis | `SqlAnalysisOutput` | `SqlAnalysisResult`: executed queries (SQL after the guard, columns, row count, up to 10 sample rows), computed metrics, data notes. |
+| Insight | `InsightOutput` | `InsightReport`: headline, answer, verified findings (each with evidence), hypotheses (rationale, how to verify, confidence), recommendations, limitations. |
+
+Agents never pass raw DataFrames or full result sets: `QueryOutput.from_query_result`
+keeps the row count, the columns and a few sample rows, with database values
+(Decimal, dates, UUIDs) converted to JSON values. Unknown fields are rejected, so
+a malformed LLM answer fails loudly instead of losing data.
+
+## Run history
+
+`app/history/repository.py` (`RunRepository`) is the only code that writes the
+`app` schema, as the `app_writer` role. It cannot read company data, and it
+cannot delete history (tests prove both).
+
+```
+create_run -> start_run -> [start_step -> (set_step_status) -> finish_step]* -> finish_run
+append_event at every step (numbered 1, 2, 3, ... per run, for replay)
+```
+
+- A node that runs again (e.g. SQL regenerated after a rejection) gets the next
+  `attempt` number.
+- `finish_step` adds the step's tokens to the run totals in the same transaction.
+- Finished runs and steps cannot be changed again.
+- Event numbers are assigned while the run row is locked, so two writers never
+  take the same number.
+
+## Tests
+
+From `backend/`:
+
+```
+python -m pytest
+```
+
+| File | Needs the database | What it checks |
+|---|---|---|
+| `test_config.py` | no | Types, defaults, comma lists, secret-free errors |
+| `test_models.py` | no | Statuses match the SQL CHECK constraints, agent output rules, workflow graph |
+| `test_sql_guard.py` | no | SQL guard (Phase 2) |
+| `test_run_history.py` | yes | Run lifecycle, attempts, token totals, event order, app_writer limits |
+| `test_api.py` | yes (one test no) | Every endpoint, input validation, 404/422/503 |
+| `test_postgres_datasource.py` | yes | Data Source Layer (Phase 2) |
+
+Database tests are skipped when the URLs are not configured. Test runs stay in
+`app.runs` with questions starting with `[test]`.

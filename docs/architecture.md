@@ -5,6 +5,9 @@ Browser (React + React Flow)
    |  HTTP (POST /runs, approvals)      ^  SSE (live execution events)
    v                                    |
 FastAPI backend ------------------------+
+   |  /health  /workflow  /runs  (see api.md)
+   |
+   +-- Run history (RunRepository, role app_writer, schema app)
    |
    +-- LangGraph workflow: Orchestrator -> SQL & Data Analysis -> Insight
    |        |

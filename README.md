@@ -30,6 +30,7 @@ docs/       Architecture notes and diagrams
 - Phase 0: environment setup. See [docs/architecture.md](docs/architecture.md).
 - Phase 1: database. Olist data, analytical views, read-only agent role and run history schema. See [docs/database.md](docs/database.md).
 - Phase 2: Data Source Layer. `DataSource` interface, PostgreSQL implementation and SQL guard. See [docs/data-source-layer.md](docs/data-source-layer.md).
+- Phase 3: FastAPI backend skeleton. Settings, logging, `GET /health`, `GET /workflow`, `POST /runs`, `GET /runs`, `GET /runs/{id}`, structured agent output models and run history storage. See [docs/api.md](docs/api.md).
 
 ## Configuration
 
@@ -61,5 +62,15 @@ From `backend/`:
 
 ```
 python scripts/try_data_source.py   # what the agents see, a real query, refused queries
-python -m pytest                    # SQL guard and data source tests
+python -m pytest                    # all tests
 ```
+
+## Run the API
+
+From `backend/`:
+
+```
+uvicorn app.main:app --reload
+```
+
+Then open http://127.0.0.1:8000/docs. Details in [docs/api.md](docs/api.md).

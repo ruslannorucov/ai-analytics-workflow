@@ -1,11 +1,13 @@
 """Integration tests: the Data Source Layer against a real PostgreSQL with the Phase 1 database.
 
-Needs ANALYTICS_DATABASE_URL (environment or backend/.env) pointing to the
-analytics_reader role, and the Olist data loaded. Skipped when not configured.
+Needs the database URLs (environment or backend/.env), ANALYTICS_DATABASE_URL
+pointing to the analytics_reader role, and the Olist data loaded. Skipped when
+not configured.
 """
 
 import pytest
 
+from app.config import ConfigError, load_settings
 from app.datasource import (
     DataSourceConfigError,
     DataSourceConnectionError,
@@ -26,9 +28,9 @@ EXPECTED_VIEWS = {
 @pytest.fixture(scope="module")
 def settings() -> DataSourceSettings:
     try:
-        return DataSourceSettings.from_env()
-    except DataSourceConfigError:
-        pytest.skip("ANALYTICS_DATABASE_URL is not configured")
+        return load_settings().data_source
+    except ConfigError:
+        pytest.skip("database URLs are not configured")
 
 
 @pytest.fixture(scope="module")

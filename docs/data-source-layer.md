@@ -64,6 +64,11 @@ guard on purpose and shows the role still refuses writes and raw tables.
 
 ## Configuration
 
+The layer itself reads no environment variables: it receives a `DataSourceSettings`
+object. The application builds it from its settings (`app/config.py`,
+`get_settings().data_source`, Phase 3), so a future version can build it from a
+stored company connection instead.
+
 | Variable | Default | Meaning |
 |---|---|---|
 | `ANALYTICS_DATABASE_URL` | required | URL of the read-only role. The scheme picks the implementation (`postgresql://`). |
@@ -89,8 +94,8 @@ From `backend/`, with `ANALYTICS_DATABASE_URL` set and the Phase 1 data loaded:
 ```
 pip install -r requirements.txt
 python scripts/try_data_source.py   # schema, a real query, refused queries
-python -m pytest                    # 75 tests: guard unit tests + database tests
+python -m pytest                    # guard unit tests + database tests
 ```
 
-The guard tests need no database. The database tests are skipped when
-`ANALYTICS_DATABASE_URL` is not set.
+The guard tests need no database. The database tests are skipped when the
+database URLs are not set.

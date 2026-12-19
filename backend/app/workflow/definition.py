@@ -1,0 +1,87 @@
+"""The workflow graph, defined once.
+
+GET /workflow serves this definition so the React Flow UI can draw the nodes and
+edges (Phase 6). The LangGraph graph is built from the same definition in Phase 4,
+so the picture in the browser and the graph that really runs cannot drift apart.
+
+This module describes only the structure. Node states (running, completed, ...)
+never come from here: they come from real execution events (Phase 5).
+"""
+
+from typing import Literal
+
+from pydantic import BaseModel
+
+from app.models.enums import NodeId
+
+
+class WorkflowNode(BaseModel):
+    id: NodeId
+    label: str
+    kind: Literal["agent"]
+    description: str
+    output_model: str  # name of the payload model this node produces (see app/models/agent_outputs.py)
+
+
+class WorkflowEdge(BaseModel):
+    id: str
+    source: NodeId
+    target: NodeId
+    label: str  # what travels along the edge
+
+
+class WorkflowDefinition(BaseModel):
+    id: str
+    name: str
+    version: int
+    entry_node: NodeId
+    nodes: list[WorkflowNode]
+    edges: list[WorkflowEdge]
+
+    def node(self, node_id: NodeId) -> WorkflowNode:
+        return next(node for node in self.nodes if node.id == node_id)
+
+
+WORKFLOW = WorkflowDefinition(
+    id="analytics",
+    name="Analytical question workflow",
+    version=1,
+    entry_node=NodeId.ORCHESTRATOR,
+    nodes=[
+        WorkflowNode(
+            id=NodeId.ORCHESTRATOR,
+            label="Orchestrator Agent",
+            kind="agent",
+            description="Understands the question and creates the analysis plan.",
+            output_model="AnalysisPlan",
+        ),
+        WorkflowNode(
+            id=NodeId.SQL_ANALYSIS,
+            label="SQL & Data Analysis Agent",
+            kind="agent",
+            description="Writes SQL, runs it through the Data Source Layer and analyses the results with Pandas.",
+            output_model="SqlAnalysisResult",
+        ),
+        WorkflowNode(
+            id=NodeId.INSIGHT,
+            label="Insight Agent",
+            kind="agent",
+            description="Interprets the results, separates verified findings from hypotheses and writes the answer.",
+            output_model="InsightReport",
+        ),
+    ],
+    edges=[
+        WorkflowEdge(
+            id="orchestrator-sql_analysis",
+            source=NodeId.ORCHESTRATOR,
+            target=NodeId.SQL_ANALYSIS,
+            label="Analysis plan",
+        ),
+        WorkflowEdge(
+            id="sql_analysis-insight",
+            source=NodeId.SQL_ANALYSIS,
+            target=NodeId.INSIGHT,
+            label="Query results and metrics",
+        ),
+    ],
+)
