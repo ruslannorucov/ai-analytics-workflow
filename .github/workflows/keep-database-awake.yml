@@ -1,0 +1,29 @@
+# Supabase pauses a free project after a week without activity. This runs one
+# small read-only query every three days so the demo database stays available.
+# Uses the read-only analytics role; does nothing until the secret is set.
+
+name: Keep database awake
+
+on:
+  schedule:
+    - cron: "17 6 */3 * *"   # 06:17 UTC every third day
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      ANALYTICS_DATABASE_URL: ${{ secrets.ANALYTICS_DATABASE_URL }}
+    steps:
+      - name: Run a read-only query
+        run: |
+          if [ -z "$ANALYTICS_DATABASE_URL" ]; then
+            echo "ANALYTICS_DATABASE_URL is not set yet; nothing to do."
+            exit 0
+          fi
+          psql "$ANALYTICS_DATABASE_URL" -v ON_ERROR_STOP=1 -At \
+            -c "SELECT count(*) || ' orders' FROM analytics.orders"

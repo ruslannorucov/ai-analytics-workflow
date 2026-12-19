@@ -115,3 +115,9 @@ docker run --env-file backend/.env -p 8000:8000 ai-analytics-workflow
 ```
 
 Then open http://localhost:8000. Details in [docs/deployment.md](docs/deployment.md).
+
+## Deploy
+
+`render.yaml` deploys the image to Render's free plan as a Blueprint
+(**New > Blueprint** in Render, then fill in the three secrets). Steps and limits
+in [docs/deployment.md](docs/deployment.md).
