@@ -1,0 +1,72 @@
+# Sets up the analytics database (Phase 1 scripts) on Supabase, or any PostgreSQL,
+# without a local computer. Run it by hand: Actions > Set up database > Run workflow.
+#
+# Needs three repository secrets (Settings > Secrets and variables > Actions):
+#   DATABASE_ADMIN_URL      owner connection, used only for setup
+#   ANALYTICS_DATABASE_URL  read-only role for the agents (analytics_reader)
+#   APP_DATABASE_URL        run history writer (app_writer)
+# On Supabase use the Session pooler URLs (port 5432): GitHub's runners have no
+# IPv6, and Supabase's direct connection is IPv6-only.
+#
+# Every step is safe to run again: roles are updated, applied migrations are
+# skipped and the Olist load replaces the data in one transaction.
+
+name: Set up database
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "full = roles, migrations, data load and checks; verify = checks only"
+        type: choice
+        options: [full, verify]
+        default: full
+
+permissions:
+  contents: read
+
+concurrency:
+  group: setup-database
+  cancel-in-progress: false
+
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DATABASE_ADMIN_URL: ${{ secrets.DATABASE_ADMIN_URL }}
+      ANALYTICS_DATABASE_URL: ${{ secrets.ANALYTICS_DATABASE_URL }}
+      APP_DATABASE_URL: ${{ secrets.APP_DATABASE_URL }}
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Check the database URLs
+        run: python scripts/check_database_urls.py
+
+      - name: Download the Olist dataset
+        if: inputs.mode == 'full'
+        run: python scripts/download_olist.py
+
+      - name: Create roles and apply migrations
+        if: inputs.mode == 'full'
+        run: python scripts/setup_database.py
+
+      - name: Load the Olist data
+        if: inputs.mode == 'full'
+        run: python scripts/load_olist.py
+
+      - name: Verify the database
+        run: python scripts/verify_database.py
