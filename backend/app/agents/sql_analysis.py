@@ -45,7 +45,7 @@ from .context import AgentContext
 from .state import ApprovalDecision, CheckedQuery, SqlProposal, WorkflowState
 
 NODE = NodeId.SQL_ANALYSIS
-SAMPLE_ROWS = 30  # rows of each result passed on to the Insight Agent
+SAMPLE_ROWS = 50  # rows of each result passed on to the Insight Agent
 
 SYSTEM_PROMPT = """\
 You are the SQL & Data Analysis Agent of an AI analytics platform. You write

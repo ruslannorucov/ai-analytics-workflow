@@ -33,6 +33,9 @@ Rules:
 - verified_findings: only statements the results show directly, with the numbers.
   Each evidence item must be copied exactly from the metric names or the query
   purposes listed below. No evidence, no verified finding.
+- A relationship between two measures ("X is related to Y", "X drives Y") is a
+  verified finding only when a *_corr_* metric backs it; quote its r value.
+  Correlation is not causation: a cause is always a hypothesis.
 - hypotheses: possible causes the data does not prove. Say why each is plausible,
   how to verify it, and your confidence.
 - Mention data limits, e.g. incomplete months at the edge of the data or small
