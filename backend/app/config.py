@@ -46,12 +46,20 @@ class Settings(BaseSettings):
     sql_max_rows: PositiveInt = 1000
     sql_timeout_seconds: PositiveInt = 30
     sql_approval_mode: Literal["always"] = "always"
+    sql_max_attempts: PositiveInt = 3  # SQL generations per run (guard errors, rejections, failed queries)
 
-    # -- LLM (used from Phase 4) --
+    # -- LLM --
     llm_provider: str = "google_genai"
     llm_model: str = "gemini-flash-latest"
     llm_allowed_models: CommaSeparated = []  # empty = only llm_model
     gemini_api_key: SecretStr | None = None
+    llm_temperature: float = Field(default=0.0, ge=0.0, le=2.0)
+    llm_max_output_tokens: PositiveInt = 8192  # per call, thinking tokens included
+    # Gemini "thinking" tokens per call: 0 = off where the model allows it, -1 = the model decides.
+    llm_thinking_budget: int | None = Field(default=1024, ge=-1)
+    llm_timeout_seconds: PositiveInt = 180
+    llm_max_retries: int = Field(default=4, ge=0, le=10)  # provider retries on 429/503 ("high demand")
+    # -- budget guard --
     llm_max_tokens_per_run: PositiveInt = 50_000
     llm_daily_token_limit: PositiveInt = 500_000
 
