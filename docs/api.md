@@ -147,3 +147,13 @@ python -m pytest
 
 Database tests are skipped when the URLs are not configured. Test runs stay in
 `app.runs` with questions starting with `[test]`.
+
+
+## DELETE /runs/{id} (Phase 7)
+
+Removes a finished run from the history: `204 No Content`. The run is hidden
+(`app.runs.hidden_at`), not erased: it disappears from `GET /runs`,
+`GET /runs/{id}` and its event stream (404), but still counts toward the daily
+token budget, and the writer role keeps having no DELETE privilege. A run that is
+still working answers `409`. With `DEMO_ACCESS_CODE` set it needs the
+`X-Access-Code` header, like asking a question.

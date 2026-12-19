@@ -10,6 +10,10 @@
 #
 # Every step is safe to run again: roles are updated, applied migrations are
 # skipped and the Olist load replaces the data in one transaction.
+#
+# It also runs by itself when a new migration reaches main: then it only applies
+# the migrations and runs the checks (no download, no data load), so the
+# database is ready before the new code is deployed.
 
 name: Set up database
 
@@ -21,6 +25,9 @@ on:
         type: choice
         options: [full, verify]
         default: full
+  push:
+    branches: [main]
+    paths: ["backend/db/migrations/**"]
 
 permissions:
   contents: read
@@ -61,7 +68,7 @@ jobs:
         run: python scripts/download_olist.py
 
       - name: Create roles and apply migrations
-        if: inputs.mode == 'full'
+        if: inputs.mode == 'full' || github.event_name == 'push'
         run: python scripts/setup_database.py
 
       - name: Load the Olist data

@@ -434,6 +434,61 @@ code {
 .hist.is-active {
   background: var(--sf2);
 }
+.hist-row {
+  position: relative;
+}
+.hist-row .hist {
+  padding-right: 40px; /* room for the delete button */
+}
+.hist-del {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 36px;
+  height: 36px;
+  color: var(--mu);
+  opacity: 0;
+}
+.hist-row:hover .hist-del,
+.hist-del:focus-visible {
+  opacity: 1;
+}
+@media (hover: none) {
+  .hist-del {
+    opacity: 1; /* touch screens have no hover */
+  }
+}
+.hist-del:hover {
+  color: var(--bad);
+}
+.hist-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px 10px;
+  font-size: 13.5px;
+}
+.hist-confirm span {
+  flex: 1;
+  min-width: 100%;
+  font-weight: 600;
+}
+.hist-error {
+  width: 100%;
+  color: var(--bad);
+  font-size: 13px;
+}
+.btn-small {
+  min-height: 34px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+.btn-danger {
+  background: var(--bad);
+  border-color: var(--bad);
+  color: var(--on-pr);
+}
 .hist-q {
   font-size: 14px;
   font-weight: 500;

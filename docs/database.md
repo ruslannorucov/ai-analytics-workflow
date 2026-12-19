@@ -85,7 +85,8 @@ passwords written in the URLs. Use the session pooler, not the direct connection
 GitHub's runners have no IPv6. The loaded database takes about 260 MB of
 Supabase's 500 MB free quota.
 
-Migrations live in `backend/db/migrations/` and are applied in name order. An
+Migrations live in `backend/db/migrations/` and are applied in name order. A push to `main` that adds a migration
+runs the setup workflow by itself (migrations and checks only). An
 applied migration is never edited: changes go into a new numbered file.
 
 ## Dataset
