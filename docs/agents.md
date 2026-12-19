@@ -31,6 +31,13 @@ Orchestrator Agent ------------> SQL & Data Analysis Agent ---------------> Insi
 | `app/llm/` | Provider-independent LLM layer and the budget guard |
 | `scripts/run_question.py` | Ask a question from the terminal |
 
+## Language of the answer
+
+The interface is English, but the agents answer in the language of the question
+(`app/agents/language.py`). Ask in Azerbaijani and the plan, the SQL explanations
+in the approval card, the answer, findings and follow-up questions come back in
+Azerbaijani. View names, column names, SQL and metric names stay in English.
+
 ## How a run works
 
 1. `WorkflowRunner.submit(question)` records the run (`app.runs`) and starts the graph

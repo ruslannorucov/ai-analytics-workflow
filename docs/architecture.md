@@ -32,3 +32,7 @@ Key rules:
 - Agents see only the documented `analytics` views, never the raw tables (see [database.md](database.md)).
 - Credentials come only from environment variables; the frontend never sees them.
 - The UI shows only real backend execution events.
+
+In production (Phase 7) the built browser app and the FastAPI backend are one Docker
+image: FastAPI serves the interface at `/` and the API at `/api`, so the browser
+talks to one address. See [deployment.md](deployment.md).
