@@ -9,6 +9,7 @@ import Header from './components/Header';
 import Sidebar from './components/Sidebar';
 import { buildRunState, isFinished } from './state/runState';
 import { useReplay } from './state/useReplay';
+import { CHAT_MIN_WIDTH, usePanelWidth } from './state/usePanelWidth';
 import { useTheme } from './state/useTheme';
 
 const DESKTOP = '(min-width: 901px)';
@@ -28,6 +29,8 @@ export default function App() {
   const [sideOpen, setSideOpen] = useState(false); // phone/tablet only: the sidebar as a drawer
   const [panelOpen, setPanelOpen] = useState(() => window.matchMedia(DESKTOP).matches);
   const [tab, setTab] = useState(null); // null = automatic: Workflow while running, Report when done
+  const [panelWidth, setPanelWidth] = usePanelWidth();
+  const chatRef = useRef(null);
 
   // -- data ---------------------------------------------------------------------------------
   const refreshRuns = useCallback(() => {
@@ -144,6 +147,12 @@ export default function App() {
 
   const activeTab = tab ?? (finished ? 'report' : 'workflow');
 
+  // The panel may take the space the chat can spare: the chat keeps at least CHAT_MIN_WIDTH.
+  const maxPanelWidth = useCallback(
+    (current) => current + (chatRef.current?.offsetWidth ?? 0) - CHAT_MIN_WIDTH,
+    [],
+  );
+
   return (
     <div className="app">
       <Sidebar
@@ -158,7 +167,7 @@ export default function App() {
       />
       {sideOpen && <button type="button" className="scrim" aria-label="Close menu" onClick={() => setSideOpen(false)} />}
 
-      <main className="chat">
+      <main className="chat" ref={chatRef}>
         <Header
           title={runId ? state.question || 'Loading…' : 'New question'}
           theme={theme}
@@ -202,6 +211,9 @@ export default function App() {
           state={state}
           workflow={workflow}
           replaying={replay.replaying}
+          width={panelWidth}
+          onResize={setPanelWidth}
+          getMaxWidth={maxPanelWidth}
         />
       )}
     </div>
