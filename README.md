@@ -34,6 +34,7 @@ docs/       Architecture notes and diagrams
 - Phase 4: LangGraph agents. Orchestrator, SQL & Data Analysis (with human approval of the SQL) and Insight agents, Pandas metrics, budget guard, run history events. See [docs/agents.md](docs/agents.md).
 - Phase 5: live events. `POST /runs` runs the agents in the background, `GET /runs/{id}/events` streams every event over SSE (live, replay, reconnect), `POST /runs/{id}/approval` answers the SQL approval. See [docs/live-events.md](docs/live-events.md).
 - Phase 6: web interface. A chat for the question and the answer, a React Flow workflow of the agents driven only by real SSE events, SQL approval in the chat, a report panel, run history with replay, light and dark mode. See [docs/frontend.md](docs/frontend.md).
+- Phase 7: integration and deployment. Database setup and all tests on GitHub Actions, one Docker image that serves the interface and the API. See [docs/deployment.md](docs/deployment.md).
 
 ## Configuration
 
@@ -102,3 +103,15 @@ npm run dev
 ```
 
 Then open http://localhost:5173. Details in [docs/frontend.md](docs/frontend.md).
+
+## Run everything in one container
+
+The `Dockerfile` builds the interface and the API into one image; FastAPI serves
+both at one address (the interface at `/`, the API at `/api`):
+
+```
+docker build -t ai-analytics-workflow .
+docker run --env-file backend/.env -p 8000:8000 ai-analytics-workflow
+```
+
+Then open http://localhost:8000. Details in [docs/deployment.md](docs/deployment.md).

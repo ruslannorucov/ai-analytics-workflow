@@ -86,3 +86,12 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+
+  docker:
+    # The hosting builds this same image, so a broken Dockerfile shows up here first.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build the image
+        run: docker build -t ai-analytics-workflow .
