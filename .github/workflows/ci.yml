@@ -1,0 +1,97 @@
+# Runs every test on each pull request and on every push to main, so a change
+# that breaks the backend or the web interface is visible before it is merged.
+#
+# The backend tests use a throwaway PostgreSQL 16 on the runner, set up with the
+# same scripts as Supabase (roles, migrations, Olist data). No secrets are needed:
+# the agents use a fake LLM in the tests.
+
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ci-only-password
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      # Throwaway database that exists only during this job.
+      DATABASE_ADMIN_URL: postgresql://postgres:ci-only-password@localhost:5432/postgres
+      ANALYTICS_DATABASE_URL: postgresql://analytics_reader:CiReaderPassword123@localhost:5432/postgres
+      APP_DATABASE_URL: postgresql://app_writer:CiWriterPassword123@localhost:5432/postgres
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      # The Olist files never change (their checksums are fixed in download_olist.py).
+      - name: Cache the Olist dataset
+        uses: actions/cache@v5
+        with:
+          path: data/raw
+          key: olist-${{ hashFiles('backend/scripts/download_olist.py') }}
+
+      - name: Prepare the test database
+        run: |
+          python scripts/download_olist.py
+          python scripts/setup_database.py
+          python scripts/load_olist.py
+
+      - name: Run the tests
+        run: python -m pytest
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
+  docker:
+    # The hosting builds this same image, so a broken Dockerfile shows up here first.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build the image
+        run: docker build -t ai-analytics-workflow .

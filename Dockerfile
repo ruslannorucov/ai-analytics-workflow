@@ -1,0 +1,35 @@
+# One image for the whole platform (Phase 7): FastAPI serves the API under /api
+# and the built React interface at /. Hosting-neutral: Render, Railway, Fly.io or
+# any server that runs a container. Configuration comes only from environment
+# variables (see backend/.env.example); no secret is baked into the image.
+#
+#   docker build -t ai-analytics-workflow .
+#   docker run --env-file backend/.env -p 8000:8000 ai-analytics-workflow
+
+# --- Stage 1: build the web interface (Node is needed only here) ---
+FROM node:24-slim AS frontend
+WORKDIR /app/frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+COPY frontend/ ./
+RUN npm run build
+
+# --- Stage 2: the Python backend, plus the built interface from stage 1 ---
+FROM python:3.12-slim
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+WORKDIR /app/backend
+COPY backend/requirements.txt ./
+RUN pip install -r requirements.txt
+COPY backend/ ./
+COPY --from=frontend /app/frontend/dist /app/frontend/dist
+
+# Run as an unprivileged user, not root.
+RUN useradd --create-home --uid 10001 app
+USER app
+
+EXPOSE 8000
+# One process: paused runs (SQL approval) live in its memory. Hosts set PORT.
+CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips '*'"]
