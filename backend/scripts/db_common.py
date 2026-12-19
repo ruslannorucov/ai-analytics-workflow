@@ -43,7 +43,22 @@ def libpq_url(url: str) -> str:
 
 
 def connect(env_var: str, **kwargs) -> psycopg.Connection:
-    return psycopg.connect(libpq_url(require_env(env_var)), connect_timeout=10, **kwargs)
+    """Open a connection; a failed login ends the script with a hint instead of a traceback."""
+    try:
+        return psycopg.connect(libpq_url(require_env(env_var)), connect_timeout=10, **kwargs)
+    except psycopg.OperationalError as exc:
+        message = str(exc)
+        if "password authentication failed" in message:
+            hint = (
+                "the database refused the password in this URL. For DATABASE_ADMIN_URL it is the "
+                "database password (Supabase: Project Settings > Database), not the account password; "
+                "after a reset, update the URL. Role passwords are set by setup_database.py."
+            )
+        elif "timeout" in message or "could not translate host name" in message:
+            hint = "the database server could not be reached; check the host and port in this URL."
+        else:
+            hint = message.strip().splitlines()[-1]
+        sys.exit(f"[FAIL] connection with {env_var} ({describe(env_var)}): {hint}")
 
 
 def role_credentials(env_var: str) -> tuple[str, str]:
