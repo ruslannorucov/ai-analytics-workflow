@@ -12,8 +12,9 @@ backend/app/
   api/               HTTP layer: routers, request/response schemas, errors
     health.py        GET /health
     workflow.py      GET /workflow
-    runs.py          POST /runs, GET /runs, GET /runs/{id}
-  workflow/          workflow graph definition (nodes and edges), one source of truth
+    runs.py          POST /runs, GET /runs, GET /runs/{id}, POST /runs/{id}/approval
+    events.py        GET /runs/{id}/events (SSE, Phase 5)
+  workflow/          workflow definition, LangGraph graph, runner, background executor
   models/            statuses, node ids and structured agent outputs
   history/           run history in the app schema (RunRepository, role app_writer)
   datasource/        Data Source Layer (Phase 2, role analytics_reader)
@@ -40,17 +41,19 @@ from the code, where every endpoint can be tried from the browser.
 |---|---|---|
 | `GET /health` | Checks both databases: a real guarded query as `analytics_reader`, and a read of `app.runs` as `app_writer`. | 200 ok, 503 degraded |
 | `GET /workflow` | The workflow graph: nodes (agents), edges (what travels between them), entry node. No states. | 200 |
-| `POST /runs` | Records a new run for a question. Body: `{"question": "...", "model": null}`. Returns the run with status `pending` and a `Location` header. | 201, 422 invalid input, 503 database down |
+| `POST /runs` | Records a new run and starts it in the background. Body: `{"question": "...", "model": null}`. Returns the run with status `pending` and a `Location` header at once. | 201, 422 invalid input, 503 database down |
 | `GET /runs?limit=20&offset=0` | Most recent runs first (limit 1 to 100). | 200 |
 | `GET /runs/{id}` | One run with its steps (`steps` fills as agents run). | 200, 404, 422 not a UUID |
+| `GET /runs/{id}/events` | Live events of the run over SSE, from the start (or after `Last-Event-ID` / `?after=`) to `run_completed`. A finished run is replayed. See [live-events.md](live-events.md). | 200 `text/event-stream`, 404 |
+| `POST /runs/{id}/approval` | Answers the SQL approval. Body: `{"approved": true}` or `{"approved": false, "feedback": "..."}` (no feedback = reject and stop). The run continues in the background. | 202, 404, 409 not awaiting approval, 422 |
 
 Errors always have the shape `{"detail": "..."}` and never contain SQL,
 connection URLs or stack traces; those go to the server log only.
 
-A run created with `POST /runs` stays `pending` for now. Phase 4 built the agents
-that execute runs ([agents.md](agents.md), started from the terminal with
-`scripts/run_question.py`); Phase 5 connects them to the API with the live events
-(`GET /runs/{id}/events`, SSE) and the SQL approval endpoint.
+`POST /runs` starts the agents of Phase 4 ([agents.md](agents.md)) in a background
+thread; Phase 5 added the live events and the approval endpoint
+([live-events.md](live-events.md)). `scripts/run_question.py` still runs the agents
+without the API.
 
 ## Settings
 
@@ -77,6 +80,8 @@ without showing any secret.
 | `LLM_TIMEOUT_SECONDS`, `LLM_MAX_RETRIES` | `180`, `4` | Provider call timeout and retries on 429/503. |
 | `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR`. |
 | `MAX_QUESTION_LENGTH` | `2000` | Longest question `POST /runs` accepts. |
+| `MAX_CONCURRENT_RUNS` | `2` | Runs executing at once (worker threads); more wait as `pending`. |
+| `SSE_POLL_INTERVAL_SECONDS` | `0.5` | How often a live stream reads new events. |
 
 ## Structured agent outputs
 
@@ -138,6 +143,7 @@ python -m pytest
 | `test_api.py` | yes (one test no) | Every endpoint, input validation, 404/422/503 |
 | `test_postgres_datasource.py` | yes | Data Source Layer (Phase 2) |
 | `test_llm.py`, `test_analysis.py`, `test_workflow.py` | see [agents.md](agents.md) | Agents (Phase 4) |
+| `test_live_runs.py` | yes | Background runs, SSE stream (live, replay, reconnect), approval endpoint, double approvals, restart recovery (Phase 5) |
 
 Database tests are skipped when the URLs are not configured. Test runs stay in
 `app.runs` with questions starting with `[test]`.

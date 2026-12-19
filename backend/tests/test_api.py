@@ -5,15 +5,33 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 
+from app.api.deps import get_run_executor
 from app.config import load_settings
 from app.main import create_app
 
 QUESTION = "[test] Analyze why customer delivery delays increased during the last three months."
 
 
+class RecordingExecutor:
+    """Stands in for RunExecutor: remembers which runs were started, runs nothing (no LLM calls)."""
+
+    def __init__(self):
+        self.started = []
+
+    def start(self, run_id):
+        self.started.append(run_id)
+
+
 @pytest.fixture(scope="module")
-def client(db_settings, repository):  # repository: skips when the database is not reachable
-    with TestClient(create_app(db_settings)) as test_client:
+def executor():
+    return RecordingExecutor()
+
+
+@pytest.fixture(scope="module")
+def client(db_settings, repository, executor):  # repository: skips when the database is not reachable
+    app = create_app(db_settings)
+    app.dependency_overrides[get_run_executor] = lambda: executor
+    with TestClient(app) as test_client:
         yield test_client
 
 
@@ -35,12 +53,13 @@ def test_workflow_structure(client):
     assert "status" not in body["nodes"][0]  # states come only from real execution events
 
 
-def test_create_and_read_run(client, db_settings):
+def test_create_and_read_run(client, db_settings, executor):
     response = client.post("/runs", json={"question": f"  {QUESTION}  "})
     assert response.status_code == 201
     run = response.json()
     assert run["question"] == QUESTION
     assert run["status"] == "pending"
+    assert str(executor.started[-1]) == run["id"]  # handed to the background executor
     assert run["model"] == db_settings.available_models[0]
     assert response.headers["location"] == f"/runs/{run['id']}"
 
