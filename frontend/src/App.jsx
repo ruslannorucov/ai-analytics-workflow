@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { createRun, getAccessCode, getHealth, getWorkflow, listRuns, setAccessCode } from './api/client';
+import { createRun, deleteRun, getAccessCode, getHealth, getWorkflow, listRuns, setAccessCode } from './api/client';
 import { useRunStream } from './api/useRunStream';
 import Composer from './components/Composer';
 import Conversation from './components/Conversation';
@@ -127,6 +127,16 @@ export default function App() {
     [ask],
   );
 
+  // Errors are shown by the sidebar, next to the run.
+  const removeRun = useCallback(
+    async (id) => {
+      await deleteRun(id);
+      if (id === runId) newQuestion();
+      refreshRuns();
+    },
+    [runId, newQuestion, refreshRuns],
+  );
+
   const showPanel = useCallback((name) => {
     setTab(name);
     setPanelOpen(true);
@@ -144,6 +154,7 @@ export default function App() {
         onClose={() => setSideOpen(false)}
         onSelect={openRun}
         onNew={newQuestion}
+        onDelete={removeRun}
       />
       {sideOpen && <button type="button" className="scrim" aria-label="Close menu" onClick={() => setSideOpen(false)} />}
 

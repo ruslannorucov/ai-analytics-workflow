@@ -65,6 +65,9 @@ export const sendApproval = (runId, approved, feedback) =>
     body: JSON.stringify(approved ? { approved: true } : { approved: false, feedback: feedback || null }),
   });
 
+/** Remove a finished run from the history (the server hides it; it still counts toward the daily budget). */
+export const deleteRun = (runId) => request(`/runs/${runId}`, { method: 'DELETE' });
+
 /** URL of the run's live event stream (Server-Sent Events). */
 export const runEventsUrl = (runId) => `${BASE}/runs/${runId}/events`;
 /** GET /health answers 503 with the same body when a database is down; both are an answer here. */
