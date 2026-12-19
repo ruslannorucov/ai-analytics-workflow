@@ -1,0 +1,47 @@
+// The only module that knows the backend's URLs. Components call these functions
+// and never build URLs or parse HTTP errors themselves.
+
+const BASE = import.meta.env.VITE_API_BASE_URL ?? '/api';
+
+export class ApiError extends Error {
+  constructor(status, detail) {
+    super(detail);
+    this.status = status;
+  }
+}
+
+async function request(path, options = {}) {
+  let response;
+  try {
+    response = await fetch(`${BASE}${path}`, {
+      ...options,
+      headers: { 'Content-Type': 'application/json', ...options.headers },
+    });
+  } catch {
+    throw new ApiError(0, 'The server is not reachable. Is the backend running?');
+  }
+  const body = await response.json().catch(() => null);
+  if (!response.ok) {
+    // FastAPI errors always have the shape {"detail": "..."} (a list for validation errors).
+    const detail = body?.detail;
+    const message = Array.isArray(detail) ? detail.map((d) => d.msg).join('; ') : detail;
+    throw new ApiError(response.status, message || `Request failed (${response.status}).`);
+  }
+  return body;
+}
+
+export const getWorkflow = () => request('/workflow');
+export const listRuns = (limit = 30) => request(`/runs?limit=${limit}`);
+export const getRun = (runId) => request(`/runs/${runId}`);
+export const createRun = (question) => request('/runs', { method: 'POST', body: JSON.stringify({ question }) });
+export const sendApproval = (runId, approved, feedback) =>
+  request(`/runs/${runId}/approval`, {
+    method: 'POST',
+    body: JSON.stringify(approved ? { approved: true } : { approved: false, feedback: feedback || null }),
+  });
+
+/** URL of the run's live event stream (Server-Sent Events). */
+export const runEventsUrl = (runId) => `${BASE}/runs/${runId}/events`;
+/** GET /health answers 503 with the same body when a database is down; both are an answer here. */
+export const getHealth = () =>
+  request('/health').catch((err) => ({ status: 'degraded', checks: {}, detail: err.message }));
