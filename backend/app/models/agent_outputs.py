@@ -1,0 +1,234 @@
+"""Structured agent outputs (roadmap addition B).
+
+Every agent returns an AgentResult: a fixed envelope (status, summary, error,
+next_action) around a typed payload. Agents never pass free-form dicts or raw
+DataFrames to each other: the next agent, the run history and the UI all read
+the same validated shapes.
+
+    Orchestrator      -> OrchestratorOutput   (payload: AnalysisPlan)
+    SQL & Data Agent  -> SqlAnalysisOutput    (payload: SqlAnalysisResult)
+    Insight Agent     -> InsightOutput        (payload: InsightReport)
+
+In Phase 4 the LLM fills AnalysisPlan and InsightReport through structured
+output (with_structured_output); the Field descriptions below are what the LLM
+reads, so they are written as instructions. SqlAnalysisResult is filled by our
+own code from real query results.
+"""
+
+import datetime as dt
+import math
+from decimal import Decimal
+from enum import StrEnum
+from typing import Any, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from app.datasource import QueryResult
+
+from .enums import NodeId
+
+# A value that is safe to store as JSON, show in the UI and put in an LLM prompt.
+JsonScalar = str | int | float | bool | None
+
+
+class _Model(BaseModel):
+    # Unknown fields are an error, not silently ignored: a typo in an agent's
+    # output fails validation instead of losing data.
+    model_config = ConfigDict(extra="forbid")
+
+
+# -- envelope ---------------------------------------------------------------------
+
+
+class AgentStatus(StrEnum):
+    COMPLETED = "completed"
+    NEEDS_REVIEW = "needs_review"  # produced a result, but a human should check it
+    FAILED = "failed"
+
+
+class NextAction(StrEnum):
+    """What the workflow should do after this agent."""
+
+    CONTINUE = "continue"  # go to the next node
+    RETRY = "retry"  # run this node again (e.g. regenerate rejected SQL)
+    AWAIT_HUMAN = "await_human"  # pause until a person decides
+    STOP = "stop"  # end the run
+
+
+class AgentResult(_Model):
+    """Common envelope of every agent's output. Use the per-agent subclasses."""
+
+    agent: NodeId
+    status: AgentStatus
+    summary: str = Field(min_length=1, max_length=500, description="One or two sentences for the workflow UI.")
+    next_action: NextAction
+    error: str | None = Field(default=None, description="What went wrong, when status is failed.")
+    payload: BaseModel | None = None
+
+    @model_validator(mode="after")
+    def _status_matches_content(self):
+        if self.status is AgentStatus.FAILED:
+            if not self.error:
+                raise ValueError("a failed result must explain the error")
+            if self.next_action is NextAction.CONTINUE:
+                raise ValueError("a failed result cannot continue to the next node")
+        elif self.payload is None:
+            raise ValueError(f"a {self.status.value} result must carry a payload")
+        return self
+
+
+# -- Orchestrator -------------------------------------------------------------------
+
+
+class PlanStep(_Model):
+    step_id: int = Field(ge=1, description="Step number, starting at 1.")
+    agent: Literal[NodeId.SQL_ANALYSIS, NodeId.INSIGHT] = Field(description="Agent that performs this step.")
+    task: str = Field(min_length=1, description="What the agent must do, in one or two sentences.")
+    depends_on: list[int] = Field(default_factory=list, description="step_id values this step needs first.")
+
+
+class AnalysisPlan(_Model):
+    objective: str = Field(min_length=1, description="The user's question restated as a precise analytical goal.")
+    steps: list[PlanStep] = Field(min_length=1, description="Ordered steps to reach the objective.")
+    required_views: list[str] = Field(
+        default_factory=list, description="Approved views the analysis is expected to read."
+    )
+    assumptions: list[str] = Field(
+        default_factory=list,
+        description="Interpretations made, e.g. which dates 'last three months' means in this dataset.",
+    )
+
+    @model_validator(mode="after")
+    def _steps_are_ordered(self):
+        seen: set[int] = set()
+        for step in self.steps:
+            if step.step_id in seen:
+                raise ValueError(f"duplicate step_id {step.step_id}")
+            unknown = [d for d in step.depends_on if d not in seen]
+            if unknown:
+                raise ValueError(f"step {step.step_id} depends on {unknown}, which do not come before it")
+            seen.add(step.step_id)
+        return self
+
+
+class OrchestratorOutput(AgentResult):
+    agent: Literal[NodeId.ORCHESTRATOR] = NodeId.ORCHESTRATOR
+    payload: AnalysisPlan | None = None
+
+
+# -- SQL & Data Analysis Agent -----------------------------------------------------------
+
+
+class QueryOutput(_Model):
+    """One executed query, summarised: columns, row count and a few sample rows."""
+
+    purpose: str = Field(min_length=1, description="What this query answers.")
+    sql: str = Field(description="The SQL that actually ran (after the SQL guard).")
+    columns: list[str]
+    row_count: int = Field(ge=0)
+    hit_row_limit: bool = Field(description="True when the result was cut at the row limit.")
+    duration_ms: int = Field(ge=0)
+    sample_rows: list[dict[str, JsonScalar]] = Field(default_factory=list)
+
+    @classmethod
+    def from_query_result(cls, purpose: str, result: QueryResult, sample_size: int = 10) -> "QueryOutput":
+        """Summarise a Data Source QueryResult without passing every row along."""
+        sample = [
+            {column: to_json_scalar(value) for column, value in zip(result.columns, row)}
+            for row in result.rows[:sample_size]
+        ]
+        return cls(
+            purpose=purpose,
+            sql=result.sql,
+            columns=list(result.columns),
+            row_count=result.row_count,
+            hit_row_limit=result.hit_row_limit,
+            duration_ms=result.duration_ms,
+            sample_rows=sample,
+        )
+
+
+class Metric(_Model):
+    """A number computed from the data (with Pandas or SQL), e.g. late delivery rate."""
+
+    name: str = Field(min_length=1, description="Short identifier, e.g. late_rate_2018_08.")
+    value: JsonScalar
+    unit: str | None = Field(default=None, description="e.g. %, days, orders, BRL.")
+    description: str | None = None
+
+
+class SqlAnalysisResult(_Model):
+    queries: list[QueryOutput] = Field(min_length=1)
+    metrics: list[Metric] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list, description="Data caveats noticed during the analysis.")
+
+
+class SqlAnalysisOutput(AgentResult):
+    agent: Literal[NodeId.SQL_ANALYSIS] = NodeId.SQL_ANALYSIS
+    payload: SqlAnalysisResult | None = None
+
+
+# -- Insight Agent ----------------------------------------------------------------------
+
+
+class Confidence(StrEnum):
+    HIGH = "high"
+    MEDIUM = "medium"
+    LOW = "low"
+
+
+class VerifiedFinding(_Model):
+    """A statement the data shows directly."""
+
+    statement: str = Field(min_length=1)
+    evidence: list[str] = Field(
+        min_length=1, description="Metric names or query purposes from the analysis that prove the statement."
+    )
+
+
+class Hypothesis(_Model):
+    """A possible explanation the data does not prove."""
+
+    statement: str = Field(min_length=1)
+    rationale: str = Field(min_length=1, description="Why it is plausible, given the findings.")
+    how_to_verify: str = Field(min_length=1, description="Which data or analysis would confirm or reject it.")
+    confidence: Confidence
+
+
+class InsightReport(_Model):
+    headline: str = Field(min_length=1, description="One-sentence answer to the user's question.")
+    answer: str = Field(min_length=1, description="Business-oriented explanation in a few short paragraphs.")
+    verified_findings: list[VerifiedFinding] = Field(description="Only statements backed by the analysis results.")
+    hypotheses: list[Hypothesis] = Field(default_factory=list, description="Possible causes not proven by the data.")
+    recommendations: list[str] = Field(
+        default_factory=list, description="Concrete business actions that follow from the findings."
+    )
+    limitations: list[str] = Field(default_factory=list, description="What the data cannot tell.")
+
+
+class InsightOutput(AgentResult):
+    agent: Literal[NodeId.INSIGHT] = NodeId.INSIGHT
+    payload: InsightReport | None = None
+
+
+# -- helpers ----------------------------------------------------------------------------
+
+
+def to_json_scalar(value: Any) -> JsonScalar:
+    """Convert a database value (Decimal, date, UUID, ...) to a JSON-safe value."""
+    if value is None or isinstance(value, (bool, int, str)):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, Decimal):
+        return to_json_scalar(float(value))
+    if isinstance(value, (dt.datetime, dt.date, dt.time)):
+        return value.isoformat()
+    if isinstance(value, dt.timedelta):
+        return value.total_seconds()
+    if isinstance(value, UUID):
+        return str(value)
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return f"<{len(bytes(value))} bytes>"
+    return str(value)

@@ -1,0 +1,113 @@
+"""Application settings, read once from environment variables (or backend/.env).
+
+pydantic-settings maps each field to the environment variable with the same name
+in upper case (analytics_database_url <- ANALYTICS_DATABASE_URL), converts the
+text to the declared type and validates it. A missing or invalid value stops the
+application at startup with a clear message, instead of failing later mid-run.
+
+Real environment variables win over backend/.env, so cloud settings override the
+local file. Secrets are SecretStr: they print as '**********'.
+"""
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Annotated, Literal
+
+from pydantic import Field, PositiveInt, SecretStr, ValidationError, field_validator, model_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+from app.datasource import DataSourceSettings
+
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+
+# A list written in the environment as "a,b,c" (NoDecode: not as JSON).
+CommaSeparated = Annotated[list[str], NoDecode]
+
+
+class ConfigError(Exception):
+    """The configuration is missing or invalid. The message never contains secret values."""
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=BACKEND_DIR / ".env",
+        env_file_encoding="utf-8",
+        env_ignore_empty=True,  # "GEMINI_API_KEY=" counts as not set
+        extra="ignore",  # .env also holds variables for scripts (DATABASE_ADMIN_URL, ...)
+    )
+
+    # -- databases --
+    analytics_database_url: SecretStr = Field(description="Read-only role used by the agents.")
+    app_database_url: SecretStr = Field(description="Writer role for run history (schema app).")
+    analytics_schema: str = "analytics"
+    analytics_allowed_tables: CommaSeparated = []
+
+    # -- SQL safety --
+    sql_max_rows: PositiveInt = 1000
+    sql_timeout_seconds: PositiveInt = 30
+    sql_approval_mode: Literal["always"] = "always"
+
+    # -- LLM (used from Phase 4) --
+    llm_provider: str = "google_genai"
+    llm_model: str = "gemini-flash-latest"
+    llm_allowed_models: CommaSeparated = []  # empty = only llm_model
+    gemini_api_key: SecretStr | None = None
+    llm_max_tokens_per_run: PositiveInt = 50_000
+    llm_daily_token_limit: PositiveInt = 500_000
+
+    # -- API --
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    max_question_length: PositiveInt = 2000
+
+    @field_validator("analytics_allowed_tables", "llm_allowed_models", mode="before")
+    @classmethod
+    def _split_commas(cls, value):
+        if isinstance(value, str):
+            return [part.strip() for part in value.split(",") if part.strip()]
+        return value
+
+    @field_validator("log_level", mode="before")
+    @classmethod
+    def _upper(cls, value):
+        return value.upper() if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def _default_model_is_allowed(self):
+        if self.llm_allowed_models and self.llm_model not in self.llm_allowed_models:
+            raise ValueError("LLM_MODEL must be one of LLM_ALLOWED_MODELS")
+        return self
+
+    @property
+    def available_models(self) -> list[str]:
+        """Models a run may ask for. The first one is the default."""
+        others = [m for m in self.llm_allowed_models if m != self.llm_model]
+        return [self.llm_model, *others]
+
+    @property
+    def data_source(self) -> DataSourceSettings:
+        """Settings for the Data Source Layer (the analytics database)."""
+        return DataSourceSettings(
+            url=self.analytics_database_url.get_secret_value(),
+            schema=self.analytics_schema,
+            allowed_tables=self.analytics_allowed_tables or None,
+            max_rows=self.sql_max_rows,
+            timeout_seconds=self.sql_timeout_seconds,
+        )
+
+
+def load_settings(**overrides) -> Settings:
+    """Read the settings, turning validation errors into a short, secret-free ConfigError."""
+    try:
+        return Settings(**overrides)
+    except ValidationError as exc:
+        problems = []
+        for error in exc.errors(include_input=False, include_url=False):
+            name = "_".join(str(part) for part in error["loc"]).upper() or "settings"
+            problems.append(f"{name}: {error['msg']}")
+        raise ConfigError("Invalid configuration. " + "; ".join(problems)) from None
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """The settings of this process, read once."""
+    return load_settings()

@@ -1,0 +1,302 @@
+"""Run history storage (roadmap addition C): reads and writes the app schema.
+
+Connects as app_writer (APP_DATABASE_URL), a role that can read and write only
+app.runs, app.run_steps and app.run_events. It cannot see company data, and the
+analytics_reader role the agents use cannot see this history.
+
+Plain SQL through SQLAlchemy Core, like the Data Source Layer. Every method runs
+in its own short transaction.
+
+Life of a run (Phase 3 uses the first and the read methods; Phases 4-5 the rest):
+    create_run -> start_run -> [start_step -> finish_step]* -> finish_run
+    append_event at every step, so the UI can replay the run later.
+"""
+
+import json
+import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Any
+from uuid import UUID
+
+from pydantic import BaseModel
+from pydantic_core import to_jsonable_python
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import Connection, make_url
+from sqlalchemy.exc import ArgumentError, DBAPIError, OperationalError, SQLAlchemyError
+
+from app.models.enums import FINAL_RUN_STATUSES, FINAL_STEP_STATUSES, RunStatus, StepStatus
+
+from .models import Run, RunEvent, RunStep
+
+logger = logging.getLogger(__name__)
+
+JsonInput = dict[str, Any] | BaseModel | None
+
+_RUN_COLUMNS = """id, question, model, status, created_at, started_at, finished_at, duration_ms,
+    prompt_tokens, completion_tokens, total_tokens, cost_estimate_usd, final_result, error"""
+_STEP_COLUMNS = """id, run_id, node_id, attempt, status, started_at, finished_at, duration_ms,
+    prompt_tokens, completion_tokens, input, output, error"""
+_EVENT_COLUMNS = "id, run_id, seq, event_type, node_id, payload, created_at"
+# Milliseconds from started_at to now, for duration_ms.
+_ELAPSED_MS = "GREATEST(0, round(extract(epoch FROM now() - started_at) * 1000))::integer"
+
+
+class RunHistoryError(Exception):
+    """Run history could not be read or written. Messages never contain passwords."""
+
+
+class RunHistoryUnavailableError(RunHistoryError):
+    """The run history database cannot be reached."""
+
+
+class RunNotFoundError(RunHistoryError):
+    """No run (or step) with that id, or it is already finished."""
+
+
+class RunRepository:
+    def __init__(self, url: str):
+        try:
+            parsed = make_url(url).set(drivername="postgresql+psycopg")
+        except ArgumentError:
+            raise RunHistoryError("The run history database URL is not a valid connection URL.") from None
+        self._engine = create_engine(
+            parsed,
+            pool_pre_ping=True,
+            pool_size=5,
+            max_overflow=5,
+            connect_args={"connect_timeout": 10, "application_name": "ai-analytics-workflow-api"},
+        )
+
+    def close(self) -> None:
+        self._engine.dispose()
+
+    def ping(self) -> None:
+        """Raise RunHistoryError unless the app schema can be read."""
+        with self._transaction() as conn:
+            conn.execute(text("SELECT 1 FROM app.runs LIMIT 1"))
+
+    # -- runs ----------------------------------------------------------------------
+
+    def create_run(self, question: str, model: str) -> Run:
+        with self._transaction() as conn:
+            row = conn.execute(
+                text(f"INSERT INTO app.runs (question, model) VALUES (:question, :model) RETURNING {_RUN_COLUMNS}"),
+                {"question": question, "model": model},
+            ).one()
+        run = Run.model_validate(row)
+        logger.info("Run %s created (model %s)", run.id, run.model)
+        return run
+
+    def get_run(self, run_id: UUID) -> Run | None:
+        with self._transaction() as conn:
+            row = conn.execute(
+                text(f"SELECT {_RUN_COLUMNS} FROM app.runs WHERE id = :id"), {"id": run_id}
+            ).one_or_none()
+        return Run.model_validate(row) if row else None
+
+    def list_runs(self, limit: int = 20, offset: int = 0) -> list[Run]:
+        """Most recent first."""
+        with self._transaction() as conn:
+            rows = conn.execute(
+                text(f"SELECT {_RUN_COLUMNS} FROM app.runs ORDER BY created_at DESC, id LIMIT :limit OFFSET :offset"),
+                {"limit": limit, "offset": offset},
+            ).all()
+        return [Run.model_validate(row) for row in rows]
+
+    def start_run(self, run_id: UUID) -> Run:
+        return self._update_run(run_id, "status = 'running', started_at = now()", "status = 'pending'", {})
+
+    def set_run_status(self, run_id: UUID, status: RunStatus) -> Run:
+        """Change a started run's status, e.g. to awaiting_approval and back to running."""
+        if status in FINAL_RUN_STATUSES or status is RunStatus.PENDING:
+            raise ValueError(f"use finish_run for final statuses; {status.value} is not allowed here")
+        started = f"{_not_final('status')} AND status <> 'pending'"
+        return self._update_run(run_id, "status = :status", started, {"status": status.value})
+
+    def finish_run(
+        self,
+        run_id: UUID,
+        status: RunStatus,
+        *,
+        final_result: JsonInput = None,
+        error: str | None = None,
+        cost_estimate_usd: float | None = None,
+    ) -> Run:
+        if status not in FINAL_RUN_STATUSES:
+            raise ValueError(f"{status.value} is not a final run status")
+        return self._update_run(
+            run_id,
+            f"""status = :status, finished_at = now(), duration_ms = {_ELAPSED_MS},
+                final_result = CAST(:final_result AS jsonb), error = :error,
+                cost_estimate_usd = :cost""",
+            _not_final("status"),
+            {"status": status.value, "final_result": _json(final_result), "error": error, "cost": cost_estimate_usd},
+        )
+
+    # -- steps ---------------------------------------------------------------------
+
+    def start_step(self, run_id: UUID, node_id: str, input: JsonInput = None) -> RunStep:
+        """Record that a node started. A node that runs again gets the next attempt number."""
+        with self._transaction() as conn:
+            _lock_run(conn, run_id)
+            row = conn.execute(
+                text(
+                    f"""INSERT INTO app.run_steps (run_id, node_id, attempt, status, started_at, input)
+                    SELECT :run_id, :node_id, COALESCE(max(attempt), 0) + 1, 'running', now(), CAST(:input AS jsonb)
+                    FROM app.run_steps WHERE run_id = :run_id AND node_id = :node_id
+                    RETURNING {_STEP_COLUMNS}"""
+                ),
+                {"run_id": run_id, "node_id": node_id, "input": _json(input)},
+            ).one()
+        return RunStep.model_validate(row)
+
+    def set_step_status(self, step_id: int, status: StepStatus) -> RunStep:
+        if status in FINAL_STEP_STATUSES or status is StepStatus.PENDING:
+            raise ValueError(f"use finish_step for final statuses; {status.value} is not allowed here")
+        with self._transaction() as conn:
+            return self._update_step(conn, step_id, "status = :status", {"status": status.value})
+
+    def finish_step(
+        self,
+        step_id: int,
+        status: StepStatus,
+        *,
+        output: JsonInput = None,
+        error: str | None = None,
+        prompt_tokens: int = 0,
+        completion_tokens: int = 0,
+    ) -> RunStep:
+        """Record a node's result. Its token usage is added to the run totals in the same transaction."""
+        if status not in FINAL_STEP_STATUSES:
+            raise ValueError(f"{status.value} is not a final step status")
+        if prompt_tokens < 0 or completion_tokens < 0:
+            raise ValueError("token counts cannot be negative")
+        with self._transaction() as conn:
+            step = self._update_step(
+                conn,
+                step_id,
+                f"""status = :status, finished_at = now(), duration_ms = {_ELAPSED_MS},
+                    output = CAST(:output AS jsonb), error = :error,
+                    prompt_tokens = :prompt_tokens, completion_tokens = :completion_tokens""",
+                {
+                    "status": status.value,
+                    "output": _json(output),
+                    "error": error,
+                    "prompt_tokens": prompt_tokens,
+                    "completion_tokens": completion_tokens,
+                },
+            )
+            conn.execute(
+                text(
+                    """UPDATE app.runs
+                    SET prompt_tokens = prompt_tokens + :p, completion_tokens = completion_tokens + :c,
+                        total_tokens = total_tokens + :p + :c
+                    WHERE id = :run_id"""
+                ),
+                {"p": prompt_tokens, "c": completion_tokens, "run_id": step.run_id},
+            )
+        return step
+
+    def list_steps(self, run_id: UUID) -> list[RunStep]:
+        with self._transaction() as conn:
+            rows = conn.execute(
+                text(f"SELECT {_STEP_COLUMNS} FROM app.run_steps WHERE run_id = :run_id ORDER BY id"),
+                {"run_id": run_id},
+            ).all()
+        return [RunStep.model_validate(row) for row in rows]
+
+    # -- events --------------------------------------------------------------------
+
+    def append_event(
+        self, run_id: UUID, event_type: str, node_id: str | None = None, payload: JsonInput = None
+    ) -> RunEvent:
+        """Store an event with the next sequence number of its run."""
+        with self._transaction() as conn:
+            _lock_run(conn, run_id)  # two writers cannot take the same seq
+            row = conn.execute(
+                text(
+                    f"""INSERT INTO app.run_events (run_id, seq, event_type, node_id, payload)
+                    SELECT :run_id, COALESCE(max(seq), 0) + 1, :event_type, :node_id, CAST(:payload AS jsonb)
+                    FROM app.run_events WHERE run_id = :run_id
+                    RETURNING {_EVENT_COLUMNS}"""
+                ),
+                {"run_id": run_id, "event_type": event_type, "node_id": node_id, "payload": _json(payload) or "{}"},
+            ).one()
+        return RunEvent.model_validate(row)
+
+    def list_events(self, run_id: UUID, after_seq: int = 0) -> list[RunEvent]:
+        """Events in order; after_seq lets a reconnecting client skip what it has seen."""
+        with self._transaction() as conn:
+            rows = conn.execute(
+                text(
+                    f"SELECT {_EVENT_COLUMNS} FROM app.run_events "
+                    "WHERE run_id = :run_id AND seq > :after ORDER BY seq"
+                ),
+                {"run_id": run_id, "after": after_seq},
+            ).all()
+        return [RunEvent.model_validate(row) for row in rows]
+
+    # -- helpers -------------------------------------------------------------------
+
+    @contextmanager
+    def _transaction(self) -> Iterator[Connection]:
+        """One connection and one transaction; database errors become RunHistoryError."""
+        try:
+            with self._engine.begin() as conn:
+                yield conn
+        except SQLAlchemyError as exc:
+            raise _translate(exc) from None
+
+    def _update_run(self, run_id: UUID, assignments: str, condition: str, params: dict) -> Run:
+        with self._transaction() as conn:
+            row = conn.execute(
+                text(f"UPDATE app.runs SET {assignments} WHERE id = :id AND {condition} RETURNING {_RUN_COLUMNS}"),
+                {"id": run_id, **params},
+            ).one_or_none()
+        if row is None:
+            raise RunNotFoundError(f"Run {run_id} does not exist or is not in a state that allows this change.")
+        return Run.model_validate(row)
+
+    @staticmethod
+    def _update_step(conn: Connection, step_id: int, assignments: str, params: dict) -> RunStep:
+        row = conn.execute(
+            text(
+                f"UPDATE app.run_steps SET {assignments} WHERE id = :id AND {_not_final('status', steps=True)} "
+                f"RETURNING {_STEP_COLUMNS}"
+            ),
+            {"id": step_id, **params},
+        ).one_or_none()
+        if row is None:
+            raise RunNotFoundError(f"Step {step_id} does not exist or has already finished.")
+        return RunStep.model_validate(row)
+
+
+def _lock_run(conn: Connection, run_id: UUID) -> None:
+    found = conn.execute(text("SELECT 1 FROM app.runs WHERE id = :id FOR UPDATE"), {"id": run_id}).one_or_none()
+    if found is None:
+        raise RunNotFoundError(f"Run {run_id} does not exist.")
+
+
+def _not_final(column: str, steps: bool = False) -> str:
+    final = FINAL_STEP_STATUSES if steps else FINAL_RUN_STATUSES
+    values = ", ".join(f"'{status.value}'" for status in sorted(final))
+    return f"{column} NOT IN ({values})"
+
+
+def _json(value: JsonInput) -> str | None:
+    """Serialise a dict or Pydantic model to JSON text for a jsonb parameter."""
+    if value is None:
+        return None
+    if isinstance(value, BaseModel):
+        return value.model_dump_json()
+    return json.dumps(to_jsonable_python(value))
+
+
+def _translate(exc: SQLAlchemyError) -> RunHistoryError:
+    if isinstance(exc, DBAPIError):
+        message = (str(exc.orig).strip().splitlines() or [type(exc.orig).__name__])[0]
+        if isinstance(exc, OperationalError) or exc.connection_invalidated:
+            return RunHistoryUnavailableError(f"Cannot reach the run history database: {message}")
+        return RunHistoryError(f"Run history database error: {message}")
+    return RunHistoryError(f"Run history database error: {type(exc).__name__}")
