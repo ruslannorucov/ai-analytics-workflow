@@ -1,1 +1,35 @@
-# ai-analytics-workflow
+# AI Analytics Workflow
+
+An AI-powered analytics platform where multiple AI agents collaborate to answer a
+business question in natural language, and every step of the execution is shown live
+in an interactive node-based workflow.
+
+Example question: *"Analyze why customer delivery delays increased during the last three months."*
+
+## Stack
+
+| Layer | Technology |
+|---|---|
+| Database | PostgreSQL (Supabase), Olist Brazilian E-Commerce dataset |
+| Backend | Python, FastAPI |
+| Agents | LangGraph, provider-independent LLM layer (Gemini first) |
+| Data processing | SQL, Pandas |
+| Real-time | Server-Sent Events (SSE) |
+| Frontend | React, React Flow |
+
+## Repository layout
+
+```
+backend/    FastAPI app, LangGraph agents, Data Source Layer
+frontend/   React + React Flow workflow interface
+docs/       Architecture notes and diagrams
+```
+
+## Status
+
+Phase 0: environment setup. See [docs/architecture.md](docs/architecture.md).
+
+## Configuration
+
+Copy `backend/.env.example` to `backend/.env` and fill in the values, or set them as
+environment variables. Never commit real credentials.
