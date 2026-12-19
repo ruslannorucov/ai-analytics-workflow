@@ -57,6 +57,9 @@ python scripts/load_olist.py
 python scripts/verify_database.py
 ```
 
+Without a computer, the same steps run on GitHub Actions: add the three database
+URLs as repository secrets, then **Actions > Set up database > Run workflow**.
+
 Details in [docs/database.md](docs/database.md).
 
 ## Data Source Layer and tests
