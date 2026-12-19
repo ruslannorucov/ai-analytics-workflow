@@ -11,7 +11,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from app.agents import ApprovalDecision
-from app.history import Run
+from app.history import Run, RunStillActiveError
 from app.models.enums import RunStatus
 from app.workflow.runner import RunNotResumableError
 
@@ -103,3 +103,26 @@ def submit_approval(run_id: UUID, decision: ApprovalDecision, runs: RunRepositor
             status_code=409, detail=f"Run {run_id} cannot take a decision now (already answered or no longer active)."
         ) from None
     return runs.get_run(run_id)
+
+
+@router.delete(
+    "/{run_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require_access_code)],
+    responses={
+        401: {"description": "This demo needs an access code (DEMO_ACCESS_CODE is set)."},
+        404: {"description": "No such run."},
+        409: {"description": "The run has not finished yet."},
+    },
+)
+def delete_run(run_id: UUID, runs: RunRepositoryDep) -> Response:
+    """Remove a finished run from the history.
+
+    The run is hidden, not erased: it disappears from the list, its detail and its
+    events, but still counts toward the daily token budget.
+    """
+    try:
+        runs.hide_run(run_id)
+    except RunStillActiveError:
+        raise HTTPException(status_code=409, detail="This run is still working. Wait until it ends.") from None
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

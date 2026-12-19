@@ -54,6 +54,10 @@ class RunNotFoundError(RunHistoryError):
     """No run (or step) with that id, or it is already finished."""
 
 
+class RunStillActiveError(RunHistoryError):
+    """The run has not finished yet, so it cannot be removed from the history."""
+
+
 class RunRepository:
     def __init__(self, url: str):
         try:
@@ -91,7 +95,7 @@ class RunRepository:
     def get_run(self, run_id: UUID) -> Run | None:
         with self._transaction() as conn:
             row = conn.execute(
-                text(f"SELECT {_RUN_COLUMNS} FROM app.runs WHERE id = :id"), {"id": run_id}
+                text(f"SELECT {_RUN_COLUMNS} FROM app.runs WHERE id = :id AND hidden_at IS NULL"), {"id": run_id}
             ).one_or_none()
         return Run.model_validate(row) if row else None
 
@@ -99,10 +103,36 @@ class RunRepository:
         """Most recent first."""
         with self._transaction() as conn:
             rows = conn.execute(
-                text(f"SELECT {_RUN_COLUMNS} FROM app.runs ORDER BY created_at DESC, id LIMIT :limit OFFSET :offset"),
+                text(
+                    f"SELECT {_RUN_COLUMNS} FROM app.runs WHERE hidden_at IS NULL "
+                    "ORDER BY created_at DESC, id LIMIT :limit OFFSET :offset"
+                ),
                 {"limit": limit, "offset": offset},
             ).all()
         return [Run.model_validate(row) for row in rows]
+
+    def hide_run(self, run_id: UUID) -> None:
+        """Remove a finished run from the history (soft delete: hidden_at is set).
+
+        The row stays: it still counts toward the daily token budget, and the
+        writer role has no DELETE privilege on run history by design.
+        """
+        with self._transaction() as conn:
+            hidden = conn.execute(
+                text(
+                    "UPDATE app.runs SET hidden_at = now() "
+                    f"WHERE id = :id AND hidden_at IS NULL AND NOT ({_not_final('status')}) RETURNING id"
+                ),
+                {"id": run_id},
+            ).one_or_none()
+            if hidden is not None:
+                return
+            exists = conn.execute(
+                text("SELECT 1 FROM app.runs WHERE id = :id AND hidden_at IS NULL"), {"id": run_id}
+            ).one_or_none()
+        if exists is None:
+            raise RunNotFoundError(f"Run {run_id} not found.")
+        raise RunStillActiveError(f"Run {run_id} has not finished yet.")
 
     def tokens_used_today(self) -> int:
         """Tokens used by all runs created since midnight UTC (for the daily budget)."""
