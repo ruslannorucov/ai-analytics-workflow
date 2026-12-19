@@ -66,8 +66,9 @@ Steps:
 
 1. Sign in at render.com with GitHub and give Render access to this repository.
 2. **New > Blueprint**, pick the repository. Render reads `render.yaml` and asks
-   for the three secrets: `ANALYTICS_DATABASE_URL`, `APP_DATABASE_URL` (the same
-   values as the GitHub secrets) and `GEMINI_API_KEY`.
+   for the secrets: `ANALYTICS_DATABASE_URL`, `APP_DATABASE_URL` (the same
+   values as the GitHub secrets), `GEMINI_API_KEY` and, optionally,
+   `DEMO_ACCESS_CODE` (see below).
 3. **Apply**. Render builds the Dockerfile and starts the service. The deploy
    finishes when `/api/health` answers 200, so the database must be set up first.
 4. Open the `https://<name>.onrender.com` address it shows.
@@ -83,6 +84,22 @@ quota), a daily token limit of 300,000.
 Limits to know: a run that waits for SQL approval lives in the server's memory,
 so if the service sleeps or restarts meanwhile, the run is marked failed and the
 question has to be asked again.
+
+## Protecting the public demo
+
+Anyone with the address could ask questions and use up the Gemini quota and the
+daily token limit. Set `DEMO_ACCESS_CODE` (a long one) to keep that for yourself:
+
+- Asking a question (`POST /runs`) and answering the SQL approval
+  (`POST /runs/{id}/approval`) then need the header `X-Access-Code`. A wrong or
+  missing code gets 401, checked in constant time.
+- Everything else stays open: visitors can open past runs and replay them in the
+  workflow view, which costs no tokens. Good for a LinkedIn link.
+- The web interface asks for the code the first time a question is refused and
+  keeps it in that browser (localStorage).
+
+Leave it unset for an open demo. The daily token limit (`LLM_DAILY_TOKEN_LIMIT`)
+still applies in both cases.
 
 ## Keeping the free database awake
 

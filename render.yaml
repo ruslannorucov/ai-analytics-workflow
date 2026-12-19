@@ -21,6 +21,11 @@ services:
       # LLM
       - key: GEMINI_API_KEY
         sync: false
+      # Optional: an access code for asking questions and approving SQL. With it,
+      # visitors can still open and replay finished runs but cannot spend tokens.
+      # Leave it empty for an open demo.
+      - key: DEMO_ACCESS_CODE
+        sync: false
       - key: LLM_MODEL
         value: gemini-flash-lite-latest   # fast and within the free quota (pending task P2)
       - key: LLM_ALLOWED_MODELS

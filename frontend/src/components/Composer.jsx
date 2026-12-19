@@ -3,8 +3,9 @@ import { useEffect, useRef, useState } from 'react';
 import { FileIcon, PlusIcon, SendIcon, SheetIcon } from './icons';
 
 /** The message box at the bottom. Enter sends, Shift+Enter starts a new line. */
-export default function Composer({ value, onChange, onSubmit, sending, error }) {
+export default function Composer({ value, onChange, onSubmit, sending, error, needsCode, onUnlock }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [code, setCode] = useState('');
   const input = useRef(null);
 
   // Grow with the text, up to a limit; a suggestion put into the box gets the focus.
@@ -41,6 +42,27 @@ export default function Composer({ value, onChange, onSubmit, sending, error }) 
         {error && (
           <div className="composer-error" role="alert">
             {error}
+          </div>
+        )}
+        {needsCode && (
+          <div className="access-code">
+            <label htmlFor="access-code">Access code</label>
+            <input
+              id="access-code"
+              type="password"
+              autoComplete="current-password"
+              value={code}
+              onChange={(event) => setCode(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault(); // not the question form's submit
+                  if (code.trim()) onUnlock(code.trim());
+                }
+              }}
+            />
+            <button type="button" className="btn btn-primary" disabled={!code.trim()} onClick={() => onUnlock(code.trim())}>
+              Unlock
+            </button>
           </div>
         )}
         <div className="composer-box">
