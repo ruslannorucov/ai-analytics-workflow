@@ -1,0 +1,37 @@
+# Render Blueprint (Phase 7): one free Docker web service that serves the
+# interface and the API (see Dockerfile and docs/deployment.md).
+# Render: New > Blueprint > pick this repository. It asks once for every
+# "sync: false" value; those secrets live only in Render, never in Git.
+services:
+  - type: web
+    name: ai-analytics-workflow
+    runtime: docker
+    plan: free                 # 0.1 CPU, 512 MB; sleeps after 15 min without visitors
+    region: frankfurt          # closest Render region to Supabase eu-west-1 (Ireland)
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeployTrigger: checksPass   # deploy a new commit on main only after CI passes
+    envVars:
+      # Databases: the same URLs as the GitHub secrets (Session pooler, port 5432).
+      # DATABASE_ADMIN_URL is NOT needed here: the app never uses the owner role.
+      - key: ANALYTICS_DATABASE_URL
+        sync: false
+      - key: APP_DATABASE_URL
+        sync: false
+      # LLM
+      - key: GEMINI_API_KEY
+        sync: false
+      # Optional: an access code for asking questions and approving SQL. With it,
+      # visitors can still open and replay finished runs but cannot spend tokens.
+      # Leave it empty for an open demo.
+      - key: DEMO_ACCESS_CODE
+        sync: false
+      - key: LLM_MODEL
+        value: gemini-flash-lite-latest   # fast and within the free quota (pending task P2)
+      - key: LLM_ALLOWED_MODELS
+        value: gemini-flash-lite-latest,gemini-flash-latest
+      # Small instance: one run at a time; more runs wait as "pending".
+      - key: MAX_CONCURRENT_RUNS
+        value: "1"
+      - key: LLM_DAILY_TOKEN_LIMIT
+        value: "300000"

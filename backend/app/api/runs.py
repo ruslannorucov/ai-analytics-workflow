@@ -8,20 +8,26 @@ and answers the SQL approval with POST /runs/{id}/approval.
 
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from app.agents import ApprovalDecision
 from app.history import Run
 from app.models.enums import RunStatus
 from app.workflow.runner import RunNotResumableError
 
-from .deps import RunExecutorDep, RunRepositoryDep, SettingsDep
+from .deps import RunExecutorDep, RunRepositoryDep, SettingsDep, require_access_code
 from .schemas import RunCreate, RunDetail, RunList
 
 router = APIRouter(prefix="/runs", tags=["runs"])
 
 
-@router.post("", response_model=Run, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=Run,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_access_code)],
+    responses={401: {"description": "This demo needs an access code (DEMO_ACCESS_CODE is set)."}},
+)
 def create_run(
     body: RunCreate, response: Response, settings: SettingsDep, runs: RunRepositoryDep, executor: RunExecutorDep
 ) -> Run:
@@ -67,7 +73,12 @@ def get_run(run_id: UUID, runs: RunRepositoryDep) -> RunDetail:
     "/{run_id}/approval",
     response_model=Run,
     status_code=status.HTTP_202_ACCEPTED,
-    responses={404: {"description": "No such run."}, 409: {"description": "The run is not waiting for approval."}},
+    dependencies=[Depends(require_access_code)],
+    responses={
+        401: {"description": "This demo needs an access code (DEMO_ACCESS_CODE is set)."},
+        404: {"description": "No such run."},
+        409: {"description": "The run is not waiting for approval."},
+    },
 )
 def submit_approval(run_id: UUID, decision: ApprovalDecision, runs: RunRepositoryDep, executor: RunExecutorDep) -> Run:
     """Answer the SQL approval request of a paused run.
