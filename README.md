@@ -29,6 +29,7 @@ docs/       Architecture notes and diagrams
 
 - Phase 0: environment setup. See [docs/architecture.md](docs/architecture.md).
 - Phase 1: database. Olist data, analytical views, read-only agent role and run history schema. See [docs/database.md](docs/database.md).
+- Phase 2: Data Source Layer. `DataSource` interface, PostgreSQL implementation and SQL guard. See [docs/data-source-layer.md](docs/data-source-layer.md).
 
 ## Configuration
 
@@ -53,3 +54,12 @@ python scripts/verify_database.py
 ```
 
 Details in [docs/database.md](docs/database.md).
+
+## Data Source Layer and tests
+
+From `backend/`:
+
+```
+python scripts/try_data_source.py   # what the agents see, a real query, refused queries
+python -m pytest                    # SQL guard and data source tests
+```

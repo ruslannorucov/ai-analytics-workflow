@@ -11,6 +11,7 @@ FastAPI backend ------------------------+
    |        +-- LLM layer (provider-independent, budget guard) --> Gemini API
    |
    +-- Data Source Layer (DataSource interface, SQL guard, read-only role)
+   |        see data-source-layer.md
             |
             v
         PostgreSQL (Supabase)
