@@ -5,9 +5,10 @@ app.state. Endpoints ask for them with Depends(...) instead of creating their ow
 and tests can swap them with app.dependency_overrides.
 """
 
+import hmac
 from typing import Annotated
 
-from fastapi import Depends, Request
+from fastapi import Depends, Header, HTTPException, Request, status
 
 from app.config import Settings
 from app.datasource import DataSource
@@ -35,3 +36,25 @@ SettingsDep = Annotated[Settings, Depends(get_settings_dep)]
 DataSourceDep = Annotated[DataSource, Depends(get_data_source)]
 RunRepositoryDep = Annotated[RunRepository, Depends(get_run_repository)]
 RunExecutorDep = Annotated[RunExecutor, Depends(get_run_executor)]
+
+
+ACCESS_CODE_HEADER = "X-Access-Code"
+
+
+def require_access_code(
+    settings: SettingsDep, x_access_code: Annotated[str | None, Header(include_in_schema=False)] = None
+) -> None:
+    """Guard for the actions that spend LLM tokens, when DEMO_ACCESS_CODE is set.
+
+    Compared in constant time (hmac.compare_digest), so the answer time does not
+    reveal how much of a guess was right.
+    """
+    expected = settings.demo_access_code
+    if expected is None:
+        return
+    given = (x_access_code or "").encode("utf-8")
+    if not hmac.compare_digest(given, expected.get_secret_value().encode("utf-8")):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="This demo needs an access code to ask questions.",
+        )

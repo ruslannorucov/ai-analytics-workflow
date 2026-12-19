@@ -10,12 +10,37 @@ export class ApiError extends Error {
   }
 }
 
+// Public demo: the owner's access code, kept in this browser only (see DEMO_ACCESS_CODE).
+const ACCESS_CODE_KEY = 'accessCode';
+
+export function getAccessCode() {
+  try {
+    return window.localStorage.getItem(ACCESS_CODE_KEY) ?? '';
+  } catch {
+    return ''; // no storage (private mode, tests)
+  }
+}
+
+export function setAccessCode(code) {
+  try {
+    if (code) window.localStorage.setItem(ACCESS_CODE_KEY, code);
+    else window.localStorage.removeItem(ACCESS_CODE_KEY);
+  } catch {
+    // no storage: the code works for this page only
+  }
+}
+
 async function request(path, options = {}) {
+  const code = getAccessCode();
   let response;
   try {
     response = await fetch(`${BASE}${path}`, {
       ...options,
-      headers: { 'Content-Type': 'application/json', ...options.headers },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(code ? { 'X-Access-Code': code } : {}),
+        ...options.headers,
+      },
     });
   } catch {
     throw new ApiError(0, 'The server is not reachable. Is the backend running?');

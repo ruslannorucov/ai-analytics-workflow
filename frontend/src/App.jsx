@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { createRun, getHealth, getWorkflow, listRuns } from './api/client';
+import { createRun, getAccessCode, getHealth, getWorkflow, listRuns, setAccessCode } from './api/client';
 import { useRunStream } from './api/useRunStream';
 import Composer from './components/Composer';
 import Conversation from './components/Conversation';
@@ -23,6 +23,7 @@ export default function App() {
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState(null);
+  const [needsCode, setNeedsCode] = useState(false); // public demo: the server asked for an access code
   const [loadError, setLoadError] = useState(null);
   const [sideOpen, setSideOpen] = useState(false); // phone/tablet only: the sidebar as a drawer
   const [panelOpen, setPanelOpen] = useState(() => window.matchMedia(DESKTOP).matches);
@@ -93,11 +94,33 @@ export default function App() {
       if (window.matchMedia(DESKTOP).matches) setPanelOpen(true); // watch the agents work
       refreshRuns();
     } catch (err) {
-      setSendError(err.message);
+      if (err.status === 401) {
+        const hadCode = Boolean(getAccessCode());
+        setAccessCode('');
+        setNeedsCode(true);
+        setSendError(
+          hadCode
+            ? 'That access code is not right.'
+            : 'Asking questions on this demo needs an access code. You can still open and replay the runs in the list.',
+        );
+      } else {
+        setSendError(err.message);
+      }
     } finally {
       setSending(false);
     }
   }, [draft, sending, openRun, refreshRuns]);
+
+  // The access code is saved in this browser, then the question is sent again.
+  const unlock = useCallback(
+    (code) => {
+      setAccessCode(code);
+      setNeedsCode(false);
+      setSendError(null);
+      ask();
+    },
+    [ask],
+  );
 
   const showPanel = useCallback((name) => {
     setTab(name);
@@ -144,7 +167,15 @@ export default function App() {
           onStopReplay={replay.stop}
           onSuggest={setDraft}
         />
-        <Composer value={draft} onChange={setDraft} onSubmit={ask} sending={sending} error={sendError} />
+        <Composer
+          value={draft}
+          onChange={setDraft}
+          onSubmit={ask}
+          sending={sending}
+          error={sendError}
+          needsCode={needsCode}
+          onUnlock={unlock}
+        />
       </main>
 
       {runId && panelOpen && (

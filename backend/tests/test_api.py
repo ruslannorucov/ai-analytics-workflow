@@ -116,3 +116,35 @@ def test_health_reports_unreachable_databases_without_secrets():
         runs = client.get("/runs")
         assert runs.status_code == 503
         assert runs.json() == {"detail": "The run history database is not reachable."}
+
+
+@pytest.fixture
+def locked_client(db_settings, repository, executor):
+    """The API with DEMO_ACCESS_CODE set."""
+    from pydantic import SecretStr
+
+    settings = db_settings.model_copy(update={"demo_access_code": SecretStr("open-sesame-2026")})
+    app = create_app(settings)
+    app.dependency_overrides[get_run_executor] = lambda: executor
+    with TestClient(app) as test_client:
+        yield test_client
+
+
+@pytest.mark.parametrize("headers", [{}, {"X-Access-Code": "wrong"}, {"X-Access-Code": ""}])
+def test_access_code_guards_the_actions_that_spend_tokens(locked_client, executor, headers):
+    started = len(executor.started)
+    response = locked_client.post("/runs", json={"question": QUESTION}, headers=headers)
+    assert response.status_code == 401
+    assert response.json() == {"detail": "This demo needs an access code to ask questions."}
+    approval = locked_client.post(f"/runs/{uuid.uuid4()}/approval", json={"approved": True}, headers=headers)
+    assert approval.status_code == 401  # checked before the run is even looked up
+    assert len(executor.started) == started  # nothing was started
+
+
+def test_access_code_lets_the_owner_in_and_reading_stays_open(locked_client, executor):
+    response = locked_client.post("/runs", json={"question": QUESTION}, headers={"X-Access-Code": "open-sesame-2026"})
+    assert response.status_code == 201
+    run_id = response.json()["id"]
+    assert locked_client.get(f"/runs/{run_id}").status_code == 200  # anyone can read and replay
+    assert locked_client.get("/runs").status_code == 200
+    assert locked_client.get("/workflow").status_code == 200
