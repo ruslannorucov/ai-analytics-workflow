@@ -12,6 +12,9 @@ What is computed depends on the shape of the result:
 - grouped by a category (e.g. customer_state):
                            highest and lowest group, overall average
 - time and category mixed: highest and lowest row (the Insight Agent reads the rows)
+- any result with 2+ numeric columns and at least 5 rows: the Pearson correlation of
+  every pair of them (e.g. review score vs late delivery rate across categories), so
+  a claim that two measures are related rests on a computed number
 """
 
 import re
@@ -24,6 +27,7 @@ from app.models.agent_outputs import Metric, to_json_scalar
 
 MAX_NUMERIC_COLUMNS = 5
 TREND_WINDOW = 3
+MIN_ROWS_FOR_CORRELATION = 5
 _TIME_NAME = re.compile(r"(month|date|day|week|year|quarter|period|time)", re.IGNORECASE)
 _ID_NAME = re.compile(r"(^id$|_id$|_prefix$)", re.IGNORECASE)
 
@@ -58,11 +62,14 @@ def profile(prefix: str, frame: pd.DataFrame) -> tuple[list[Metric], list[str]]:
     labels = [c for c in frame.columns if c not in numeric and c != time_column and not _ID_NAME.search(str(c))]
 
     if time_column and not labels:
-        return _time_series(prefix, frame, time_column, numeric), notes
-    if time_column:
-        notes.append(f"{prefix}: rows mix {time_column} with {', '.join(labels)}; compare groups in the sample rows.")
-    label = time_column or (labels[0] if labels else None)
-    return _groups(prefix, frame, label, numeric), notes
+        metrics = _time_series(prefix, frame, time_column, numeric)
+    else:
+        if time_column:
+            mixed = ", ".join(labels)
+            notes.append(f"{prefix}: rows mix {time_column} with {mixed}; compare groups in the sample rows.")
+        label = time_column or (labels[0] if labels else None)
+        metrics = _groups(prefix, frame, label, numeric)
+    return metrics + _correlations(prefix, frame, numeric), notes
 
 
 def _time_column(frame: pd.DataFrame, numeric: list[str]) -> str | None:
@@ -122,6 +129,27 @@ def _groups(prefix: str, frame: pd.DataFrame, label: str | None, numeric: list[s
             _metric(prefix, f"{column}_min", values.loc[low], f"lowest {column}{name_of(low)}"),
             _metric(prefix, f"{column}_mean", values.mean(), f"average {column} across rows (unweighted)"),
         ]
+    return metrics
+
+
+def _correlations(prefix: str, frame: pd.DataFrame, numeric: list[str]) -> list[Metric]:
+    """Pearson correlation of every pair of numeric columns across the rows."""
+    metrics = []
+    for i, first in enumerate(numeric):
+        for second in numeric[i + 1:]:
+            pair = frame[[first, second]].dropna()
+            if len(pair) < MIN_ROWS_FOR_CORRELATION or pair[first].nunique() < 2 or pair[second].nunique() < 2:
+                continue
+            r = float(pair[first].corr(pair[second]))
+            strength = "strong" if abs(r) >= 0.7 else "moderate" if abs(r) >= 0.3 else "weak or none"
+            direction = "" if abs(r) < 0.3 else (" positive" if r > 0 else " negative")
+            metrics.append(Metric(
+                name=f"{prefix}_corr_{first}_vs_{second}",
+                value=round(r, 3),
+                unit="r",
+                description=f"Pearson correlation of {first} and {second} across {len(pair)} rows: "
+                            f"{strength}{direction} (-1 to 1; |r| < 0.3 weak, 0.3-0.7 moderate, >= 0.7 strong)",
+            ))
     return metrics
 
 
