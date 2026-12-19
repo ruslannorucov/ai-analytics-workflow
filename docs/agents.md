@@ -46,7 +46,10 @@ Orchestrator Agent ------------> SQL & Data Analysis Agent ---------------> Insi
    - Resume with `ApprovalDecision`: approved, rejected with feedback (new SQL), or
      rejected without feedback (run ends as `rejected`).
    - `run_sql`: runs exactly the approved SQL, then `analysis.profile()` computes
-     named metrics (`q1_late_rate_pct_latest`, ...) with Pandas.
+     named metrics (`q1_late_rate_pct_latest`, ...) with Pandas, including the
+     Pearson correlation of every pair of numeric columns
+     (`q1_corr_avg_review_score_vs_late_delivery_rate`). A claim that two measures
+     are related is verified only with such a metric.
    - At most `SQL_MAX_ATTEMPTS` SQL generations per run.
 4. **Insight** turns the results into an `InsightReport`. Every verified finding
    must cite metric names or query purposes that exist; otherwise the run ends as
@@ -113,5 +116,5 @@ Gemini's free tier allows only a few requests per day per model (20 for
 | File | Needs the database | What it checks |
 |---|---|---|
 | `test_llm.py` | no | Budget limits, structured calls, retry, error messages, provider factory |
-| `test_analysis.py` | no | Pandas metrics for time series, groups, single rows, empty results |
+| `test_analysis.py` | no | Pandas metrics for time series, groups, single rows, empty results, correlations |
 | `test_workflow.py` | yes | Every run path with a fake LLM: approve, feedback, reject, guard errors, database errors, attempt limit, unanswerable, crash, needs_review, budget, checkpoint types |

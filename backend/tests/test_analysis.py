@@ -72,3 +72,21 @@ def test_empty_and_non_numeric_results_give_notes():
 def test_change_from_zero_is_not_a_number():
     frame = analysis.to_dataframe(_result(["month", "orders"], [(dt.date(2018, 1, 1), 0), (dt.date(2018, 2, 1), 5)]))
     assert _by_name(analysis.profile("q7", frame)[0])["q7_orders_change_vs_previous_pct"] is None
+
+
+def test_correlation_of_numeric_columns_across_groups():
+    rows = [("a", Decimal("3.5"), Decimal("12.0"), 200), ("b", Decimal("3.9"), Decimal("9.0"), 150),
+            ("c", Decimal("4.1"), Decimal("7.5"), 400), ("d", Decimal("4.3"), Decimal("6.0"), 120),
+            ("e", Decimal("4.6"), Decimal("4.0"), 300)]
+    frame = analysis.to_dataframe(_result(["category", "avg_review_score", "late_rate_pct", "reviews"], rows))
+    metrics = {m.name: m for m in analysis.profile("q1", frame)[0]}
+    corr = metrics["q1_corr_avg_review_score_vs_late_rate_pct"]
+    assert corr.value < -0.95 and corr.unit == "r"
+    assert "strong negative" in corr.description and "5 rows" in corr.description
+    assert "q1_corr_avg_review_score_vs_reviews" in metrics
+
+
+def test_no_correlation_for_few_rows_or_constant_columns():
+    rows = [("a", 1, 5), ("b", 2, 5), ("c", 3, 5), ("d", 4, 5)]
+    frame = analysis.to_dataframe(_result(["category", "x", "y"], rows))
+    assert not [m for m in analysis.profile("q1", frame)[0] if "_corr_" in m.name]
