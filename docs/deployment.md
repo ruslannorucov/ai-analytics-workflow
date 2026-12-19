@@ -49,3 +49,44 @@ Idle memory use is about 130 MB.
 `.github/workflows/ci.yml` runs on every pull request and push to `main`: the
 backend tests against a throwaway PostgreSQL 16 set up with the Phase 1 scripts,
 the frontend tests and build, and a build of the Docker image.
+
+## Hosting: Render (free plan)
+
+`render.yaml` is a Render Blueprint: it describes the service so it can be
+created from the browser (a phone works) without typing settings by hand.
+
+| | Render Free |
+|---|---|
+| Size | 0.1 CPU, 512 MB RAM (the app idles at about 130 MB) |
+| Sleep | after 15 minutes without visitors; the first visit then takes about a minute |
+| Hours | 750 instance hours a month per workspace (enough for one service all month) |
+| Card | not needed; past the limits a free service stops until next month |
+
+Steps:
+
+1. Sign in at render.com with GitHub and give Render access to this repository.
+2. **New > Blueprint**, pick the repository. Render reads `render.yaml` and asks
+   for the three secrets: `ANALYTICS_DATABASE_URL`, `APP_DATABASE_URL` (the same
+   values as the GitHub secrets) and `GEMINI_API_KEY`.
+3. **Apply**. Render builds the Dockerfile and starts the service. The deploy
+   finishes when `/api/health` answers 200, so the database must be set up first.
+4. Open the `https://<name>.onrender.com` address it shows.
+
+After that, every commit on `main` whose CI passes is deployed automatically
+(`autoDeployTrigger: checksPass`). `DATABASE_ADMIN_URL` is not given to Render:
+the running app never uses the owner role.
+
+Settings chosen for the small instance: one run at a time (`MAX_CONCURRENT_RUNS=1`),
+`gemini-flash-lite-latest` as the default model (fast, and within the free Gemini
+quota), a daily token limit of 300,000.
+
+Limits to know: a run that waits for SQL approval lives in the server's memory,
+so if the service sleeps or restarts meanwhile, the run is marked failed and the
+question has to be asked again.
+
+## Keeping the free database awake
+
+Supabase pauses a free project after a week without activity.
+`.github/workflows/keep-database-awake.yml` runs one read-only query (as
+`analytics_reader`) every three days. It does nothing until the
+`ANALYTICS_DATABASE_URL` secret exists, and can also be run by hand.
