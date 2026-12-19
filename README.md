@@ -33,3 +33,9 @@ Phase 0: environment setup. See [docs/architecture.md](docs/architecture.md).
 
 Copy `backend/.env.example` to `backend/.env` and fill in the values, or set them as
 environment variables. Never commit real credentials.
+
+## Local development database
+
+During early development the backend runs against a local PostgreSQL (same engine as
+Supabase). `backend/scripts/start_local_postgres.sh` starts it in a Linux container.
+Switching to Supabase only changes the connection URLs in the configuration.
