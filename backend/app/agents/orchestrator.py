@@ -18,6 +18,7 @@ from app.models.enums import NodeId
 
 from .base import Agent
 from .context import AgentContext
+from .language import ANSWER_IN_QUESTION_LANGUAGE
 from .state import WorkflowState
 
 NODE = NodeId.ORCHESTRATOR
@@ -56,7 +57,7 @@ Rules for the plan:
   them. Write the exact months you chose in assumptions.
 - If the approved views cannot answer the question, set answerable to false,
   explain why in reason and leave plan empty.
-"""
+""" + ANSWER_IN_QUESTION_LANGUAGE
 
 
 def run(state: WorkflowState, ctx: AgentContext, config: RunnableConfig) -> dict:

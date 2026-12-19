@@ -20,6 +20,7 @@ from app.models.enums import NodeId
 
 from .base import Agent
 from .context import AgentContext
+from .language import ANSWER_IN_QUESTION_LANGUAGE
 from .state import WorkflowState
 
 NODE = NodeId.INSIGHT
@@ -41,10 +42,10 @@ Rules:
 - Mention data limits, e.g. incomplete months at the edge of the data or small
   row counts, in limitations.
 - headline: one sentence that answers the question. answer: 2-4 short paragraphs
-  in plain business English. recommendations: concrete actions.
+  in plain business language. recommendations: concrete actions.
 - follow_up_questions: up to 3 short questions (under 80 characters) a business
   user could ask next to go deeper, answerable from the same approved data.
-"""
+""" + ANSWER_IN_QUESTION_LANGUAGE
 
 
 def run(state: WorkflowState, ctx: AgentContext, config: RunnableConfig) -> dict:
