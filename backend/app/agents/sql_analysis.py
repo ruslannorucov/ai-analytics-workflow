@@ -42,6 +42,7 @@ from app.models.enums import NodeId
 from . import analysis
 from .base import Agent
 from .context import AgentContext
+from .language import FOLLOW_PLAN_LANGUAGE
 from .state import ApprovalDecision, CheckedQuery, SqlProposal, WorkflowState
 
 NODE = NodeId.SQL_ANALYSIS
@@ -66,7 +67,7 @@ Rules:
 - Use exactly the periods given in the assumptions; compare them with the periods
   before them so a change is visible.
 - No LIMIT is needed: the guard adds one.
-"""
+""" + FOLLOW_PLAN_LANGUAGE
 
 
 # -- stage 1: write the SQL --------------------------------------------------------------

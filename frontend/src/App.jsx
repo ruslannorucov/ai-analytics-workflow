@@ -114,6 +114,11 @@ export default function App() {
   // The access code is saved in this browser, then the question is sent again.
   const unlock = useCallback(
     (code) => {
+      // Browsers send only plain ASCII in a header: a letter like ə or ş would fail as "not reachable".
+      if (!/^[\x21-\x7E]+$/.test(code)) {
+        setSendError('Access codes use only Latin letters, digits and symbols, without spaces.');
+        return;
+      }
       setAccessCode(code);
       setNeedsCode(false);
       setSendError(null);
