@@ -1,0 +1,50 @@
+# Alert when the live platform is down (M0).
+#
+# Every hour GitHub calls GET /api/health on the live service. The endpoint
+# answers 200 only when the API runs and both databases (analytics and run
+# history) answer. When it fails three times in a row, this job fails, and
+# GitHub emails the person who last changed this schedule (the repository
+# owner): Settings > Notifications > Actions, "Send notifications for failed
+# workflows only" is on by default. No other service or sign-up is needed.
+#
+# A sleeping free Render instance needs up to a minute to wake up, so each try
+# waits up to 90 s. The address can be changed without editing this file with a
+# repository variable MONITOR_URL (Settings > Secrets and variables > Actions >
+# Variables). GitHub pauses scheduled workflows of a public repository after 60
+# days without commits; Actions > Monitor > "Enable workflow" turns it back on.
+
+name: Monitor
+
+on:
+  schedule:
+    - cron: "41 * * * *"   # every hour at minute 41 (UTC)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: monitor
+  cancel-in-progress: false
+
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      MONITOR_URL: ${{ vars.MONITOR_URL || 'https://ai-analytics-workflow.onrender.com' }}
+    steps:
+      - name: Check /api/health
+        run: |
+          for attempt in 1 2 3; do
+            code=$(curl --silent --show-error --output health.json --write-out '%{http_code}' \
+                        --max-time 90 "$MONITOR_URL/api/health") || code="no answer"
+            if [ "$code" = "200" ]; then
+              echo "Healthy: $(cat health.json)"
+              exit 0
+            fi
+            echo "Attempt $attempt: HTTP $code $(cat health.json 2>/dev/null)"
+            sleep 30
+          done
+          echo "::error title=Platform is down::$MONITOR_URL/api/health failed 3 times. Check the Render logs (filter by level ERROR)."
+          exit 1

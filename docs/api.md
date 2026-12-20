@@ -83,6 +83,7 @@ without showing any secret.
 | `LLM_THINKING_BUDGET` | `1024` | Gemini thinking tokens per call (`0` off where allowed, `-1` model decides). |
 | `LLM_TIMEOUT_SECONDS`, `LLM_MAX_RETRIES` | `180`, `4` | Provider call timeout and retries on 429/503. |
 | `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR`. |
+| `LOG_FORMAT` | `text` | `json` writes one JSON object per line (time, level, logger, message, `run_id`, exception); set on Render. |
 | `MAX_QUESTION_LENGTH` | `2000` | Longest question `POST /runs` accepts. |
 | `MAX_CONCURRENT_RUNS` | `2` | Runs executing at once (worker threads); more wait as `pending`. |
 | `SSE_POLL_INTERVAL_SECONDS` | `0.5` | How often a live stream reads new events. |

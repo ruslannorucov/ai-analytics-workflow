@@ -31,5 +31,5 @@ RUN useradd --create-home --uid 10001 app
 USER app
 
 EXPOSE 8000
-# One process: paused runs (SQL approval) live in its memory. Hosts set PORT.
+# One process (startup marks runs the previous process was executing as failed). Hosts set PORT.
 CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips '*'"]

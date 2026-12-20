@@ -71,6 +71,7 @@ class Settings(BaseSettings):
 
     # -- API --
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    log_format: Literal["text", "json"] = "text"  # json: one JSON object per line, with run_id (production)
     max_question_length: PositiveInt = 2000
     max_concurrent_runs: int = Field(default=2, ge=1, le=20)  # worker threads; more runs wait as "pending"
     sse_poll_interval_seconds: float = Field(default=0.5, gt=0, le=10)  # how often a live stream reads new events
@@ -89,6 +90,11 @@ class Settings(BaseSettings):
     @classmethod
     def _upper(cls, value):
         return value.upper() if isinstance(value, str) else value
+
+    @field_validator("log_format", mode="before")
+    @classmethod
+    def _lower(cls, value):
+        return value.lower() if isinstance(value, str) else value
 
     @model_validator(mode="after")
     def _default_model_is_allowed(self):

@@ -39,7 +39,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # No database connection is opened yet: connections open on first use,
         # so the API starts even when a database is down (GET /health reports it).
         app_settings = settings or get_settings()
-        configure_logging(app_settings.log_level)
+        configure_logging(app_settings.log_level, app_settings.log_format)
         app.state.settings = app_settings
         app.state.data_source = create_data_source(app_settings.data_source)
         app.state.run_repository = RunRepository(app_settings.app_database_url.get_secret_value())

@@ -23,6 +23,7 @@ continue and are marked failed at the next start (recover_interrupted_runs()).
 The terminal script and most tests use the in-memory checkpointer.
 """
 
+import functools
 import logging
 import threading
 from collections.abc import Callable
@@ -39,6 +40,7 @@ from app.datasource import DataSource
 from app.history import Run, RunRepository, RunStep
 from app.llm import LlmCall, LlmClient, LlmError, StructuredLlm, TokenBudget, TokenUsage, create_chat_model
 from app.models.agent_outputs import AgentStatus, InsightOutput
+from app.logging_config import run_context
 from app.models.enums import RunStatus
 from app.public_errors import internal_error
 
@@ -54,6 +56,17 @@ LlmFactory = Callable[[str, TokenBudget, Callable[[LlmCall], None]], StructuredL
 
 
 INTERRUPTED_ERROR = "The server stopped while this run was active, so it cannot continue. Start a new run."
+
+
+def _logs_tagged_with_run_id(method):
+    """Every log line written while the method works on a run carries that run's id (JSON logs)."""
+
+    @functools.wraps(method)
+    def wrapper(self, run_id: UUID, *args, **kwargs):
+        with run_context(run_id):
+            return method(self, run_id, *args, **kwargs)
+
+    return wrapper
 
 
 class RunNotResumableError(Exception):
@@ -96,6 +109,7 @@ class WorkflowRunner:
         run = self.repository.create_run(question=question, model=model or self.settings.llm_model)
         return self.start(run.id)
 
+    @_logs_tagged_with_run_id
     def start(self, run_id: UUID) -> RunOutcome:
         """Run a pending run until it ends or pauses for approval."""
         run = self.repository.get_run(run_id)
@@ -124,6 +138,7 @@ class WorkflowRunner:
         self.accept_decision(run_id, decision)
         return self.continue_run(run_id)
 
+    @_logs_tagged_with_run_id
     def accept_decision(self, run_id: UUID, decision: ApprovalDecision) -> None:
         """Check that the run waits for approval here, claim it and record the decision. Fast.
 
@@ -149,6 +164,7 @@ class WorkflowRunner:
                 self._paused[run_id] = ctx
             raise
 
+    @_logs_tagged_with_run_id
     def continue_run(self, run_id: UUID) -> RunOutcome:
         """Run an accepted decision until the run ends or pauses again. Slow (LLM, SQL)."""
         with self._lock:
