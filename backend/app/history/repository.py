@@ -14,7 +14,7 @@ Life of a run (Phase 3 uses the first and the read methods; Phases 4-5 the rest)
 
 import json
 import logging
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from contextlib import contextmanager
 from typing import Any
 from uuid import UUID
@@ -135,15 +135,29 @@ class RunRepository:
             raise RunNotFoundError(f"Run {run_id} not found.")
         raise RunStillActiveError(f"Run {run_id} has not finished yet.")
 
-    def tokens_used_today(self) -> int:
-        """Tokens used by all runs created since midnight UTC (for the daily budget)."""
+    def tokens_used_today(self, exclude_run: UUID | None = None) -> int:
+        """Tokens used by all runs created since midnight UTC (for the daily budget).
+
+        exclude_run: leave out a run whose own tokens the caller counts separately.
+        """
         with self._transaction() as conn:
             return conn.execute(
                 text(
                     "SELECT COALESCE(sum(total_tokens), 0) FROM app.runs "
-                    "WHERE created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'"
-                )
+                    "WHERE created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' "
+                    "AND id IS DISTINCT FROM :exclude"
+                ),
+                {"exclude": exclude_run},
             ).scalar_one()
+
+    def list_runs_with_status(self, status: RunStatus) -> list[Run]:
+        """Every run in `status`, hidden or not, oldest first (for startup recovery)."""
+        with self._transaction() as conn:
+            rows = conn.execute(
+                text(f"SELECT {_RUN_COLUMNS} FROM app.runs WHERE status = :status ORDER BY created_at"),
+                {"status": status.value},
+            ).all()
+        return [Run.model_validate(row) for row in rows]
 
     def start_run(self, run_id: UUID) -> Run:
         return self._update_run(run_id, "status = 'running', started_at = now()", "status = 'pending'", {})
@@ -182,8 +196,9 @@ class RunRepository:
             },
         )
 
-    def fail_unfinished_runs(self, error: str) -> list[tuple[Run, list[RunStep]]]:
-        """Mark every unfinished run (pending, running, awaiting approval) and its open steps failed.
+    def fail_unfinished_runs(self, error: str, keep: Collection[UUID] = ()) -> list[tuple[Run, list[RunStep]]]:
+        """Mark every unfinished run (pending, running, awaiting approval) and its open steps failed,
+        except the runs in `keep` (paused runs that can still continue).
 
         For startup, after a stop lost the runs this process was executing. Returns the
         runs and the steps it changed, so the caller can record events for them.
@@ -196,9 +211,9 @@ class RunRepository:
                 text(
                     f"""UPDATE app.runs SET status = 'failed', finished_at = now(), duration_ms = {elapsed},
                         error = :error
-                    WHERE status IN ({unfinished}) RETURNING {_RUN_COLUMNS}"""
+                    WHERE status IN ({unfinished}) AND NOT (id = ANY(:keep)) RETURNING {_RUN_COLUMNS}"""
                 ),
-                {"error": error},
+                {"error": error, "keep": list(keep)},
             ).all()
             step_rows = conn.execute(
                 text(
@@ -231,11 +246,19 @@ class RunRepository:
             ).one()
         return RunStep.model_validate(row)
 
-    def set_step_status(self, step_id: int, status: StepStatus) -> RunStep:
+    def set_step_status(self, step_id: int, status: StepStatus, *, tokens: tuple[int, int] | None = None) -> RunStep:
+        """Change an open step's status. `tokens` (prompt, completion): what the step used so far,
+        saved when a run pauses so it still counts after a restart. Run totals change only in finish_step."""
         if status in FINAL_STEP_STATUSES or status is StepStatus.PENDING:
             raise ValueError(f"use finish_step for final statuses; {status.value} is not allowed here")
+        assignments, params = "status = :status", {"status": status.value}
+        if tokens is not None:
+            if min(tokens) < 0:
+                raise ValueError("token counts cannot be negative")
+            assignments += ", prompt_tokens = :prompt_tokens, completion_tokens = :completion_tokens"
+            params.update(prompt_tokens=tokens[0], completion_tokens=tokens[1])
         with self._transaction() as conn:
-            return self._update_step(conn, step_id, "status = :status", {"status": status.value})
+            return self._update_step(conn, step_id, assignments, params)
 
     def finish_step(
         self,

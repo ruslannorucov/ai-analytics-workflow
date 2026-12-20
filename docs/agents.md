@@ -118,10 +118,11 @@ event with its model, tokens and duration. Phase 5 streams these events over SSE
 
 ## Checkpointer
 
-`InMemorySaver` keeps paused runs in the process memory; a paused run is lost when
-the process stops. It may only rebuild the workflow's own classes
-(`CHECKPOINT_TYPES`), so loading a checkpoint never creates arbitrary objects.
-A database checkpointer can replace it later without changing the agents.
+The API uses `PostgresSaver` (langgraph-checkpoint-postgres) on the app schema
+(`app/workflow/checkpoints.py`, migration 006): paused runs survive restarts. The
+terminal script and most tests use `InMemorySaver`. Both may only rebuild the
+workflow's own classes (`CHECKPOINT_TYPES`), so loading a checkpoint never creates
+arbitrary objects. The agents did not change: only the checkpointer did.
 
 ## Try it
 

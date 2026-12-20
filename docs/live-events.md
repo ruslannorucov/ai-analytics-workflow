@@ -70,10 +70,16 @@ then does the slow work in a worker.
 
 ## Server restarts
 
-Paused runs live in the process memory (`InMemorySaver`). At startup the API marks
-every run left `pending`, `running` or `awaiting_approval` as `failed` with
-`node_failed` / `run_completed` events, so no browser waits forever. This assumes
-one API process; a database checkpointer would remove the limitation later.
+Since M0 the API saves checkpoints in PostgreSQL (`app.checkpoints`, migration
+006), so a run that waits for SQL approval survives a restart, a deploy or a
+sleeping free instance. When the decision arrives, the new process rebuilds the
+run's tools (LLM client, recorder, token budget) from the run history and
+continues from the checkpoint; the browser sees the same events as without a
+restart. Checkpoints are deleted when the run ends.
+
+At startup the API still marks runs left `pending` or `running` as `failed` with
+`node_failed` / `run_completed` events (they were executing in the stopped
+process), so no browser waits forever. This assumes one API process.
 
 ## Try it
 

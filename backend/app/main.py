@@ -19,6 +19,7 @@ from app.config import Settings, get_settings
 from app.datasource import create_data_source
 from app.history import RunHistoryError, RunRepository
 from app.logging_config import configure_logging
+from app.workflow.checkpoints import close_checkpointer, create_postgres_checkpointer
 from app.workflow.executor import RunExecutor
 from app.workflow.runner import WorkflowRunner
 
@@ -42,13 +43,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.settings = app_settings
         app.state.data_source = create_data_source(app_settings.data_source)
         app.state.run_repository = RunRepository(app_settings.app_database_url.get_secret_value())
-        runner = WorkflowRunner(app_settings, app.state.data_source, app.state.run_repository)
+        # Paused runs are saved in PostgreSQL, so they survive a restart (M0).
+        checkpointer = create_postgres_checkpointer(
+            app_settings.app_database_url.get_secret_value(), max_connections=app_settings.max_concurrent_runs + 1
+        )
+        runner = WorkflowRunner(app_settings, app.state.data_source, app.state.run_repository,
+                                checkpointer=checkpointer)
         _recover_interrupted_runs(runner)
         app.state.run_executor = RunExecutor(runner, max_workers=app_settings.max_concurrent_runs)
         logger.info("AI Analytics Workflow API %s started (default model %s)", __version__, app_settings.llm_model)
         yield
         # Shutdown: stop taking runs, then release the connection pools.
         app.state.run_executor.shutdown()
+        close_checkpointer(checkpointer)
         app.state.run_repository.close()
         app.state.data_source.close()
         logger.info("API stopped")
@@ -72,10 +79,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
 
 def _recover_interrupted_runs(runner: WorkflowRunner) -> None:
-    """Runs left unfinished by the previous process cannot continue: mark them failed.
+    """Runs the previous process was executing cannot continue: mark them failed.
+    Runs waiting for SQL approval keep waiting (their checkpoints are in PostgreSQL).
 
-    Assumes one API process (the paused runs live in its memory). The API still
-    starts when the run history database is down; GET /health reports it.
+    Assumes one API process. The API still starts when the run history database
+    is down; GET /health reports it.
     """
     try:
         runner.recover_interrupted_runs()

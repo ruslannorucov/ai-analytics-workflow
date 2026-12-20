@@ -14,7 +14,7 @@ from uuid import UUID
 from app.history import Run, RunRepository, RunStep
 from app.llm import LlmCall, ModelPrice, TokenUsage
 from app.models.agent_outputs import AgentResult
-from app.models.enums import RunStatus, StepStatus
+from app.models.enums import FINAL_STEP_STATUSES, RunStatus, StepStatus
 
 from .definition import WorkflowDefinition, WorkflowEdge
 from .events import EventType
@@ -35,6 +35,20 @@ class RunRecorder:
         self.definition = definition
         self.price = price  # of the run's model, for its cost estimate
         self._open_steps: dict[str, int] = {}  # node id -> step id of the step still running or paused
+
+    @classmethod
+    def resumed(
+        cls,
+        repository: RunRepository,
+        run_id: UUID,
+        definition: WorkflowDefinition,
+        steps: list[RunStep],
+        price: ModelPrice | None = None,
+    ) -> "RunRecorder":
+        """A recorder for a run that continues in a new process: its open steps come from the history."""
+        recorder = cls(repository, run_id, definition, price=price)
+        recorder._open_steps = {step.node_id: step.id for step in steps if step.status not in FINAL_STEP_STATUSES}
+        return recorder
 
     # -- run -----------------------------------------------------------------------------
 
@@ -103,8 +117,11 @@ class RunRecorder:
 
     # -- approval ------------------------------------------------------------------------
 
-    def awaiting_approval(self, node_id: str, request: dict[str, Any]) -> None:
-        self.repository.set_step_status(self._open_steps[node_id], StepStatus.AWAITING_APPROVAL)
+    def awaiting_approval(self, node_id: str, request: dict[str, Any], usage: TokenUsage = TokenUsage()) -> None:
+        # The step's tokens so far are saved too: after a restart they still count.
+        self.repository.set_step_status(
+            self._open_steps[node_id], StepStatus.AWAITING_APPROVAL, tokens=(usage.input_tokens, usage.output_tokens)
+        )
         self.repository.set_run_status(self.run_id, RunStatus.AWAITING_APPROVAL)
         self._event(EventType.AWAITING_APPROVAL, node_id, request)
         logger.info("[%s] waiting for SQL approval (%d queries)", node_id, len(request.get("queries", [])))

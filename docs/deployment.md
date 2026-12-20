@@ -81,9 +81,9 @@ Settings chosen for the small instance: one run at a time (`MAX_CONCURRENT_RUNS=
 `gemini-flash-lite-latest` as the default model (fast, and within the free Gemini
 quota), a daily token limit of 300,000.
 
-Limits to know: a run that waits for SQL approval lives in the server's memory,
-so if the service sleeps or restarts meanwhile, the run is marked failed and the
-question has to be asked again.
+A run that waits for SQL approval is saved in the database, so it can still be
+approved after the service slept or restarted. A run that was executing a step
+when the service stopped is marked failed and the question has to be asked again.
 
 ## Protecting the public demo
 
