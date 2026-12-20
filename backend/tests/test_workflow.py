@@ -154,6 +154,66 @@ def test_approved_run_completes_and_records_everything(make_runner, repository):
     assert "q1_late_rate_pct_latest" in insight_prompt and "2018-08-01" in insight_prompt
 
 
+STATE_REVIEWS_SQL = """
+SELECT d.customer_state, count(*) AS orders,
+       round(100.0 * count(*) FILTER (WHERE d.is_late) / count(*), 2) AS late_rate_pct,
+       round(avg(r.review_score), 2) AS avg_review_score
+FROM analytics.order_delivery d JOIN analytics.order_reviews r ON r.order_id = d.order_id
+WHERE d.order_status = 'delivered' AND d.is_late IS NOT NULL
+GROUP BY d.customer_state ORDER BY d.customer_state
+"""
+
+
+def test_relationship_check_of_the_plan_is_the_only_correlation(make_runner, repository):
+    plan = OrchestratorDecision(
+        answerable=True,
+        reason="order_delivery and order_reviews have lateness and review scores per order.",
+        plan={
+            "objective": "Check whether states with more late deliveries get lower review scores.",
+            "steps": [
+                {"step_id": 1, "agent": "sql_analysis", "task": "Late rate and average review score per state."},
+                {"step_id": 2, "agent": "insight", "task": "Explain the relationship.", "depends_on": [1]},
+            ],
+            "relationship_checks": [{
+                "first_measure": "late delivery rate", "second_measure": "average review score",
+                "across": "customer states",
+            }],
+        },
+    )
+    sql = SqlProposal(approach="One row per state with both measures.", queries=[{
+        "purpose": "Late rate and review score per state", "sql": STATE_REVIEWS_SQL,
+        "correlate": [{"first": "late_rate_pct", "second": "avg_review_score"}],
+    }])
+    report = InsightReport(
+        headline="States with more late deliveries get lower reviews.",
+        answer="The late rate and the average review score move in opposite directions across states.",
+        verified_findings=[{
+            "statement": "Late rate and review score are negatively correlated across states.",
+            "evidence": ["q1_corr_late_rate_pct_vs_avg_review_score"],
+        }],
+    )
+    runner, llm = make_runner(_answers(sql=[sql], report=report, plan=plan))
+    outcome = runner.submit(QUESTION)
+    assert "late delivery rate vs average review score" in llm.calls_for("SqlProposal")[0]["user"]
+    assert outcome.approval_request["queries"][0]["correlate"] == [{"first": "late_rate_pct", "second": "avg_review_score"}]
+
+    outcome = runner.resume(outcome.run_id, ApprovalDecision(approved=True))
+    assert outcome.status is RunStatus.COMPLETED, outcome.error  # the cited correlation exists
+    analysis = repository.list_steps(outcome.run_id)[1].output["payload"]
+    correlations = {m["name"]: m["value"] for m in analysis["metrics"] if "_corr_" in m["name"]}
+    assert list(correlations) == ["q1_corr_late_rate_pct_vs_avg_review_score"]  # not orders, nobody asked
+    assert correlations["q1_corr_late_rate_pct_vs_avg_review_score"] < 0
+    assert "late delivery rate vs average review score" in llm.calls_for("InsightReport")[0]["user"]
+
+
+def test_no_correlation_without_a_relationship_check(make_runner, repository):
+    runner, llm = make_runner(_answers())
+    outcome = runner.resume(runner.submit(QUESTION).run_id, ApprovalDecision(approved=True))
+    analysis = repository.list_steps(outcome.run_id)[1].output["payload"]
+    assert not [m for m in analysis["metrics"] if "_corr_" in m["name"]]
+    assert "Relationship checks: none" in llm.calls_for("InsightReport")[0]["user"]
+
+
 def test_rejection_with_feedback_writes_new_sql(make_runner, repository):
     better = SqlProposal(
         approach="Only the trend.", queries=[{"purpose": "Monthly late delivery rate", "sql": MONTHLY_SQL}]

@@ -67,6 +67,10 @@ Rules:
 - Use exactly the periods given in the assumptions; compare them with the periods
   before them so a change is visible.
 - No LIMIT is needed: the guard adds one.
+- Relationship checks: only when the plan lists them. Return both measures as
+  numeric columns of one query, one row per item compared (e.g. per product
+  category, at least 10 rows), and name the two columns in that query's correlate.
+  Otherwise leave correlate empty: nothing is correlated unless asked.
 """ + FOLLOW_PLAN_LANGUAGE
 
 
@@ -92,6 +96,10 @@ def write_sql(
     ]
     if plan.assumptions:
         prompt.append("Assumptions:\n" + "\n".join(f"- {a}" for a in plan.assumptions))
+    if plan.relationship_checks:
+        checks = "\n".join(f"- {c.first_measure} vs {c.second_measure}, across {c.across}"
+                           for c in plan.relationship_checks)
+        prompt.append(f"Relationship checks (name the column pair in correlate):\n{checks}")
     if state.get("sql_feedback"):
         previous = "\n\n".join(f"-- {q.purpose}\n{q.original_sql}" for q in state.get("sql_queries", []))
         prompt.append(f"Your previous SQL:\n{previous or '(none passed the guard)'}")
@@ -109,7 +117,7 @@ def write_sql(
             continue
         checked.append(CheckedQuery(
             purpose=query.purpose, original_sql=query.sql, sql=guarded.sql,
-            tables=list(guarded.tables), row_limit=guarded.row_limit,
+            tables=list(guarded.tables), row_limit=guarded.row_limit, correlate=query.correlate,
         ))
 
     update = {"sql_attempt": attempt, "sql_approach": proposal.approach, "sql_queries": checked}
@@ -174,7 +182,8 @@ def run_sql(state: WorkflowState, runtime: Runtime[AgentContext]) -> Command[Lit
         ctx.log(NODE, f"Query {number} returned {result.row_count} rows in {result.duration_ms} ms",
                 purpose=query.purpose)
         outputs.append(QueryOutput.from_query_result(query.purpose, result, sample_size=SAMPLE_ROWS))
-        query_metrics, query_notes = analysis.profile(f"q{number}", analysis.to_dataframe(result))
+        pairs = [(pair.first, pair.second) for pair in query.correlate]
+        query_metrics, query_notes = analysis.profile(f"q{number}", analysis.to_dataframe(result), pairs)
         metrics += query_metrics
         notes += query_notes
         if result.hit_row_limit:

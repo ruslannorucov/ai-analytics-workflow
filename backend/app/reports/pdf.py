@@ -270,6 +270,12 @@ def _appendix_story(content: ReportContent, s: dict[str, ParagraphStyle], width:
         if plan.assumptions:
             story.append(Paragraph("<b>Assumptions</b>", s["body"]))
             story.append(_bullets(plan.assumptions, s["body"]))
+        if plan.relationship_checks:
+            story.append(Paragraph("<b>Relationships checked</b>", s["body"]))
+            story.append(_bullets(
+                [f"{c.first_measure} vs {c.second_measure}, across {c.across}" for c in plan.relationship_checks],
+                s["body"],
+            ))
 
     analysis = content.analysis
     if analysis is not None:
