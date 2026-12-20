@@ -12,6 +12,14 @@ replay past runs; asking new questions needs an access code.
 
 Example question: *"Analyze why customer delivery delays increased during the last three months."*
 
+![The answer in the chat and the report with verified findings, hypotheses and recommendations](docs/images/report.png)
+
+| Agents working, shown live in React Flow | You approve the generated SQL before it runs |
+|---|---|
+| ![The SQL Agent writing SQL while the workflow view shows each agent's state](docs/images/workflow-running.png) | ![The run paused with the generated SQL, Approve and Reject buttons](docs/images/sql-approval.png) |
+
+*Screenshots from a real run on the live demo (Olist data).*
+
 ## What it shows
 
 - **Multi-agent orchestration with LangGraph.** An Orchestrator plans, a SQL & Data
