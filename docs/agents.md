@@ -127,6 +127,15 @@ event with its model, tokens and duration. Phase 5 streams these events over SSE
 - Cost estimate: when a run ends, `app.runs.cost_estimate_usd` = input tokens x input
   price + output tokens x output price (paid-tier prices per 1M tokens from
   `app/llm/pricing.py`, overridable with `LLM_PRICES`), also in the `run_completed` event.
+  Tokens a fallback model used are priced at that model's price.
+- Model fallback: when the provider says a model is overloaded (503) or out of
+  quota (429), the same call goes to the next model (`LLM_FALLBACK_MODELS`, by
+  default the other models of `LLM_ALLOWED_MODELS`) and the run stays on it. A
+  model with a fallback retries only `LLM_RETRIES_BEFORE_FALLBACK` times (default
+  1), so a busy model is left after seconds. The switch is a warning `log` event
+  ("gemini-flash-lite-latest is overloaded (503); switched to gemini-flash-latest
+  for the rest of this run"). Other errors do not fall back. This is the fallback
+  pattern of LLM gateways such as LiteLLM and OpenRouter.
 - Provider errors become short messages (quota 429, overload 503); the details stay
   in the server log.
 

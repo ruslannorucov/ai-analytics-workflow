@@ -84,6 +84,8 @@ without showing any secret.
 | `LLM_TEMPERATURE`, `LLM_MAX_OUTPUT_TOKENS` | `0`, `8192` | Per call; output includes thinking tokens. |
 | `LLM_THINKING_BUDGET` | `1024` | Gemini thinking tokens per call (`0` off where allowed, `-1` model decides). |
 | `LLM_TIMEOUT_SECONDS`, `LLM_MAX_RETRIES` | `180`, `4` | Provider call timeout and retries on 429/503. |
+| `LLM_FALLBACK_MODELS` | the other models of `LLM_ALLOWED_MODELS` | Models a call moves to when a model is overloaded (503) or out of quota (429); `none` turns it off. See [agents.md](agents.md#llm-layer-and-budget-guard). |
+| `LLM_RETRIES_BEFORE_FALLBACK` | `1` | Retries on a model that has a fallback before the switch. |
 | `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR`. |
 | `LOG_FORMAT` | `text` | `json` writes one JSON object per line (time, level, logger, message, `run_id`, exception); set on Render. |
 | `MAX_QUESTION_LENGTH` | `2000` | Longest question `POST /runs` accepts. |

@@ -1,8 +1,15 @@
-"""LlmClient: structured LLM calls with the budget guard and token accounting."""
+"""LlmClient: structured LLM calls with the budget guard and token accounting.
+
+Model fallback: a client can hold fallback models. When the provider answers
+that the current model is overloaded (503) or out of quota (429), even after the
+SDK's own retries, the same call is sent to the next model, and the client stays
+on that model for the rest of the run (no second wait on a busy model). The
+observer is told (LlmFallback), so the switch is visible in the run's events.
+"""
 
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Protocol, TypeVar
 
@@ -40,6 +47,16 @@ class LlmCall:
     valid: bool
 
 
+@dataclass(frozen=True)
+class LlmFallback:
+    """The client switched to the next model because the current one is busy or out of quota."""
+
+    node: str
+    from_model: str
+    to_model: str
+    reason: str  # "overloaded (503)" or "quota or rate limit (429)"
+
+
 class LlmClient:
     def __init__(
         self,
@@ -48,13 +65,19 @@ class LlmClient:
         *,
         model_name: str,
         max_attempts: int = 2,
-        observer: Callable[[LlmCall], None] | None = None,
+        observer: Callable[[LlmCall | LlmFallback], None] | None = None,
+        fallbacks: Sequence[tuple[str, BaseChatModel]] = (),
     ):
-        self._chat_model = chat_model
+        self._models: list[tuple[str, BaseChatModel]] = [(model_name, chat_model), *fallbacks]
+        self._active = 0  # index of the model in use; moves forward on a fallback, never back
         self.budget = budget
-        self.model_name = model_name
         self.max_attempts = max_attempts
         self._observer = observer
+
+    @property
+    def model_name(self) -> str:
+        """The model calls go to now (the run's model, or a fallback after a switch)."""
+        return self._models[self._active][0]
 
     def structured(self, node: str, schema: type[T], *, system: str, user: str) -> T:
         """Ask the model for an instance of `schema`, validated by Pydantic.
@@ -63,16 +86,12 @@ class LlmClient:
         included) and must answer in that shape. When the answer does not
         validate, the model sees the validation error and gets one more try.
         """
-        runnable = self._chat_model.with_structured_output(schema, method="json_schema", include_raw=True)
         messages: list[BaseMessage] = [SystemMessage(system), HumanMessage(user)]
         error: Exception | None = None
         for attempt in range(1, self.max_attempts + 1):
             self.budget.check()  # raises BudgetExceededError before spending anything
             started = time.perf_counter()
-            try:
-                answer = runnable.invoke(messages)
-            except Exception as exc:  # provider SDKs raise many types; the run needs one
-                raise LlmCallError(_describe_provider_error(self.model_name, node, exc)) from exc
+            answer = self._invoke(node, schema, messages)
             raw: AIMessage = answer["raw"]
             usage = TokenUsage.from_metadata(raw.usage_metadata)
             self.budget.record(node, usage)
@@ -101,12 +120,39 @@ class LlmClient:
     def usage_for(self, node: str) -> TokenUsage:
         return self.budget.usage_for(node)
 
+    def _invoke(self, node: str, schema: type[T], messages: list[BaseMessage]) -> dict:
+        """One provider call, moving on to the next model while the current one is busy."""
+        while True:
+            name, chat_model = self._models[self._active]
+            runnable = chat_model.with_structured_output(schema, method="json_schema", include_raw=True)
+            try:
+                return runnable.invoke(messages)
+            except Exception as exc:  # provider SDKs raise many types; the run needs one
+                busy = _busy_reason(exc)
+                if busy is None or self._active + 1 >= len(self._models):
+                    raise LlmCallError(_describe_provider_error(name, node, exc)) from exc
+                self._active += 1
+                fallback = LlmFallback(node, name, self.model_name, busy)
+                logger.warning("%s is %s for %s; switching to %s: %s", name, busy, node, self.model_name, _short(exc))
+                if self._observer is not None:
+                    self._observer(fallback)
+
     def _report(self, call: LlmCall) -> None:
         logger.info("LLM %s -> %s for %s: %d tokens (%d in, %d out) in %d ms",
                     call.model, call.schema, call.node, call.usage.total_tokens,
                     call.usage.input_tokens, call.usage.output_tokens, call.duration_ms)
         if self._observer is not None:
             self._observer(call)
+
+
+def _busy_reason(exc: Exception) -> str | None:
+    """Why another model may succeed where this one failed, or None when it would not help."""
+    text = f" {exc}"
+    if "RESOURCE_EXHAUSTED" in text or " 429" in text:
+        return "out of quota or rate limited (429)"
+    if "UNAVAILABLE" in text or " 503" in text:
+        return "overloaded (503)"
+    return None
 
 
 def _describe_provider_error(model: str, node: str, exc: Exception) -> str:

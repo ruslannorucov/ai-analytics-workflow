@@ -8,11 +8,13 @@ node states from them, and past runs can be replayed from them.
 """
 
 import logging
+from collections.abc import Callable
+from decimal import Decimal
 from typing import Any, Literal
 from uuid import UUID
 
 from app.history import Run, RunRepository, RunStep
-from app.llm import LlmCall, ModelPrice, TokenUsage
+from app.llm import LlmCall, LlmFallback, ModelPrice, TokenUsage
 from app.models.agent_outputs import AgentResult
 from app.models.enums import FINAL_STEP_STATUSES, RunStatus, StepStatus
 
@@ -29,11 +31,17 @@ class RunRecorder:
         run_id: UUID,
         definition: WorkflowDefinition,
         price: ModelPrice | None = None,
+        *,
+        model: str | None = None,
+        price_of: Callable[[str], ModelPrice | None] | None = None,
     ):
         self.repository = repository
         self.run_id = run_id
         self.definition = definition
         self.price = price  # of the run's model, for its cost estimate
+        self.model = model  # the run's model; calls on a fallback model are priced at that model's price
+        self._price_of = price_of
+        self._fallback_usage: dict[str, TokenUsage] = {}  # fallback model -> tokens it used in this process
         self._open_steps: dict[str, int] = {}  # node id -> step id of the step still running or paused
 
     @classmethod
@@ -44,9 +52,12 @@ class RunRecorder:
         definition: WorkflowDefinition,
         steps: list[RunStep],
         price: ModelPrice | None = None,
+        *,
+        model: str | None = None,
+        price_of: Callable[[str], ModelPrice | None] | None = None,
     ) -> "RunRecorder":
         """A recorder for a run that continues in a new process: its open steps come from the history."""
-        recorder = cls(repository, run_id, definition, price=price)
+        recorder = cls(repository, run_id, definition, price=price, model=model, price_of=price_of)
         recorder._open_steps = {step.node_id: step.id for step in steps if step.status not in FINAL_STEP_STATUSES}
         return recorder
 
@@ -62,7 +73,8 @@ class RunRecorder:
             self.repository.finish_step(step_id, StepStatus.FAILED, error=error or "The run ended.")
             del self._open_steps[node_id]
         run = self.repository.finish_run(
-            self.run_id, status, final_result=final_result, error=error, price=self.price
+            self.run_id, status, final_result=final_result, error=error, price=self.price,
+            extra_cost=self._fallback_cost_difference(),
         )
         cost = run.cost_estimate_usd
         self._event(EventType.RUN_COMPLETED, None, {
@@ -137,8 +149,15 @@ class RunRecorder:
         logger.log(logging.WARNING if level == "warning" else logging.INFO, "[%s] %s", node_id, message)
         self._event(EventType.LOG, node_id, {"level": level, "message": message, **data})
 
-    def llm_call(self, call: LlmCall) -> None:
-        """Observer of LlmClient: every model call becomes a log event with its token usage."""
+    def llm_call(self, call: LlmCall | LlmFallback) -> None:
+        """Observer of LlmClient: every model call becomes a log event with its token usage,
+        and a switch to a fallback model a warning."""
+        if isinstance(call, LlmFallback):
+            self.log(call.node, f"{call.from_model} is {call.reason}; switched to {call.to_model} for the rest "
+                     "of this run", level="warning", from_model=call.from_model, to_model=call.to_model)
+            return
+        if self.model and call.model != self.model:
+            self._fallback_usage[call.model] = self._fallback_usage.get(call.model, TokenUsage()) + call.usage
         self.log(
             call.node,
             f"{call.model} answered in {call.duration_ms / 1000:.1f} s ({call.usage.total_tokens:,} tokens)"
@@ -147,6 +166,23 @@ class RunRecorder:
             model=call.model, input_tokens=call.usage.input_tokens, output_tokens=call.usage.output_tokens,
             duration_ms=call.duration_ms,
         )
+
+    def _fallback_cost_difference(self) -> Decimal:
+        """What the fallback calls cost more (or less) than the run's model would have.
+
+        The run's estimate is its tokens x its model's price; this corrects it for the
+        tokens a fallback model used. A model without a price adds no correction.
+        """
+        if self.price is None or self._price_of is None:
+            return Decimal(0)
+        difference = Decimal(0)
+        for model, usage in self._fallback_usage.items():
+            price = self._price_of(model)
+            if price is None:
+                logger.warning("No price for fallback model %s: run %s is priced at %s", model, self.run_id, self.model)
+                continue
+            difference += price.cost(usage) - self.price.cost(usage)
+        return difference
 
     def _event(self, event_type: EventType, node_id: str | None, payload: dict[str, Any]) -> None:
         self.repository.append_event(self.run_id, event_type.value, node_id, payload)

@@ -9,8 +9,10 @@ from pydantic import BaseModel, ValidationError
 from app.config import load_settings
 from app.llm import (
     BudgetExceededError,
+    LlmCall,
     LlmCallError,
     LlmClient,
+    LlmFallback,
     LlmOutputError,
     TokenBudget,
     TokenUsage,
@@ -143,3 +145,92 @@ def test_price_overrides_from_settings(monkeypatch):
     assert settings.model_price("unknown-model") is None
     with pytest.raises(ValueError):
         price_table({"bad": (-1, 1)})
+
+
+# -- model fallback -------------------------------------------------------------------
+
+BUSY = RuntimeError("503 UNAVAILABLE. {'error': {'message': 'The model is overloaded. Please try again later.'}}")
+
+
+def test_busy_model_falls_back_and_stays_on_the_fallback():
+    primary, fallback = StubChatModel([BUSY]), StubChatModel([(Answer(value=1), None), (Answer(value=2), None)])
+    seen = []
+    client = LlmClient(primary, _budget(), model_name="lite", observer=seen.append, fallbacks=[("flash", fallback)])
+
+    assert client.structured("sql_analysis", Answer, system="s", user="u").value == 1
+    assert client.model_name == "flash"
+    assert isinstance(seen[0], LlmFallback)
+    assert (seen[0].node, seen[0].from_model, seen[0].to_model) == ("sql_analysis", "lite", "flash")
+    assert seen[0].reason == "overloaded (503)"
+    assert seen[1].model == "flash" and seen[1].valid  # the call is reported with the model that answered
+
+    assert client.structured("insight", Answer, system="s", user="u").value == 2
+    assert len(primary.prompts) == 1  # the busy model is not asked again in this run
+
+
+def test_quota_error_falls_back_too():
+    quota = RuntimeError("429 RESOURCE_EXHAUSTED. {'error': {'code': 429}}")
+    client = LlmClient(StubChatModel([quota]), _budget(), model_name="lite",
+                       fallbacks=[("flash", StubChatModel([(Answer(value=3), None)]))])
+    assert client.structured("insight", Answer, system="s", user="u").value == 3
+
+
+def test_other_errors_do_not_fall_back():
+    fallback = StubChatModel([(Answer(value=1), None)])
+    client = LlmClient(StubChatModel([TimeoutError("deadline exceeded")]), _budget(), model_name="lite",
+                       fallbacks=[("flash", fallback)])
+    with pytest.raises(LlmCallError, match="The lite call failed"):
+        client.structured("insight", Answer, system="s", user="u")
+    assert fallback.prompts == []
+
+
+def test_when_every_model_is_busy_the_last_error_is_shown():
+    client = LlmClient(StubChatModel([BUSY]), _budget(), model_name="lite",
+                       fallbacks=[("flash", StubChatModel([BUSY]))])
+    with pytest.raises(LlmCallError, match=r"^flash: the provider is overloaded \(503\)"):
+        client.structured("insight", Answer, system="s", user="u")
+
+
+def test_fallback_models_from_settings():
+    base = {"analytics_database_url": "postgresql://a:b@h/db", "app_database_url": "postgresql://a:b@h/db",
+            "llm_model": "lite", "llm_allowed_models": ["lite", "flash"]}
+    settings = load_settings(**base)
+    assert settings.fallback_models("lite") == ["flash"]  # default: the other allowed models
+    assert settings.fallback_models("flash") == ["lite"]
+    assert load_settings(**base, llm_fallback_models="pro,flash").fallback_models("flash") == ["pro"]
+    assert load_settings(**base, llm_fallback_models="none").fallback_models("lite") == []
+    assert load_settings(**{**base, "llm_allowed_models": []}).fallback_models("lite") == []
+
+
+def test_runner_builds_the_fallback_chain_with_few_retries_before_a_switch():
+    from app.workflow.runner import WorkflowRunner
+
+    settings = load_settings(
+        analytics_database_url="postgresql://a:b@h/db", app_database_url="postgresql://a:b@h/db",
+        gemini_api_key="test-key", llm_model="gemini-flash-lite-latest",
+        llm_allowed_models=["gemini-flash-lite-latest", "gemini-flash-latest"], llm_max_retries=4,
+    )
+    runner = WorkflowRunner.__new__(WorkflowRunner)  # only _default_llm is used: no database
+    runner.settings = settings
+    client = runner._default_llm("gemini-flash-lite-latest", _budget(), lambda call: None)
+    assert [name for name, _ in client._models] == ["gemini-flash-lite-latest", "gemini-flash-latest"]
+    assert [model.max_retries for _, model in client._models] == [1, 4]  # leave a busy model fast
+
+
+def test_fallback_tokens_are_priced_at_the_fallback_model():
+    from uuid import uuid4
+
+    from app.workflow import WORKFLOW
+    from app.workflow.recorder import RunRecorder
+
+    class Events:
+        def append_event(self, *args):
+            pass
+
+    prices = {"lite": ModelPrice.of("0.25", "1.50"), "flash": ModelPrice.of("1.50", "9.00")}
+    recorder = RunRecorder(Events(), uuid4(), WORKFLOW, price=prices["lite"], model="lite", price_of=prices.get)
+    recorder.llm_call(LlmCall("insight", "lite", "Answer", TokenUsage(1_000_000, 0), 10, True))
+    recorder.llm_call(LlmFallback("insight", "lite", "flash", "overloaded (503)"))
+    recorder.llm_call(LlmCall("insight", "flash", "Answer", TokenUsage(1_000_000, 1_000_000), 10, True))
+    # flash costs 1.50 + 9.00 for its tokens; the run's price (lite) counts 0.25 + 1.50 of it already
+    assert recorder._fallback_cost_difference() == Decimal("8.75")
