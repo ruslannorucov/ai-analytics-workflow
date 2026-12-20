@@ -88,6 +88,12 @@ class PlanStep(_Model):
     depends_on: list[int] = Field(default_factory=list, description="step_id values this step needs first.")
 
 
+class RelationshipCheck(_Model):
+    first_measure: str = Field(min_length=1, description="First measure in plain words, e.g. 'late delivery rate'.")
+    second_measure: str = Field(min_length=1, description="Second measure in plain words, e.g. 'average review score'.")
+    across: str = Field(min_length=1, description="What the two measures are compared across, e.g. 'product categories'.")
+
+
 class AnalysisPlan(_Model):
     objective: str = Field(min_length=1, description="The user's question restated as a precise analytical goal.")
     steps: list[PlanStep] = Field(min_length=1, description="Ordered steps to reach the objective.")
@@ -97,6 +103,13 @@ class AnalysisPlan(_Model):
     assumptions: list[str] = Field(
         default_factory=list,
         description="Interpretations made, e.g. which dates 'last three months' means in this dataset.",
+    )
+    relationship_checks: list[RelationshipCheck] = Field(
+        default_factory=list,
+        max_length=3,
+        description="Pairs of measures whose relationship the question asks about (is X related to Y, does X "
+                    "affect Y). A correlation is computed only for these. Empty when the question asks for a "
+                    "distribution, a total, a ranking or a trend.",
     )
 
     @model_validator(mode="after")
