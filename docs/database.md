@@ -7,6 +7,10 @@
 | `olist` | Raw tables, one per source CSV, same column names as the files | admin only | admin (loader) |
 | `analytics` | Approved, documented views over `olist` | `analytics_reader` (AI agents) | nobody |
 | `app` | Workflow history: `runs`, `run_steps`, `run_events` | `app_writer` (backend) | `app_writer` (insert/update only) |
+| `restaurant` | Raw restaurant demo tables (M1, synthetic POS data) | admin only | admin (loader) |
+| `restaurant_analytics` | Approved, documented views over `restaurant` | `analytics_reader` (AI agents) | nobody |
+
+The restaurant demo has its own page: [restaurant-demo.md](restaurant-demo.md).
 
 AI agents never see the raw tables. They query the `analytics` views, which:
 

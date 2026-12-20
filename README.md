@@ -84,7 +84,7 @@ flowchart LR
 
 More detail: [architecture](docs/architecture.md), [agents](docs/agents.md),
 [live events](docs/live-events.md), [Data Source Layer](docs/data-source-layer.md),
-[database](docs/database.md), [API](docs/api.md), [web interface](docs/frontend.md),
+[database](docs/database.md), [restaurant demo](docs/restaurant-demo.md), [API](docs/api.md), [web interface](docs/frontend.md),
 [deployment](docs/deployment.md), [quality evaluation](docs/evaluation.md).
 
 ## Repository layout
@@ -108,6 +108,7 @@ docs/       Architecture notes and diagrams
 - Phase 7: integration and deployment. Database setup and all tests on GitHub Actions, one Docker image that serves the interface and the API, deployed on Render with an optional demo access code. See [docs/deployment.md](docs/deployment.md).
 - Platform improvements: PDF download of a run's report (`GET /runs/{id}/report.pdf`, see [docs/api.md](docs/api.md#report-pdf)) and a resizable right panel (see [docs/frontend.md](docs/frontend.md#resizable-panel-and-pdf-download)).
 - M0, a stronger base: cost estimate per run, runs waiting for SQL approval survive restarts (PostgreSQL checkpoints), numbers in verified findings checked against the analysis, errors without internal details, JSON logs, an hourly health monitor and a 25-question quality evaluation. See [docs/evaluation.md](docs/evaluation.md) and [docs/deployment.md](docs/deployment.md#logs-and-alerts).
+- M1, restaurant demo (in progress): a second data set, the synthetic POS data of three restaurants in Baku with stories to find and planted data quality issues. See [docs/restaurant-demo.md](docs/restaurant-demo.md).
 
 ## Configuration
 
@@ -129,6 +130,8 @@ python scripts/download_olist.py
 python scripts/setup_database.py
 python scripts/load_olist.py
 python scripts/verify_database.py
+python scripts/load_restaurant.py     # restaurant demo (M1), synthetic POS data
+python scripts/verify_restaurant.py
 ```
 
 Without a computer, the same steps run on GitHub Actions: add the three database

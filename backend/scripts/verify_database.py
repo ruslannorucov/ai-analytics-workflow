@@ -64,7 +64,8 @@ def check_admin() -> None:
             row[0]
             for row in conn.execute(
                 "SELECT DISTINCT grantee FROM information_schema.role_table_grants "
-                "WHERE table_schema IN ('olist', 'analytics', 'app') AND grantee <> current_user"
+                "WHERE table_schema IN ('olist', 'analytics', 'app', 'restaurant', 'restaurant_analytics') "
+                "AND grantee <> current_user"
             )
         }
         unexpected = grantees - ALLOWED_GRANTEES
