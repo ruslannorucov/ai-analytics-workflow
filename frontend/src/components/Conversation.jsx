@@ -80,8 +80,8 @@ function Welcome({ onSuggest, error }) {
         </div>
         <h2>What do you want to know?</h2>
         <p className="muted">
-          Ask a business question in plain English. Three AI agents plan the analysis, query the data and explain the
-          result, and you can watch every step.
+          Ask a business question in your own words, in any language. Three AI agents plan the analysis, query the
+          data and explain the result, and you can watch every step.
         </p>
         {error && <Notice tone="bad">{error}</Notice>}
         <div className="chips">
