@@ -16,6 +16,7 @@ import json
 import logging
 from collections.abc import Collection, Iterator
 from contextlib import contextmanager
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
@@ -178,9 +179,11 @@ class RunRepository:
         final_result: JsonInput = None,
         error: str | None = None,
         price: ModelPrice | None = None,
+        extra_cost: Decimal = Decimal(0),
     ) -> Run:
         """End a run. With the model's price, its cost estimate is computed from the run's token totals
-        (the sum of its finished steps); without one, cost_estimate_usd stays NULL."""
+        (the sum of its finished steps), plus extra_cost (what calls on a fallback model cost more);
+        without a price, cost_estimate_usd stays NULL."""
         if status not in FINAL_RUN_STATUSES:
             raise ValueError(f"{status.value} is not a final run status")
         return self._update_run(
@@ -188,12 +191,14 @@ class RunRepository:
             f"""status = :status, finished_at = now(), duration_ms = {_ELAPSED_MS},
                 final_result = CAST(:final_result AS jsonb), error = :error,
                 cost_estimate_usd = round((prompt_tokens * CAST(:input_price AS numeric)
-                    + completion_tokens * CAST(:output_price AS numeric)) / 1000000, 6)""",
+                    + completion_tokens * CAST(:output_price AS numeric)) / 1000000
+                    + CAST(:extra_cost AS numeric), 6)""",
             _not_final("status"),
             {
                 "status": status.value, "final_result": _json(final_result), "error": error,
                 "input_price": price.input_per_million if price else None,
                 "output_price": price.output_per_million if price else None,
+                "extra_cost": extra_cost,
             },
         )
 

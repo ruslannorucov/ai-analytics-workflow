@@ -64,6 +64,11 @@ class Settings(BaseSettings):
     llm_thinking_budget: int | None = Field(default=1024, ge=-1)
     llm_timeout_seconds: PositiveInt = 180
     llm_max_retries: int = Field(default=4, ge=0, le=10)  # provider retries on 429/503 ("high demand")
+    # Model fallback: when a model is overloaded (503) or out of quota (429), the call moves to the
+    # next model. Empty = the other models of LLM_ALLOWED_MODELS, in their order. "none" = no fallback.
+    llm_fallback_models: CommaSeparated = []
+    # Retries on a model that has a fallback: few, so a busy model is left after seconds, not a minute.
+    llm_retries_before_fallback: int = Field(default=1, ge=0, le=10)
     # USD per 1M tokens, [input, output], overriding the defaults in app/llm/pricing.py.
     # JSON, e.g. {"gemini-flash-latest": [1.5, 9.0]}
     llm_prices: dict[str, tuple[NonNegativeFloat, NonNegativeFloat]] = {}
@@ -81,7 +86,7 @@ class Settings(BaseSettings):
     # code (header X-Access-Code). Reading and replaying runs stays open to everyone.
     demo_access_code: SecretStr | None = None
 
-    @field_validator("datasets", "llm_allowed_models", mode="before")
+    @field_validator("datasets", "llm_allowed_models", "llm_fallback_models", mode="before")
     @classmethod
     def _split_commas(cls, value):
         if isinstance(value, str):
@@ -109,6 +114,13 @@ class Settings(BaseSettings):
         """Models a run may ask for. The first one is the default."""
         others = [m for m in self.llm_allowed_models if m != self.llm_model]
         return [self.llm_model, *others]
+
+    def fallback_models(self, model: str) -> list[str]:
+        """The models a call moves to, in order, when `model` is overloaded or out of quota."""
+        if [m.lower() for m in self.llm_fallback_models] == ["none"]:
+            return []
+        chain = self.llm_fallback_models or self.available_models
+        return [m for m in dict.fromkeys(chain) if m != model]
 
     def model_price(self, model: str) -> "ModelPrice | None":
         """Price of `model` for cost estimates; None when it has no known price."""

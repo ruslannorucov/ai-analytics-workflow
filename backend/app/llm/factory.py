@@ -16,7 +16,7 @@ from app.config import Settings
 from .errors import LlmConfigError
 
 
-def _google_genai(settings: Settings, model: str) -> BaseChatModel:
+def _google_genai(settings: Settings, model: str, max_retries: int) -> BaseChatModel:
     from langchain_google_genai import ChatGoogleGenerativeAI
 
     if settings.gemini_api_key is None:
@@ -28,19 +28,23 @@ def _google_genai(settings: Settings, model: str) -> BaseChatModel:
         max_output_tokens=settings.llm_max_output_tokens,
         thinking_budget=settings.llm_thinking_budget,
         timeout=settings.llm_timeout_seconds,
-        max_retries=settings.llm_max_retries,
+        max_retries=max_retries,
     )
 
 
-SUPPORTED_PROVIDERS: dict[str, Callable[[Settings, str], BaseChatModel]] = {
+SUPPORTED_PROVIDERS: dict[str, Callable[[Settings, str, int], BaseChatModel]] = {
     "google_genai": _google_genai,
 }
 
 
-def create_chat_model(settings: Settings, model: str | None = None) -> BaseChatModel:
-    """A chat model for `model` (default: LLM_MODEL) from LLM_PROVIDER."""
+def create_chat_model(settings: Settings, model: str | None = None, max_retries: int | None = None) -> BaseChatModel:
+    """A chat model for `model` (default: LLM_MODEL) from LLM_PROVIDER.
+
+    max_retries: the provider SDK's own retries on 429/503 (default LLM_MAX_RETRIES).
+    """
     builder = SUPPORTED_PROVIDERS.get(settings.llm_provider)
     if builder is None:
         supported = ", ".join(sorted(SUPPORTED_PROVIDERS))
         raise LlmConfigError(f"LLM provider {settings.llm_provider!r} is not supported. Supported: {supported}.")
-    return builder(settings, model or settings.llm_model)
+    retries = settings.llm_max_retries if max_retries is None else max_retries
+    return builder(settings, model or settings.llm_model, retries)

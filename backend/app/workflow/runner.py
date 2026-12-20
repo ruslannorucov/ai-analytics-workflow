@@ -119,7 +119,8 @@ class WorkflowRunner:
         price = self.settings.model_price(run.model)
         if price is None:
             logger.warning("No price for model %s (LLM_PRICES): run %s gets no cost estimate", run.model, run_id)
-        recorder = RunRecorder(self.repository, run_id, WORKFLOW, price=price)
+        recorder = RunRecorder(self.repository, run_id, WORKFLOW, price=price, model=run.model,
+                               price_of=self.settings.model_price)
         recorder.run_started(run.question, run.model)  # raises if another thread started it first
         try:
             ctx = self._context(run, recorder)
@@ -260,7 +261,8 @@ class WorkflowRunner:
             return None
         steps = self.repository.list_steps(run_id)
         recorder = RunRecorder.resumed(self.repository, run_id, WORKFLOW, steps,
-                                       price=self.settings.model_price(run.model))
+                                       price=self.settings.model_price(run.model), model=run.model,
+                                       price_of=self.settings.model_price)
         try:
             ctx = self._context(run, recorder, steps)
         except (LlmError, DatasetError) as exc:  # e.g. the API key was removed; the run keeps waiting
@@ -283,7 +285,16 @@ class WorkflowRunner:
             logger.warning("Could not delete the checkpoints of run %s", run_id, exc_info=True)
 
     def _default_llm(self, model: str, budget: TokenBudget, observer: Callable[[LlmCall], None]) -> StructuredLlm:
-        return LlmClient(create_chat_model(self.settings, model), budget, model_name=model, observer=observer)
+        """The run's model, then its fallbacks (LLM_FALLBACK_MODELS) for when a model is busy.
+
+        Every model but the last retries only LLM_RETRIES_BEFORE_FALLBACK times: moving
+        to a free model is faster than waiting for a busy one.
+        """
+        names = [model, *self.settings.fallback_models(model)]
+        quick = min(self.settings.llm_retries_before_fallback, self.settings.llm_max_retries)
+        chain = [(name, create_chat_model(self.settings, name, None if name == names[-1] else quick))
+                 for name in names]
+        return LlmClient(chain[0][1], budget, model_name=model, observer=observer, fallbacks=chain[1:])
 
 
 def _config(run_id: UUID) -> dict:
