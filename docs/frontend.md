@@ -40,12 +40,15 @@ The rule of the project: the picture must reflect real execution. So:
 | On screen | Comes from |
 |---|---|
 | Nodes, edges, edge labels, the "Your review" checkpoint | `GET /workflow` (structure only, no states) |
-| Node state (waiting, working, needs you, done, failed) | `node_started`, `awaiting_approval`, `approval_received`, `node_completed`, `node_failed` |
+| Node state (waiting, working, needs you, done, failed, skipped) | `node_started`, `awaiting_approval`, `approval_received`, `node_completed`, `node_failed`, `node_skipped` |
+| Skipped node (grey, dashed tile, with the reason) | `node_skipped`: the plan's route leaves the agent out, or the run ended before it |
 | A node's line ("Writing SQL (attempt 1 of 3)") | its latest `log` event |
 | Moving edge (blue dashes) | `data_passed` for that edge while the target node works |
 | Green edge | `data_passed` and the target node finished |
 | SQL approval card | the last `awaiting_approval` without an `approval_received` |
 | Answer, findings, hypotheses, key numbers | `node_completed` of the Insight and SQL agents |
+| Data quality section of the Report tab, "Data quality: N problems" in the answer | `node_completed` of the Data Quality Agent |
+| "Not possible yet: ..." above the answer and in the Report tab | `capability_gaps` in the Orchestrator's `node_completed` output |
 | Run status, duration, tokens | `run_started`, `run_completed` |
 
 `src/state/runState.js` turns the event list into that state with a pure function

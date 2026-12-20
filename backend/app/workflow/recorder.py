@@ -43,6 +43,7 @@ class RunRecorder:
         self._price_of = price_of
         self._fallback_usage: dict[str, TokenUsage] = {}  # fallback model -> tokens it used in this process
         self._open_steps: dict[str, int] = {}  # node id -> step id of the step still running or paused
+        self._touched: set[str] = set()  # nodes that started or were skipped in this run
 
     @classmethod
     def resumed(
@@ -59,6 +60,7 @@ class RunRecorder:
         """A recorder for a run that continues in a new process: its open steps come from the history."""
         recorder = cls(repository, run_id, definition, price=price, model=model, price_of=price_of)
         recorder._open_steps = {step.node_id: step.id for step in steps if step.status not in FINAL_STEP_STATUSES}
+        recorder._touched = {step.node_id for step in steps}
         return recorder
 
     # -- run -----------------------------------------------------------------------------
@@ -72,6 +74,11 @@ class RunRecorder:
         for node_id, step_id in list(self._open_steps.items()):  # e.g. a crash outside an agent
             self.repository.finish_step(step_id, StepStatus.FAILED, error=error or "The run ended.")
             del self._open_steps[node_id]
+        # Once the workflow has begun, every node ends in a final state and none stays "waiting".
+        # A run that failed before its first node has no steps at all.
+        for node in self.definition.nodes if self._touched else ():
+            if node.id.value not in self._touched:
+                self.node_skipped(node.id.value, "The run ended before this step.")
         run = self.repository.finish_run(
             self.run_id, status, final_result=final_result, error=error, price=self.price,
             extra_cost=self._fallback_cost_difference(),
@@ -103,6 +110,7 @@ class RunRecorder:
             return  # the node runs again after a pause; its step continues
         step = self.repository.start_step(self.run_id, node_id, input=step_input)
         self._open_steps[node_id] = step.id
+        self._touched.add(node_id)
         self._event(EventType.NODE_STARTED, node_id, {
             "label": self.definition.node(node_id).label, "attempt": step.attempt, "input": step_input,
         })
@@ -120,6 +128,21 @@ class RunRecorder:
             "tokens": usage.total_tokens, "output": output,
         })
         logger.info("[%s] %s: %s", node_id, status.value, result.error or result.summary)
+
+    def node_skipped(self, node_id: str, reason: str) -> None:
+        """A node that will not run in this run: a step with status skipped, and its event."""
+        if node_id in self._touched:
+            return
+        self._touched.add(node_id)
+        self.repository.skip_step(self.run_id, node_id)
+        self._event(EventType.NODE_SKIPPED, node_id, {
+            "label": self.definition.node(node_id).label, "status": StepStatus.SKIPPED.value, "summary": reason,
+        })
+
+    def capability_gaps(self, node_id: str, gaps: list) -> None:
+        """What the agent said the platform cannot do, stored for the product backlog (the agent logs each one)."""
+        self.repository.add_capability_gaps(self.run_id, node_id, gaps)
+        logger.info("[%s] %d capability gap(s) stored in the \"I can't do this\" log", node_id, len(gaps))
 
     def data_passed(self, edge: WorkflowEdge, result: AgentResult) -> None:
         self._event(EventType.DATA_PASSED, edge.source, {

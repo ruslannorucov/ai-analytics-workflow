@@ -164,11 +164,19 @@ export const FileIcon = (p) => (
   </Svg>
 );
 
+export const QualityIcon = (p) => (
+  <Svg {...p}>
+    <circle cx="10.5" cy="10.5" r="6.5" />
+    <path d="M15.5 15.5L21 21M7.8 10.6l1.9 1.9 3.4-3.6" />
+  </Svg>
+);
+
 /** Icon of a workflow node, by node id. New agents fall back to a generic icon. */
 export const NODE_ICONS = {
   orchestrator: OrchestratorIcon,
   sql_analysis: SqlIcon,
   sql_review: ReviewIcon,
+  data_quality: QualityIcon,
   insight: InsightIcon,
 };
 export const nodeIcon = (id) => NODE_ICONS[id] ?? AgentIcon;

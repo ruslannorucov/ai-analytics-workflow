@@ -95,9 +95,15 @@ def test_unknown_fields_are_rejected():
 
 
 def test_plan_steps_must_depend_on_earlier_steps():
-    bad = {**PLAN, "steps": [{"step_id": 1, "agent": "insight", "task": "x", "depends_on": [2]}]}
+    bad = {**PLAN, "steps": [{"step_id": 1, "agent": "sql_analysis", "task": "x", "depends_on": [2]}]}
     with pytest.raises(ValidationError, match="do not come before it"):
         AnalysisPlan.model_validate(bad)
+
+
+def test_plan_needs_a_data_step():
+    only_insight = {**PLAN, "steps": [{"step_id": 1, "agent": "insight", "task": "Explain."}]}
+    with pytest.raises(ValidationError, match="at least one sql_analysis step"):
+        AnalysisPlan.model_validate(only_insight)
     duplicate = {**PLAN, "steps": [PLAN["steps"][0], PLAN["steps"][0]]}
     with pytest.raises(ValidationError, match="duplicate step_id"):
         AnalysisPlan.model_validate(duplicate)

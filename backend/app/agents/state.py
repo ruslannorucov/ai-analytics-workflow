@@ -10,7 +10,7 @@ from typing import Any, TypedDict
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.models import agent_outputs
-from app.models.agent_outputs import InsightOutput, OrchestratorOutput, SqlAnalysisOutput
+from app.models.agent_outputs import DataQualityOutput, InsightOutput, OrchestratorOutput, SqlAnalysisOutput
 from app.models.enums import NodeId
 
 
@@ -77,7 +77,12 @@ class WorkflowState(TypedDict, total=False):
     # agent results, one key per workflow node (NodeId values)
     orchestrator: OrchestratorOutput
     sql_analysis: SqlAnalysisOutput
+    data_quality: DataQualityOutput
     insight: InsightOutput
+    # the agents of this run in order, from the plan (orchestrator first); others are skipped
+    route: list[str]
+    # every row of each SQL result, for the Data Quality Agent (checkpointed, not shown in events)
+    query_rows: list[list[dict[str, Any]]]
     # SQL agent working memory
     sql_attempt: int  # how many times SQL was written in this run
     sql_approach: str
@@ -94,7 +99,8 @@ CHECKPOINT_TYPES: list[tuple[str, str]] = [
         NodeId,
         agent_outputs.AgentStatus, agent_outputs.NextAction, agent_outputs.Confidence,
         OrchestratorOutput, agent_outputs.AnalysisPlan, agent_outputs.PlanStep,
-        agent_outputs.RelationshipCheck,
+        agent_outputs.RelationshipCheck, agent_outputs.CapabilityGap,
+        DataQualityOutput, agent_outputs.QualityReport, agent_outputs.QualityCheck,
         SqlAnalysisOutput, agent_outputs.SqlAnalysisResult, agent_outputs.QueryOutput, agent_outputs.Metric,
         InsightOutput, agent_outputs.InsightReport, agent_outputs.VerifiedFinding, agent_outputs.Hypothesis,
         agent_outputs.FindingCheck,

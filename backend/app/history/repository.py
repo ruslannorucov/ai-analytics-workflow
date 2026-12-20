@@ -29,7 +29,7 @@ from sqlalchemy.exc import ArgumentError, DBAPIError, OperationalError, SQLAlche
 from app.llm.pricing import ModelPrice
 from app.models.enums import FINAL_RUN_STATUSES, FINAL_STEP_STATUSES, RunStatus, StepStatus
 
-from .models import Run, RunEvent, RunStep
+from .models import CapabilityGapRecord, Run, RunEvent, RunStep
 
 logger = logging.getLogger(__name__)
 
@@ -306,6 +306,50 @@ class RunRepository:
                 {"p": prompt_tokens, "c": completion_tokens, "run_id": step.run_id},
             )
         return step
+
+    def skip_step(self, run_id: UUID, node_id: str) -> RunStep:
+        """Record that a node will not run in this run (not in the plan, or the run ended first)."""
+        with self._transaction() as conn:
+            _lock_run(conn, run_id)
+            row = conn.execute(
+                text(
+                    f"""INSERT INTO app.run_steps (run_id, node_id, attempt, status, finished_at)
+                    SELECT :run_id, :node_id, COALESCE(max(attempt), 0) + 1, 'skipped', now()
+                    FROM app.run_steps WHERE run_id = :run_id AND node_id = :node_id
+                    RETURNING {_STEP_COLUMNS}"""
+                ),
+                {"run_id": run_id, "node_id": node_id},
+            ).one()
+        return RunStep.model_validate(row)
+
+    # -- capability gaps ("I can't do this") --------------------------------------------
+
+    def add_capability_gaps(self, run_id: UUID, node_id: str, gaps: list) -> None:
+        """Store what an agent said the platform cannot do. `gaps`: CapabilityGap models."""
+        if not gaps:
+            return
+        with self._transaction() as conn:
+            conn.execute(
+                text("INSERT INTO app.capability_gaps (run_id, node_id, kind, request, reason) "
+                     "VALUES (:run_id, :node_id, :kind, :request, :reason)"),
+                [{"run_id": run_id, "node_id": node_id, "kind": gap.kind, "request": gap.request,
+                  "reason": gap.reason} for gap in gaps],
+            )
+
+    def list_capability_gaps(self, limit: int = 50, offset: int = 0) -> list[CapabilityGapRecord]:
+        """Most recent first, without the gaps of runs removed from the history."""
+        with self._transaction() as conn:
+            rows = conn.execute(
+                text(
+                    """SELECT g.id, g.run_id, g.node_id, g.kind, g.request, g.reason, g.created_at,
+                              r.question, r.dataset
+                    FROM app.capability_gaps g JOIN app.runs r ON r.id = g.run_id
+                    WHERE r.hidden_at IS NULL
+                    ORDER BY g.created_at DESC, g.id DESC LIMIT :limit OFFSET :offset"""
+                ),
+                {"limit": limit, "offset": offset},
+            ).all()
+        return [CapabilityGapRecord.model_validate(row) for row in rows]
 
     def list_steps(self, run_id: UUID) -> list[RunStep]:
         with self._transaction() as conn:

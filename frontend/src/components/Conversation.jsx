@@ -2,7 +2,9 @@ import { useEffect, useRef } from 'react';
 
 import { reportPdfUrl } from '../api/client';
 import { workflowSteps } from '../state/workflow';
-import { activeNodeId, insightReport, isFinished, nodeStatus, openApproval, reviewStatus } from '../state/runState';
+import {
+  activeNodeId, capabilityGaps, insightReport, isFinished, nodeStatus, openApproval, qualityReport, reviewStatus,
+} from '../state/runState';
 import ApprovalCard from './ApprovalCard';
 import { formatCost, formatDuration, formatNumber, shortName } from './format';
 import { AlertIcon, ChartIcon, DownloadIcon, ReplayIcon, SparkIcon, nodeIcon } from './icons';
@@ -207,6 +209,9 @@ function FinalMessage({ state, onShowPanel, onReplay, onSuggest, replaying }) {
 
   const findings = report.verified_findings.slice(0, 2);
   const hypothesis = report.hypotheses[0];
+  const gaps = capabilityGaps(state);
+  const quality = qualityReport(state);
+  const qualityProblems = quality ? quality.checks.filter((c) => c.status === 'fail' || c.status === 'warning') : [];
   return (
     <div className="agent-row">
       <div className="avatar" aria-hidden="true">
@@ -215,6 +220,11 @@ function FinalMessage({ state, onShowPanel, onReplay, onSuggest, replaying }) {
       <div className="answer">
         {state.status === 'needs_review' && (
           <Notice tone="wait">Please check this answer before you use it. {state.nodes.insight?.error}</Notice>
+        )}
+        {gaps.length > 0 && (
+          <Notice tone="muted">
+            Not possible yet: {gaps.map((gap) => gap.request).join('; ')}. I answered the rest.
+          </Notice>
         )}
         <p className="answer-lead">{report.headline}</p>
         <ul className="answer-points">
@@ -227,6 +237,15 @@ function FinalMessage({ state, onShowPanel, onReplay, onSuggest, replaying }) {
             </li>
           )}
         </ul>
+        {qualityProblems.length > 0 && (
+          <p className="small muted">
+            Data quality: {qualityProblems.length} {qualityProblems.length === 1 ? 'problem' : 'problems'} found in the
+            data behind this answer.{' '}
+            <button type="button" className="link-btn" onClick={() => onShowPanel('report')}>
+              See the report
+            </button>
+          </p>
+        )}
         {actions}
         {report.follow_up_questions?.length > 0 && !replaying && (
           <div className="ask-next">

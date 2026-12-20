@@ -5,9 +5,10 @@ next_action) around a typed payload. Agents never pass free-form dicts or raw
 DataFrames to each other: the next agent, the run history and the UI all read
 the same validated shapes.
 
-    Orchestrator      -> OrchestratorOutput   (payload: AnalysisPlan)
-    SQL & Data Agent  -> SqlAnalysisOutput    (payload: SqlAnalysisResult)
-    Insight Agent     -> InsightOutput        (payload: InsightReport)
+    Orchestrator       -> OrchestratorOutput   (payload: AnalysisPlan)
+    SQL & Data Agent   -> SqlAnalysisOutput    (payload: SqlAnalysisResult)
+    Data Quality Agent -> DataQualityOutput    (payload: QualityReport, filled by code only)
+    Insight Agent      -> InsightOutput        (payload: InsightReport)
 
 In Phase 4 the LLM fills AnalysisPlan and InsightReport through structured
 output (with_structured_output); the Field descriptions below are what the LLM
@@ -114,6 +115,8 @@ class AnalysisPlan(_Model):
 
     @model_validator(mode="after")
     def _steps_are_ordered(self):
+        if not any(step.agent == NodeId.SQL_ANALYSIS for step in self.steps):
+            raise ValueError("the plan needs at least one sql_analysis step: the insight step works on its data")
         seen: set[int] = set()
         for step in self.steps:
             if step.step_id in seen:
@@ -125,9 +128,23 @@ class AnalysisPlan(_Model):
         return self
 
 
+class CapabilityGap(_Model):
+    """A part of the request the platform cannot do (stored in app.capability_gaps)."""
+
+    request: str = Field(min_length=1, max_length=300, description="The part of the request, in a few words.")
+    kind: Literal["capability", "data", "not_allowed"] = Field(
+        description="capability: the platform lacks the feature (e.g. forecasts, Excel files, emails). "
+                    "data: the approved views do not hold the data. "
+                    "not_allowed: changing or deleting data, or personal data.")
+    reason: str = Field(min_length=1, max_length=400, description="Why it cannot be done, in one sentence.")
+
+
 class OrchestratorOutput(AgentResult):
     agent: Literal[NodeId.ORCHESTRATOR] = NodeId.ORCHESTRATOR
     payload: AnalysisPlan | None = None
+    # Filled by code from the plan, never by the LLM: the agents that will run, in order.
+    route: list[NodeId] = Field(default_factory=list)
+    capability_gaps: list[CapabilityGap] = Field(default_factory=list)
 
 
 # -- SQL & Data Analysis Agent -----------------------------------------------------------
@@ -180,6 +197,41 @@ class SqlAnalysisResult(_Model):
 class SqlAnalysisOutput(AgentResult):
     agent: Literal[NodeId.SQL_ANALYSIS] = NodeId.SQL_ANALYSIS
     payload: SqlAnalysisResult | None = None
+
+
+# -- Data Quality Agent -----------------------------------------------------------------
+
+QualityDimension = Literal["completeness", "uniqueness", "validity", "consistency", "timeliness"]
+
+
+class QualityCheck(_Model):
+    """One data quality check and its outcome (computed by code, never by the LLM)."""
+
+    name: str = Field(min_length=1)
+    dimension: QualityDimension
+    status: Literal["pass", "info", "warning", "fail"]
+    scope: str = Field(description="What was checked: a query purpose, or 'dataset'.")
+    detail: str
+    recommendation: str | None = None
+    failing_rows: int | None = Field(default=None, ge=0)
+
+
+class QualityReport(_Model):
+    checks: list[QualityCheck]
+
+    def count(self, status: str) -> int:
+        return sum(1 for check in self.checks if check.status == status)
+
+    @property
+    def problems(self) -> list[QualityCheck]:
+        """Checks that are not a plain pass, worst first."""
+        order = {"fail": 0, "warning": 1, "info": 2}
+        return sorted((c for c in self.checks if c.status != "pass"), key=lambda c: order[c.status])
+
+
+class DataQualityOutput(AgentResult):
+    agent: Literal[NodeId.DATA_QUALITY] = NodeId.DATA_QUALITY
+    payload: QualityReport | None = None
 
 
 # -- Insight Agent ----------------------------------------------------------------------

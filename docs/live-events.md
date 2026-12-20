@@ -53,6 +53,7 @@ with the `Last-Event-ID` header or `?after=<seq>`.
 | `approval_received` | `sql_analysis` | `approved`, `feedback` |
 | `node_completed` | node | `status` (`completed` or `needs_review`), `summary`, `tokens`, `output` |
 | `node_failed` | node | `status` (`failed` or `rejected`), `error`, `summary`, `tokens`, `output` |
+| `node_skipped` | node | `label`, `status` (`skipped`), `summary` (why: not in the plan's route, or the run ended before it) |
 | `data_passed` | source node | `edge_id`, `source`, `target`, `label`, `summary` |
 | `run_completed` | none | `status`, `error`, `duration_ms`, `total_tokens`; the stream ends after it |
 

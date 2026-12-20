@@ -1,7 +1,37 @@
 import { reportPdfUrl } from '../api/client';
-import { activeNodeId, analysisResult, findingCheck, insightReport, isFinished, keyMetrics } from '../state/runState';
+import {
+  activeNodeId, analysisResult, capabilityGaps, findingCheck, insightReport, isFinished, keyMetrics, qualityReport,
+} from '../state/runState';
 import { formatDuration, formatMetric, formatNumber, humanize } from './format';
-import { CheckIcon, DownloadIcon, FlaskIcon } from './icons';
+import { AlertIcon, CheckIcon, DownloadIcon, FlaskIcon, QualityIcon } from './icons';
+
+
+/** The Data Quality Agent's checks: problems first, then how many passed. */
+function DataQuality({ report }) {
+  const problems = report.checks
+    .filter((c) => c.status !== 'pass')
+    .sort((a, b) => ['fail', 'warning', 'info'].indexOf(a.status) - ['fail', 'warning', 'info'].indexOf(b.status));
+  const passed = report.checks.length - problems.length;
+  return (
+    <section className="stack" aria-label="Data quality">
+      <h3 className="label">
+        <QualityIcon size={15} /> Data quality
+      </h3>
+      <p className="muted small">
+        {passed} of {report.checks.length} checks passed
+        {problems.length === 0 ? '. Nothing found that affects this answer.' : '.'}
+      </p>
+      {problems.map((check) => (
+        <div className={`quality-item q-${check.status}`} key={`${check.scope}-${check.name}`}>
+          <p>
+            <span className="quality-status">{check.status === 'info' ? 'note' : check.status}</span> {check.detail}
+          </p>
+          {check.recommendation && <p className="small muted">{check.recommendation}</p>}
+        </div>
+      ))}
+    </section>
+  );
+}
 
 /** What our code found when it checked the numbers of a finding against the analysis. */
 function numbersNote(check) {
@@ -10,7 +40,7 @@ function numbersNote(check) {
 }
 
 /** The Report tab: the Insight Agent's full report, with the numbers behind it. */
-export default function ReportTab({ state }) {
+export default function ReportTab({ state, dataset }) {
   const report = insightReport(state);
 
   if (!report) {
@@ -30,8 +60,10 @@ export default function ReportTab({ state }) {
   const metrics = keyMetrics(state);
   const analysis = analysisResult(state);
   const rows = analysis?.queries.reduce((sum, q) => sum + q.row_count, 0);
+  const quality = qualityReport(state);
+  const gaps = capabilityGaps(state);
   const meta = [
-    'Olist e-commerce',
+    dataset?.name,
     rows != null && `${formatNumber(rows)} result rows`,
     state.result?.duration_ms != null && formatDuration(state.result.duration_ms),
     state.model,
@@ -140,6 +172,23 @@ export default function ReportTab({ state }) {
           </ul>
         </section>
       )}
+
+      {gaps.length > 0 && (
+        <section className="stack" aria-label="Not possible yet">
+          <h3 className="label">
+            <AlertIcon size={15} /> Not possible yet
+          </h3>
+          <ul className="value-list">
+            {gaps.map((gap) => (
+              <li key={gap.request}>
+                {gap.request}. <span className="muted">{gap.reason}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {quality && <DataQuality report={quality} />}
 
       <p className="soon-box">Charts come in a later version.</p>
     </article>

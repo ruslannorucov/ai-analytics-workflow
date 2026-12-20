@@ -26,6 +26,8 @@ sample_questions = [
     "Which weekday and hour have the most reservation no-shows?",
 ]
 
+freshness_days = 2  # the POS sends yesterday's checks every morning
+
 [coverage]
 view = "orders"
 column = "order_date"
@@ -284,3 +286,62 @@ SELECT s.month, s.branch, s.net_sales, l.labor_cost,
 FROM sales s JOIN labor l ON l.month = s.month AND l.branch = s.branch
 ORDER BY 1, 2
 """
+
+# -- data quality checks: each SQL counts the rows with the problem (0 = pass) --
+
+[[quality_checks]]
+name = "duplicate_payments"
+description = "payments recorded twice (same check, method, amount and time)"
+dimension = "uniqueness"
+views = ["payments"]
+sql = """
+SELECT count(*) AS failing_rows FROM (
+    SELECT order_id, method, amount, paid_at FROM restaurant_analytics.payments
+    GROUP BY order_id, method, amount, paid_at HAVING count(*) > 1
+) duplicates
+"""
+recommendation = "Remove the duplicate payments before reconciling cash and card totals."
+
+[[quality_checks]]
+name = "checks_without_closing_time"
+description = "completed checks without a closing time (closed_at is empty)"
+dimension = "completeness"
+views = ["orders"]
+sql = "SELECT count(*) AS failing_rows FROM restaurant_analytics.orders WHERE status = 'completed' AND closed_at IS NULL"
+recommendation = "Table times and durations leave these checks out; ask the POS vendor why the closing was not recorded."
+
+[[quality_checks]]
+name = "negative_quantities"
+description = "order lines with a negative quantity (returns the POS did not mark as voids)"
+dimension = "validity"
+views = ["order_lines"]
+sql = "SELECT count(*) AS failing_rows FROM restaurant_analytics.order_lines WHERE quantity < 0"
+recommendation = "Record returns as voids so item sales are not reduced silently."
+
+[[quality_checks]]
+name = "branch_days_without_sales"
+description = "branch-days without any check while other branches sold (closed or a POS outage)"
+dimension = "completeness"
+views = ["orders", "order_lines", "daily_branch_sales"]
+sql = """
+WITH days AS (SELECT count(DISTINCT sales_date) AS n FROM restaurant_analytics.daily_branch_sales),
+     per_branch AS (SELECT branch, count(*) AS n FROM restaurant_analytics.daily_branch_sales GROUP BY branch)
+SELECT COALESCE(sum(days.n - per_branch.n), 0)::int AS failing_rows FROM per_branch CROSS JOIN days
+"""
+recommendation = "Check whether the branch was closed or the sales were not recorded; daily averages and trends include that day as zero."
+
+[[quality_checks]]
+name = "uncosted_menu_items"
+description = "active menu items without an ingredient cost"
+dimension = "completeness"
+views = ["menu_items", "order_lines", "orders"]
+sql = "SELECT count(*) AS failing_rows FROM restaurant_analytics.menu_items WHERE is_active AND current_unit_cost IS NULL"
+recommendation = "Add the recipe costs; food cost % leaves these items out until then."
+
+[[quality_checks]]
+name = "underpaid_checks"
+description = "completed checks whose payments are less than the check total"
+dimension = "consistency"
+views = ["orders", "payments"]
+sql = "SELECT count(*) AS failing_rows FROM restaurant_analytics.orders WHERE status = 'completed' AND paid_amount < net_sales + service_charge - 0.01"
+recommendation = "Reconcile these checks with the payment terminal."

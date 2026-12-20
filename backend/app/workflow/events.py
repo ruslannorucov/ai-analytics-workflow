@@ -10,6 +10,7 @@ class EventType(StrEnum):
     NODE_STARTED = "node_started"
     NODE_COMPLETED = "node_completed"  # also for needs_review results
     NODE_FAILED = "node_failed"  # failed or rejected
+    NODE_SKIPPED = "node_skipped"  # not in the plan, or the run ended before it (M1)
     DATA_PASSED = "data_passed"  # an agent's output travels along an edge
     LOG = "log"  # what an agent is doing; includes every LLM call with its tokens
     AWAITING_APPROVAL = "awaiting_approval"  # the run is paused until a human decides

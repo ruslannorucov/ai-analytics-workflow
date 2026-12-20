@@ -134,3 +134,26 @@ WHERE order_status = 'delivered' AND order_delivered_customer_date IS NOT NULL
 GROUP BY purchase_month
 ORDER BY purchase_month
 """
+
+# -- data quality checks: each SQL counts the rows with the problem (0 = pass) --
+
+[[quality_checks]]
+name = "delivered_without_delivery_date"
+description = "orders marked delivered without a delivery date"
+dimension = "completeness"
+views = ["order_delivery", "orders"]
+sql = "SELECT count(*) AS failing_rows FROM analytics.order_delivery WHERE order_status = 'delivered' AND order_delivered_customer_date IS NULL"
+recommendation = "Delivery times leave these orders out."
+
+[[quality_checks]]
+name = "orders_with_several_reviews"
+description = "orders with more than one review"
+dimension = "uniqueness"
+views = ["order_reviews"]
+sql = """
+SELECT count(*) AS failing_rows FROM (
+    SELECT order_id FROM analytics.order_reviews GROUP BY order_id HAVING count(*) > 1
+) several
+"""
+severity = "info"
+recommendation = "Average review scores per order count these orders more than once unless reviews are averaged per order first."

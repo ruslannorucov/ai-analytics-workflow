@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from app.history import Run, RunStep
+from app.history import CapabilityGapRecord, Run, RunStep
 
 
 class RunCreate(BaseModel):
@@ -40,6 +40,12 @@ class RunDetail(Run):
 
 class RunList(BaseModel):
     items: list[Run]
+    limit: int
+    offset: int
+
+
+class CapabilityGapList(BaseModel):
+    items: list[CapabilityGapRecord]
     limit: int
     offset: int
 

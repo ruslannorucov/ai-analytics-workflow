@@ -47,6 +47,7 @@ currency = "AZN"
 # allowed_views = ["orders", ...] # optional: narrow the allowlist (default: every readable view)
 instructions = ["Sales count only completed checks ...", ...]
 sample_questions = ["Why did Khatai branch sales drop in October 2026?", ...]
+freshness_days = 2                # optional: warn when the latest data is older (Data Quality Agent)
 
 [coverage]                        # where the data period is read: min/max of one date column
 view = "orders"
@@ -64,7 +65,21 @@ synonyms = ["revenue", "sales", "satış"]
 [[dimensions]]  # name, view, column, description, values, synonyms
 [[relationships]]  # from_view, from_column, to_view, to_column, cardinality, description
 [[verified_queries]]  # question, sql
+
+[[quality_checks]]    # known problems of this data, checked by the Data Quality Agent
+name = "duplicate_payments"
+description = "payments recorded twice for the same check"
+dimension = "uniqueness"          # completeness, uniqueness, validity, consistency, timeliness
+views = ["payments"]              # the check runs only when a run read one of these views
+sql = "SELECT count(*) AS failing_rows FROM ..."   # one number: rows with the problem (0 = pass)
+severity = "warning"              # info, warning (default) or fail
+recommendation = "Remove the second payment before summing payments."
 ```
+
+A quality check is a fixed query of the template, like a dbt test or a Soda check.
+It runs through the SQL guard as `analytics_reader`, and only when the run read one
+of its views, so a question about menu items does not pay for a payments check.
+`test_every_template_query_runs` runs every check against the database.
 
 The model is in [app/datasets/model.py](../backend/app/datasets/model.py). A
 template holds no code and no credentials. Unknown keys are refused, so a typo

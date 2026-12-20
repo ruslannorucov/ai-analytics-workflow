@@ -95,6 +95,7 @@ def test_live_stream_follows_the_run_through_approval(live):
         "run_started",
         "node_started", "node_completed", "data_passed",
         "node_started", "awaiting_approval", "approval_received", "node_completed", "data_passed",
+        "node_started", "node_completed", "data_passed",
         "node_started", "node_completed",
         "run_completed",
     ]  # the stream ended by itself after run_completed

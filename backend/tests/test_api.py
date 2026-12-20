@@ -50,12 +50,12 @@ def test_health_ok(client):
 
 def test_workflow_structure(client):
     body = client.get("/workflow").json()
-    assert [n["id"] for n in body["nodes"]] == ["orchestrator", "sql_analysis", "insight"]
+    assert [n["id"] for n in body["nodes"]] == ["orchestrator", "sql_analysis", "data_quality", "insight"]
     assert [(e["source"], e["target"]) for e in body["edges"]] == [
-        ("orchestrator", "sql_analysis"), ("sql_analysis", "insight"),
+        ("orchestrator", "sql_analysis"), ("sql_analysis", "data_quality"), ("data_quality", "insight"),
     ]
     assert "status" not in body["nodes"][0]  # states come only from real execution events
-    assert [n["checkpoint"] and n["checkpoint"]["id"] for n in body["nodes"]] == [None, "sql_review", None]
+    assert [n["checkpoint"] and n["checkpoint"]["id"] for n in body["nodes"]] == [None, "sql_review", None, None]
 
 
 def test_create_and_read_run(client, db_settings, executor):
@@ -183,6 +183,24 @@ def test_delete_run(client, repository):
     assert client.get(f"/runs/{run.id}/events").status_code == 404
     assert str(run.id) not in [r["id"] for r in client.get("/runs", params={"limit": 100}).json()["items"]]
     assert client.delete(f"/runs/{run.id}").status_code == 404
+
+
+def test_capability_gaps_list(client, repository):
+    from app.models.agent_outputs import CapabilityGap
+
+    run = repository.create_run(QUESTION, "test-model", dataset="restaurant")
+    gap = CapabilityGap(request="Send the report by email", kind="capability", reason="No email delivery.")
+    repository.add_capability_gaps(run.id, "orchestrator", [gap])
+    items = client.get("/capability-gaps", params={"limit": 200}).json()["items"]
+    [listed] = [item for item in items if item["run_id"] == str(run.id)]
+    assert listed["kind"] == "capability" and listed["request"] == "Send the report by email"
+    assert listed["question"] == QUESTION and listed["dataset"] == "restaurant"
+
+    repository.finish_run(run.id, RunStatus.FAILED, error="stopped in test")
+    assert client.delete(f"/runs/{run.id}").status_code == 204  # removed from the history: gone from the log
+    items = client.get("/capability-gaps", params={"limit": 200}).json()["items"]
+    assert str(run.id) not in [item["run_id"] for item in items]
+    assert client.get("/capability-gaps", params={"limit": 1000}).status_code == 422
 
 
 def test_delete_needs_the_access_code(locked_client, repository):

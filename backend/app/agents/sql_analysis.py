@@ -37,6 +37,7 @@ from app.models.agent_outputs import (
     QueryOutput,
     SqlAnalysisOutput,
     SqlAnalysisResult,
+    to_json_scalar,
 )
 from app.models.enums import NodeId
 from app.public_errors import internal_error
@@ -177,7 +178,7 @@ def review_sql(
 
 def run_sql(state: WorkflowState, runtime: Runtime[AgentContext]) -> Command[Literal["write_sql", "__end__"]]:
     ctx = runtime.context
-    outputs, metrics, notes = [], [], []
+    outputs, metrics, notes, rows = [], [], [], []
     for number, query in enumerate(state["sql_queries"], start=1):
         try:
             result = ctx.data_source.execute_query(query.sql)
@@ -191,6 +192,7 @@ def run_sql(state: WorkflowState, runtime: Runtime[AgentContext]) -> Command[Lit
         ctx.log(NODE, f"Query {number} returned {result.row_count} rows in {result.duration_ms} ms",
                 purpose=query.purpose)
         outputs.append(QueryOutput.from_query_result(query.purpose, result, sample_size=SAMPLE_ROWS))
+        rows.append([{c: to_json_scalar(v) for c, v in zip(result.columns, row)} for row in result.rows])
         pairs = [(pair.first, pair.second) for pair in query.correlate]
         query_metrics, query_notes = analysis.profile(f"q{number}", analysis.to_dataframe(result), pairs)
         metrics += query_metrics
@@ -206,7 +208,7 @@ def run_sql(state: WorkflowState, runtime: Runtime[AgentContext]) -> Command[Lit
         next_action=NextAction.CONTINUE,
         payload=SqlAnalysisResult(queries=outputs, metrics=metrics, notes=notes),
     )
-    return Command(goto=END, update={NODE: output})
+    return Command(goto=END, update={NODE: output, "query_rows": rows})
 
 
 def _fail(error: str, rejected: bool = False) -> Command:
@@ -240,7 +242,7 @@ def run(state: WorkflowState, ctx: AgentContext, config: RunnableConfig) -> dict
     # the run, so a resume continues at review_sql instead of starting over.
     final = SQL_GRAPH.invoke(state, config, context=ctx)
     return {key: final[key] for key in (NODE, "sql_attempt", "sql_approach", "sql_queries", "sql_feedback",
-                                        "sql_rejected") if key in final}
+                                        "sql_rejected", "query_rows") if key in final}
 
 
 SQL_ANALYSIS_AGENT = Agent(
