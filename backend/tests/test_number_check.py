@@ -44,14 +44,19 @@ def test_numbers_from_the_evidence_pass(statement):
 
 def test_invented_numbers_are_reported():
     check = _check("The late rate rose from 6.1% to 12.7%, affecting 150,000 orders.")
-    assert check.checked == ["6.1"]
+    assert check.checked == ["6.1"] and check.found_elsewhere == []
     assert check.unmatched == ["12.7", "150,000"]
 
 
-def test_only_the_cited_evidence_counts():
-    # 13.47 is in the query rows, but this finding cites only a metric.
-    assert _check("RJ was late 13.5% of the time.", evidence=["q1_late_rate_pct_latest"]).unmatched == ["13.5"]
-    assert _check("RJ was late 13.5% of the time.", evidence=["Late orders by state"]).unmatched == []
+def test_numbers_outside_the_cited_evidence_are_noted_not_failed():
+    # 13.47 is in the query rows, but this finding cites only a metric: a real number, an incomplete citation.
+    check = _check("RJ was late 13.5% of the time.", evidence=["q1_late_rate_pct_latest"])
+    assert check.checked == [] and check.found_elsewhere == ["13.5"] and check.unmatched == []
+    check = _check("RJ was late 13.5% of the time.", evidence=["Late orders by state"])
+    assert check.checked == ["13.5"] and check.found_elsewhere == []
+    # Differences are only combined from the cited evidence.
+    assert _check("SP had 28,151 more orders than RJ.", evidence=["q1_orders_latest"]).unmatched == ["28,151"]
+    assert _check("SP had 28,151 more orders than RJ.", evidence=["Late orders by state"]).checked == ["28,151"]
     assert _check("27 states and 40,501 orders in SP.", evidence=["late orders by state"]).unmatched == []
 
 

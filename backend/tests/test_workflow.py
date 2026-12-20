@@ -393,9 +393,9 @@ def test_a_number_not_in_the_evidence_needs_review(make_runner, repository):
     outcome = runner.resume(runner.submit(QUESTION).run_id, ApprovalDecision(approved=True))
 
     assert outcome.status is RunStatus.NEEDS_REVIEW
-    assert "1 numbers in verified findings are not in their evidence" in outcome.error
+    assert "1 numbers in verified findings are not in the analysis results" in outcome.error
     insight = repository.list_steps(outcome.run_id)[-1]
     assert insight.status is StepStatus.NEEDS_REVIEW and len(insight.output["finding_checks"][0]["unmatched"]) == 1
     warnings = [e.payload for e in repository.list_events(outcome.run_id)
                 if e.event_type == "log" and e.payload["level"] == "warning"]
-    assert any("not in their evidence" in w["message"] for w in warnings)
+    assert any("not in the analysis results" in w["message"] for w in warnings)

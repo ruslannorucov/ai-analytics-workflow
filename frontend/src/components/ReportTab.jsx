@@ -3,6 +3,12 @@ import { activeNodeId, analysisResult, findingCheck, insightReport, isFinished, 
 import { formatDuration, formatMetric, formatNumber, humanize } from './format';
 import { CheckIcon, DownloadIcon, FlaskIcon } from './icons';
 
+/** What our code found when it checked the numbers of a finding against the analysis. */
+function numbersNote(check) {
+  if (check.found_elsewhere?.length > 0) return ' · Numbers found in the analysis';
+  return check.checked.length > 0 ? ' · Numbers match the evidence' : '';
+}
+
 /** The Report tab: the Insight Agent's full report, with the numbers behind it. */
 export default function ReportTab({ state }) {
   const report = insightReport(state);
@@ -80,10 +86,10 @@ export default function ReportTab({ state }) {
               <p>{finding.statement}</p>
               <p className="evidence">
                 Based on: {finding.evidence.join(', ')}
-                {check?.unmatched.length === 0 && check.checked.length > 0 && ' · Numbers match the evidence'}
+                {check?.unmatched.length === 0 && numbersNote(check)}
               </p>
               {check?.unmatched.length > 0 && (
-                <p className="evidence tone-text-wait">Not found in the evidence: {check.unmatched.join(', ')}</p>
+                <p className="evidence tone-text-wait">Not found in the analysis results: {check.unmatched.join(', ')}</p>
               )}
             </div>
           );

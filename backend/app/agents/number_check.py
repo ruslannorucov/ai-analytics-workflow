@@ -3,14 +3,19 @@
 The Insight Agent (an LLM) writes findings such as
     "The late delivery rate rose from 6.1% to 9.4% (+54%)."  evidence: [q1_late_rate_pct_latest, ...]
 The metric names are already checked (insight.py). This module checks the
-numbers: every number in a verified finding must come from its own evidence,
-so a model that misreads or invents a number cannot call it "verified".
+numbers, so a model that misreads or invents a number cannot call it "verified".
+Each number of a verified finding ends up in one of three lists:
 
-A number in the text matches when it equals, after rounding to the precision it
-is written with:
-- a value of a cited metric, or a value in the rows of a cited query (or its row count);
-- that value x 100 (a 0.094 share written as 9.4%);
-- the difference or the percent change of two such values ("+3.3 points", "+54%").
+- checked: it is in the finding's own evidence. It equals, after rounding to the
+  precision it is written with, a value of a cited metric or a value in the rows
+  of a cited query (or its row count); or that value x 100 (a 0.094 share written
+  as 9.4%); or the difference or the percent change of two such values ("+3.3
+  points", "+54%").
+- found_elsewhere: not in the cited evidence, but a value of another metric or
+  query row of the same analysis. The number is real; the citation is just
+  incomplete (e.g. an item count from the same row as the cited sales total).
+- unmatched: nowhere in the analysis. This is what makes a run needs_review.
+
 Signs are ignored ("fell by 5%" against a change of -5.0).
 
 Not checked, to avoid false alarms: dates and years (2018-08, 2017), small whole
@@ -110,12 +115,19 @@ def check_findings(
 ) -> list[FindingCheck]:
     """One FindingCheck per verified finding."""
     in_question = [n.text.lstrip("+-−") for n in numbers_in(question)]
+    everything = evidence_values([m.name for m in metrics] + [q.purpose for q in queries], metrics, queries)
+    anywhere = everything + [v * 100 for v in everything]  # no pairs: too many values to combine
     checks = []
     for index, finding in enumerate(findings):
-        allowed = _with_derived(evidence_values(finding.evidence, metrics, queries))
+        cited = _with_derived(evidence_values(finding.evidence, metrics, queries))
         check = FindingCheck(finding=index)
         for number in numbers_in(finding.statement, ignore=in_question):
-            (check.checked if _matches(number, allowed) else check.unmatched).append(number.text)
+            if _matches(number, cited):
+                check.checked.append(number.text)
+            elif _matches(number, anywhere):
+                check.found_elsewhere.append(number.text)
+            else:
+                check.unmatched.append(number.text)
         checks.append(check)
     return checks
 

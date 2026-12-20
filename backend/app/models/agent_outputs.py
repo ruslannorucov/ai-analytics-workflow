@@ -230,7 +230,10 @@ class FindingCheck(_Model):
 
     finding: int = Field(ge=0, description="Index in verified_findings.")
     checked: list[str] = Field(default_factory=list, description="Numbers found in the cited evidence.")
-    unmatched: list[str] = Field(default_factory=list, description="Numbers the cited evidence does not contain.")
+    found_elsewhere: list[str] = Field(
+        default_factory=list, description="Numbers not in the cited evidence but elsewhere in the same analysis."
+    )
+    unmatched: list[str] = Field(default_factory=list, description="Numbers found nowhere in the analysis.")
 
 
 class InsightOutput(AgentResult):

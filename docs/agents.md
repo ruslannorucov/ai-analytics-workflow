@@ -63,12 +63,15 @@ Azerbaijani. View names, column names, SQL and metric names stay in English.
    must cite metric names or query purposes that exist; otherwise the run ends as
    `needs_review`.
    - Number check (M0, `app/agents/number_check.py`): every number in a verified
-     finding must be in the evidence it cites, after rounding to the precision it
-     is written with, x100 for shares, or as the difference or percent change of
-     two evidence numbers. Dates, years, whole numbers up to 12 and numbers from
-     the question are skipped; decimal commas and "k/million/min" words are read.
-     The result is `InsightOutput.finding_checks` (shown in the Report tab); a
-     number that is not in the evidence makes the run `needs_review`.
+     finding is looked up in the evidence it cites, after rounding to the
+     precision it is written with, x100 for shares, or as the difference or
+     percent change of two evidence numbers (`checked`). A number from another
+     metric or row of the same analysis is noted as `found_elsewhere` (real
+     number, incomplete citation). A number found nowhere in the analysis
+     (`unmatched`) makes the run `needs_review`. Dates, years, whole numbers up to
+     12 and numbers from the question are skipped; decimal commas and
+     "k/million/min" words are read. The result is `InsightOutput.finding_checks`,
+     shown in the Report tab.
 
 Resuming after `interrupt()` runs the interrupted node again from its first line.
 That is why the LLM call (`write_sql`) and the pause (`review_sql`) are separate
