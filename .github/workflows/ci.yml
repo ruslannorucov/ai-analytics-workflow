@@ -2,7 +2,7 @@
 # that breaks the backend or the web interface is visible before it is merged.
 #
 # The backend tests use a throwaway PostgreSQL 16 on the runner, set up with the
-# same scripts as Supabase (roles, migrations, Olist data). No secrets are needed:
+# same scripts as Supabase (roles, migrations, Olist data, restaurant demo). No secrets are needed:
 # the agents use a fake LLM in the tests.
 
 name: CI
@@ -64,6 +64,8 @@ jobs:
           python scripts/download_olist.py
           python scripts/setup_database.py
           python scripts/load_olist.py
+          python scripts/load_restaurant.py
+          python scripts/verify_restaurant.py
 
       - name: Run the tests
         run: python -m pytest

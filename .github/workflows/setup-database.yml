@@ -9,7 +9,13 @@
 # IPv6, and Supabase's direct connection is IPv6-only.
 #
 # Every step is safe to run again: roles are updated, applied migrations are
-# skipped and the Olist load replaces the data in one transaction.
+# skipped, and the Olist and restaurant demo loads replace their data in one
+# transaction each.
+#
+# Modes:
+#   full        roles, migrations, Olist and restaurant demo data, all checks
+#   restaurant  roles, migrations and the restaurant demo only (M1), its checks
+#   verify      checks only
 #
 # It also runs by itself when a new migration reaches main: then it only applies
 # the migrations and runs the checks (no download, no data load), so the
@@ -21,9 +27,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "full = roles, migrations, data load and checks; verify = checks only"
+        description: "full = everything; restaurant = restaurant demo only; verify = checks only"
         type: choice
-        options: [full, verify]
+        options: [full, restaurant, verify]
         default: full
   push:
     branches: [main]
@@ -68,12 +74,22 @@ jobs:
         run: python scripts/download_olist.py
 
       - name: Create roles and apply migrations
-        if: inputs.mode == 'full' || github.event_name == 'push'
+        if: inputs.mode == 'full' || inputs.mode == 'restaurant' || github.event_name == 'push'
         run: python scripts/setup_database.py
 
       - name: Load the Olist data
         if: inputs.mode == 'full'
         run: python scripts/load_olist.py
 
+      - name: Load the restaurant demo
+        if: inputs.mode == 'full' || inputs.mode == 'restaurant'
+        run: python scripts/load_restaurant.py
+
       - name: Verify the database
         run: python scripts/verify_database.py
+
+      # The restaurant demo is loaded by hand (mode full or restaurant), so a push
+      # that only applies migrations does not check it.
+      - name: Verify the restaurant demo
+        if: github.event_name == 'workflow_dispatch'
+        run: python scripts/verify_restaurant.py
