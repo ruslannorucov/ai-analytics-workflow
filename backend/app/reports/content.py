@@ -6,6 +6,7 @@ always matches what the interface showed for the same run.
 """
 
 import datetime as dt
+import logging
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -22,6 +23,8 @@ from app.models.agent_outputs import (
     SqlAnalysisResult,
 )
 from app.models.enums import NodeId, RunStatus, StepStatus
+
+logger = logging.getLogger(__name__)
 
 # A node's output counts when the node produced a result: completed, or completed with a warning.
 _RESULT_STATUSES = frozenset({StepStatus.COMPLETED, StepStatus.NEEDS_REVIEW})
@@ -64,8 +67,9 @@ def build_report_content(run: Run, steps: list[RunStep]) -> ReportContent:
         plan = OrchestratorOutput.model_validate(plan_step.output).payload if plan_step else None
         analysis_step = _latest_result(steps, NodeId.SQL_ANALYSIS)
         analysis = SqlAnalysisOutput.model_validate(analysis_step.output).payload if analysis_step else None
-    except ValidationError as exc:
-        raise ReportNotAvailableError(f"The stored results of this run cannot be read as a report: {exc}") from None
+    except ValidationError:
+        logger.warning("Run %s: stored results do not validate as a report", run.id, exc_info=True)
+        raise ReportNotAvailableError("The stored results of this run cannot be read as a report.") from None
     if insight.payload is None:
         raise ReportNotAvailableError("The Insight Agent recorded no report for this run.")
 

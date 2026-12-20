@@ -5,6 +5,9 @@ errors, database errors, unanswerable questions, crashes and needs_review.
 Test runs stay in app.runs with questions starting with "[test]".
 """
 
+import json
+import re
+
 import pytest
 from fakes import TOKENS_PER_CALL, FakeLlm
 
@@ -125,6 +128,13 @@ def test_approved_run_completes_and_records_everything(make_runner, repository):
     run = repository.get_run(outcome.run_id)
     assert run.status is RunStatus.COMPLETED and run.final_result["payload"]["headline"] == REPORT.headline
     assert run.total_tokens == 3 * TOKENS_PER_CALL.total_tokens
+    # Cost estimate: the run's tokens at the price of its model (USD per 1M tokens).
+    price = runner.settings.model_price(run.model)
+    expected_cost = (3 * TOKENS_PER_CALL.input_tokens * price.input_per_million
+                     + 3 * TOKENS_PER_CALL.output_tokens * price.output_per_million) / 1_000_000
+    assert run.cost_estimate_usd == expected_cost > 0
+    completed = [e for e in repository.list_events(outcome.run_id) if e.event_type == "run_completed"][0]
+    assert completed.payload["cost_estimate_usd"] == float(expected_cost)
     steps = repository.list_steps(outcome.run_id)
     assert [(s.node_id, s.status, s.attempt) for s in steps] == [
         ("orchestrator", StepStatus.COMPLETED, 1),
@@ -290,11 +300,16 @@ def test_unanswerable_question_stops_at_the_orchestrator(make_runner, repository
     assert [s.node_id for s in repository.list_steps(outcome.run_id)] == ["orchestrator"]
 
 
-def test_agent_crash_becomes_a_failed_step(make_runner, repository):
-    runner, _ = make_runner({"OrchestratorDecision": [RuntimeError("boom")]})
+def test_agent_crash_becomes_a_failed_step(make_runner, repository, caplog):
+    runner, _ = make_runner({"OrchestratorDecision": [RuntimeError("boom at /srv/secret/path")]})
     outcome = runner.submit(QUESTION)
 
-    assert outcome.status is RunStatus.FAILED and outcome.error == "Unexpected error (RuntimeError): boom"
+    # Users get a reference, not the exception; the log has both.
+    match = re.fullmatch(r"The agent stopped because of an internal error \(ref ([0-9a-f]{8})\)\.", outcome.error or "")
+    assert outcome.status is RunStatus.FAILED and match
+    logged = [r for r in caplog.records if f"[ref {match[1]}]" in r.getMessage()]
+    assert logged and "boom at /srv/secret/path" in str(logged[0].exc_info[1])
+    assert "boom" not in str([e.payload for e in repository.list_events(outcome.run_id)])
     step = repository.list_steps(outcome.run_id)[0]
     assert step.status is StepStatus.FAILED and step.output["status"] == "failed"
 
@@ -332,3 +347,55 @@ def test_checkpoints_load_without_unregistered_types(make_runner, caplog):
     with caplog.at_level("WARNING", logger="langgraph"):
         assert runner.resume(outcome.run_id, ApprovalDecision(approved=True)).status is RunStatus.COMPLETED
     assert not [r for r in caplog.records if "unregistered type" in r.getMessage()]
+
+
+def test_model_without_a_price_gets_no_cost_estimate(make_runner, repository):
+    runner, _ = make_runner(_answers(), llm_model="model-without-price", llm_allowed_models=[])
+    outcome = runner.resume(runner.submit(QUESTION).run_id, ApprovalDecision(approved=True))
+    run = repository.get_run(outcome.run_id)
+    assert run.status is RunStatus.COMPLETED and run.total_tokens > 0
+    assert run.cost_estimate_usd is None
+
+
+def test_public_errors_keep_user_messages_and_hide_internals():
+    from app.datasource import QueryTimeoutError
+    from app.workflow.graph import public_error
+
+    hidden = public_error("sql_analysis", DataSourceConnectionError("Cannot connect: aws-0-eu-west-1.pooler:5432"))
+    assert re.fullmatch(r"The analytics database is not reachable \(ref [0-9a-f]{8}\)\.", hidden)
+    shown = "The query took too long and was cancelled by the timeout."
+    assert public_error("sql_analysis", QueryTimeoutError(shown)) == shown
+
+
+def _report_quoting_the_peak(offset: float):
+    """An InsightReport whose finding quotes the real peak late rate (+ offset), read from the prompt."""
+    def answer(prompt: str) -> InsightReport:
+        results = json.loads(prompt.split("Analysis results (JSON):\n", 1)[1])
+        peak = next(m["value"] for m in results["metrics"] if m["name"] == "q1_late_rate_pct_peak")
+        return InsightReport.model_validate({**REPORT.model_dump(), "verified_findings": [{
+            "statement": f"The late delivery rate peaked at {peak + offset:.1f}%.",
+            "evidence": ["q1_late_rate_pct_peak"],
+        }]})
+    return answer
+
+
+def test_numbers_in_findings_are_checked_against_the_evidence(make_runner, repository):
+    runner, _ = make_runner(_answers(report=_report_quoting_the_peak(0)))
+    outcome = runner.resume(runner.submit(QUESTION).run_id, ApprovalDecision(approved=True))
+
+    assert outcome.status is RunStatus.COMPLETED, outcome.error
+    check = repository.list_steps(outcome.run_id)[-1].output["finding_checks"][0]
+    assert check["finding"] == 0 and len(check["checked"]) == 1 and check["unmatched"] == []
+
+
+def test_a_number_not_in_the_evidence_needs_review(make_runner, repository):
+    runner, _ = make_runner(_answers(report=_report_quoting_the_peak(+4.0)))
+    outcome = runner.resume(runner.submit(QUESTION).run_id, ApprovalDecision(approved=True))
+
+    assert outcome.status is RunStatus.NEEDS_REVIEW
+    assert "1 numbers in verified findings are not in the analysis results" in outcome.error
+    insight = repository.list_steps(outcome.run_id)[-1]
+    assert insight.status is StepStatus.NEEDS_REVIEW and len(insight.output["finding_checks"][0]["unmatched"]) == 1
+    warnings = [e.payload for e in repository.list_events(outcome.run_id)
+                if e.event_type == "log" and e.payload["level"] == "warning"]
+    assert any("not in the analysis results" in w["message"] for w in warnings)

@@ -9,6 +9,13 @@ evidence item must be the exact name of a metric or the purpose of a query from
 the analysis. Our code checks this after the LLM answers. A finding with
 evidence that does not exist puts the result in needs_review, so a human checks
 it before anybody trusts it.
+
+The numbers are checked the same way (number_check.py): every number in a
+verified finding should be in the evidence it cites (rounded, or as a difference
+or percent change of two evidence numbers). The result of that check is part of
+the output (finding_checks). A number found nowhere in the analysis puts the
+result in needs_review; one from another metric or row of the analysis is only
+noted (the citation is incomplete, the number is real).
 """
 
 import json
@@ -18,6 +25,7 @@ from langchain_core.runnables import RunnableConfig
 from app.models.agent_outputs import AgentStatus, InsightOutput, InsightReport, NextAction
 from app.models.enums import NodeId
 
+from . import number_check
 from .base import Agent
 from .context import AgentContext
 from .language import ANSWER_IN_QUESTION_LANGUAGE
@@ -34,6 +42,11 @@ Rules:
 - verified_findings: only statements the results show directly, with the numbers.
   Each evidence item must be copied exactly from the metric names or the query
   purposes listed below. No evidence, no verified finding.
+- Every number in a verified finding must come from its own evidence: a metric
+  value or a value in the cited query's rows, rounded as you like, or the
+  difference or percent change of two of them. Cite every metric or query a
+  number comes from. Our code checks every number; put any other number in the
+  answer or in a hypothesis, not in a finding.
 - A relationship between two measures ("X is related to Y", "X drives Y") is a
   verified finding only when a *_corr_* metric backs it; quote its r value.
   Correlation is not causation: a cause is always a hypothesis.
@@ -81,7 +94,21 @@ def run(state: WorkflowState, ctx: AgentContext, config: RunnableConfig) -> dict
         for item in finding.evidence
         if item.strip().lower() not in known
     ]
+    checks = number_check.check_findings(
+        report.verified_findings, analysis.metrics, analysis.queries, question=state["question"]
+    )
+    unmatched = [f"{report.verified_findings[c.finding].statement[:80]} -> {n}" for c in checks for n in c.unmatched]
+    elsewhere = [n for c in checks for n in c.found_elsewhere]
+    checked = sum(len(c.checked) for c in checks)
+
     reasons = []
+    if unmatched:
+        reasons.append(f"{len(unmatched)} numbers in verified findings are not in the analysis results")
+        ctx.log(NODE, "Some numbers in the findings are not in the analysis results", level="warning",
+                unmatched=unmatched)
+    elif checked or elsewhere:
+        ctx.log(NODE, f"All {checked + len(elsewhere)} numbers in the findings are in the analysis results"
+                + (f" ({len(elsewhere)} from data the finding does not cite)" if elsewhere else ""))
     if unsupported:
         reasons.append(f"{len(unsupported)} evidence references do not match any metric or query")
         ctx.log(NODE, "Some evidence does not match the analysis", level="warning", unsupported=unsupported)
@@ -98,6 +125,7 @@ def run(state: WorkflowState, ctx: AgentContext, config: RunnableConfig) -> dict
         error=("Needs review: " + "; ".join(reasons)) if reasons else None,
         next_action=NextAction.STOP,  # last agent of the workflow
         payload=report,
+        finding_checks=checks,
     )}
 
 

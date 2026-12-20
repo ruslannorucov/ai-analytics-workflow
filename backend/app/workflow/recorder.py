@@ -12,9 +12,9 @@ from typing import Any, Literal
 from uuid import UUID
 
 from app.history import Run, RunRepository, RunStep
-from app.llm import LlmCall, TokenUsage
+from app.llm import LlmCall, ModelPrice, TokenUsage
 from app.models.agent_outputs import AgentResult
-from app.models.enums import RunStatus, StepStatus
+from app.models.enums import FINAL_STEP_STATUSES, RunStatus, StepStatus
 
 from .definition import WorkflowDefinition, WorkflowEdge
 from .events import EventType
@@ -23,11 +23,32 @@ logger = logging.getLogger("app.workflow.run")
 
 
 class RunRecorder:
-    def __init__(self, repository: RunRepository, run_id: UUID, definition: WorkflowDefinition):
+    def __init__(
+        self,
+        repository: RunRepository,
+        run_id: UUID,
+        definition: WorkflowDefinition,
+        price: ModelPrice | None = None,
+    ):
         self.repository = repository
         self.run_id = run_id
         self.definition = definition
+        self.price = price  # of the run's model, for its cost estimate
         self._open_steps: dict[str, int] = {}  # node id -> step id of the step still running or paused
+
+    @classmethod
+    def resumed(
+        cls,
+        repository: RunRepository,
+        run_id: UUID,
+        definition: WorkflowDefinition,
+        steps: list[RunStep],
+        price: ModelPrice | None = None,
+    ) -> "RunRecorder":
+        """A recorder for a run that continues in a new process: its open steps come from the history."""
+        recorder = cls(repository, run_id, definition, price=price)
+        recorder._open_steps = {step.node_id: step.id for step in steps if step.status not in FINAL_STEP_STATUSES}
+        return recorder
 
     # -- run -----------------------------------------------------------------------------
 
@@ -40,11 +61,16 @@ class RunRecorder:
         for node_id, step_id in list(self._open_steps.items()):  # e.g. a crash outside an agent
             self.repository.finish_step(step_id, StepStatus.FAILED, error=error or "The run ended.")
             del self._open_steps[node_id]
-        run = self.repository.finish_run(self.run_id, status, final_result=final_result, error=error)
+        run = self.repository.finish_run(
+            self.run_id, status, final_result=final_result, error=error, price=self.price
+        )
+        cost = run.cost_estimate_usd
         self._event(EventType.RUN_COMPLETED, None, {
             "status": status.value, "error": error, "duration_ms": run.duration_ms, "total_tokens": run.total_tokens,
+            "cost_estimate_usd": float(cost) if cost is not None else None,
         })
-        logger.info("Run %s finished: %s (%s tokens)", self.run_id, status.value, run.total_tokens)
+        logger.info("Run %s finished: %s (%s tokens, cost estimate %s USD)",
+                    self.run_id, status.value, run.total_tokens, cost if cost is not None else "unknown")
 
     def run_interrupted(self, run: Run, failed_steps: list[RunStep]) -> None:
         """Events for a run the repository already marked failed after a server stop."""
@@ -91,8 +117,11 @@ class RunRecorder:
 
     # -- approval ------------------------------------------------------------------------
 
-    def awaiting_approval(self, node_id: str, request: dict[str, Any]) -> None:
-        self.repository.set_step_status(self._open_steps[node_id], StepStatus.AWAITING_APPROVAL)
+    def awaiting_approval(self, node_id: str, request: dict[str, Any], usage: TokenUsage = TokenUsage()) -> None:
+        # The step's tokens so far are saved too: after a restart they still count.
+        self.repository.set_step_status(
+            self._open_steps[node_id], StepStatus.AWAITING_APPROVAL, tokens=(usage.input_tokens, usage.output_tokens)
+        )
         self.repository.set_run_status(self.run_id, RunStatus.AWAITING_APPROVAL)
         self._event(EventType.AWAITING_APPROVAL, node_id, request)
         logger.info("[%s] waiting for SQL approval (%d queries)", node_id, len(request.get("queries", [])))

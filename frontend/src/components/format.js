@@ -40,6 +40,13 @@ export function clock(fromIso, atIso) {
 export const formatNumber = (value) =>
   typeof value === 'number' ? value.toLocaleString('en-US', { maximumFractionDigits: 2 }) : String(value ?? '');
 
+/** Cost estimate in US dollars: "$0.0042" for small runs, "$1.25" from one cent up. */
+export function formatCost(usd) {
+  if (typeof usd !== 'number' || Number.isNaN(usd)) return '';
+  if (usd > 0 && usd < 0.0001) return '< $0.0001';
+  return `$${usd.toFixed(usd < 0.01 ? 4 : 2)}`;
+}
+
 export function formatMetric(metric) {
   const unit = metric.unit === '%' ? '%' : '';
   return `${formatNumber(metric.value)}${unit}`;

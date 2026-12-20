@@ -191,6 +191,10 @@ export function openApproval(state) {
 export const insightReport = (state) => state.nodes.insight?.output?.payload ?? null;
 export const analysisResult = (state) => state.nodes.sql_analysis?.output?.payload ?? null;
 
+/** Our code's check of the numbers in verified finding `index` (null for runs from before the check). */
+export const findingCheck = (state, index) =>
+  state.nodes.insight?.output?.finding_checks?.find((check) => check.finding === index) ?? null;
+
 /** Metrics a verified finding cites as evidence: the numbers behind the answer. */
 export function keyMetrics(state, max = 4) {
   const report = insightReport(state);

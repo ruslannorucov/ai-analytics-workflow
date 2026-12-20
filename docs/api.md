@@ -78,10 +78,12 @@ without showing any secret.
 | `LLM_ALLOWED_MODELS` | only `LLM_MODEL` | Comma-separated models `POST /runs` accepts in `model`. |
 | `GEMINI_API_KEY` | none | LLM key (Phase 4). |
 | `LLM_MAX_TOKENS_PER_RUN`, `LLM_DAILY_TOKEN_LIMIT` | `50000`, `500000` | Budget guard (Phase 4). |
+| `LLM_PRICES` | see `app/llm/pricing.py` | JSON, USD per 1M tokens `[input, output]` per model, for `cost_estimate_usd`. A model without a price gets no estimate. |
 | `LLM_TEMPERATURE`, `LLM_MAX_OUTPUT_TOKENS` | `0`, `8192` | Per call; output includes thinking tokens. |
 | `LLM_THINKING_BUDGET` | `1024` | Gemini thinking tokens per call (`0` off where allowed, `-1` model decides). |
 | `LLM_TIMEOUT_SECONDS`, `LLM_MAX_RETRIES` | `180`, `4` | Provider call timeout and retries on 429/503. |
 | `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR`. |
+| `LOG_FORMAT` | `text` | `json` writes one JSON object per line (time, level, logger, message, `run_id`, exception); set on Render. |
 | `MAX_QUESTION_LENGTH` | `2000` | Longest question `POST /runs` accepts. |
 | `MAX_CONCURRENT_RUNS` | `2` | Runs executing at once (worker threads); more wait as `pending`. |
 | `SSE_POLL_INTERVAL_SECONDS` | `0.5` | How often a live stream reads new events. |
@@ -99,6 +101,12 @@ Every agent returns the same envelope with a typed payload:
 | `next_action` | `continue`, `retry`, `await_human`, `stop` | What the workflow does next. |
 | `error` | text | Required when `status` is `failed`. |
 | `payload` | per agent | Required unless `status` is `failed`. |
+
+Errors users see (run `error`, step `error`, `/health` details) never contain
+exception names, stack traces, host names or provider answers (`app/public_errors.py`).
+Messages written for users (SQL guard refusals, query errors, budget and quota
+limits) are shown as they are; anything else becomes "... internal error (ref
+3f9a1c2b)." and the server log has the full error under `[ref 3f9a1c2b]`.
 
 | Agent | Output | Payload |
 |---|---|---|
@@ -147,6 +155,9 @@ python -m pytest
 | `test_postgres_datasource.py` | yes | Data Source Layer (Phase 2) |
 | `test_llm.py`, `test_analysis.py`, `test_workflow.py` | see [agents.md](agents.md) | Agents (Phase 4) |
 | `test_live_runs.py` | yes | Background runs, SSE stream (live, replay, reconnect), approval endpoint, double approvals, restart recovery (Phase 5) |
+| `test_number_check.py` | no | Numbers in verified findings against their evidence (M0) |
+| `test_evals.py`, `test_logging.py` | yes | Evaluation harness with a fake LLM, every reference query; JSON logs with run ids (M0) |
+| `test_checkpoints.py` | yes | Paused runs in PostgreSQL continue after a restart; migration 006 matches the library (M0) |
 
 Database tests are skipped when the URLs are not configured. Test runs stay in
 `app.runs` with questions starting with `[test]`.

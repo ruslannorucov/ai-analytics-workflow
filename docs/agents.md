@@ -62,6 +62,16 @@ Azerbaijani. View names, column names, SQL and metric names stay in English.
 4. **Insight** turns the results into an `InsightReport`. Every verified finding
    must cite metric names or query purposes that exist; otherwise the run ends as
    `needs_review`.
+   - Number check (M0, `app/agents/number_check.py`): every number in a verified
+     finding is looked up in the evidence it cites, after rounding to the
+     precision it is written with, x100 for shares, or as the difference or
+     percent change of two evidence numbers (`checked`). A number from another
+     metric or row of the same analysis is noted as `found_elsewhere` (real
+     number, incomplete citation). A number found nowhere in the analysis
+     (`unmatched`) makes the run `needs_review`. Dates, years, whole numbers up to
+     12 and numbers from the question are skipped; decimal commas and
+     "k/million/min" words are read. The result is `InsightOutput.finding_checks`,
+     shown in the Report tab.
 
 Resuming after `interrupt()` runs the interrupted node again from its first line.
 That is why the LLM call (`write_sql`) and the pause (`review_sql`) are separate
@@ -110,15 +120,19 @@ event with its model, tokens and duration. Phase 5 streams these events over SSE
 - `TokenBudget` checks `LLM_MAX_TOKENS_PER_RUN` and `LLM_DAILY_TOKEN_LIMIT` before
   every call (today's usage comes from `app.runs`). Thinking tokens are counted as
   output tokens. `LLM_MAX_OUTPUT_TOKENS` and `LLM_THINKING_BUDGET` cap each call.
+- Cost estimate: when a run ends, `app.runs.cost_estimate_usd` = input tokens x input
+  price + output tokens x output price (paid-tier prices per 1M tokens from
+  `app/llm/pricing.py`, overridable with `LLM_PRICES`), also in the `run_completed` event.
 - Provider errors become short messages (quota 429, overload 503); the details stay
   in the server log.
 
 ## Checkpointer
 
-`InMemorySaver` keeps paused runs in the process memory; a paused run is lost when
-the process stops. It may only rebuild the workflow's own classes
-(`CHECKPOINT_TYPES`), so loading a checkpoint never creates arbitrary objects.
-A database checkpointer can replace it later without changing the agents.
+The API uses `PostgresSaver` (langgraph-checkpoint-postgres) on the app schema
+(`app/workflow/checkpoints.py`, migration 006): paused runs survive restarts. The
+terminal script and most tests use `InMemorySaver`. Both may only rebuild the
+workflow's own classes (`CHECKPOINT_TYPES`), so loading a checkpoint never creates
+arbitrary objects. The agents did not change: only the checkpointer did.
 
 ## Try it
 

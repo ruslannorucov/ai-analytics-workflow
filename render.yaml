@@ -35,3 +35,6 @@ services:
         value: "1"
       - key: LLM_DAILY_TOKEN_LIMIT
         value: "300000"
+      # One JSON object per log line, with the run id: filter the Render logs by run_id.
+      - key: LOG_FORMAT
+        value: json

@@ -16,6 +16,7 @@ from test_workflow import PLAN, QUESTION, REPORT, SQL, data_source  # noqa: F401
 
 from app.agents import ApprovalDecision
 from app.api.deps import get_run_executor
+from app.llm.errors import LlmConfigError
 from app.main import create_app
 from app.models.enums import NodeId, RunStatus, StepStatus
 from app.workflow.executor import RunExecutor
@@ -165,15 +166,21 @@ def test_only_the_first_of_two_decisions_wins(live):
     assert live.runner.continue_run(run_id).status is RunStatus.COMPLETED
 
 
-def test_run_that_cannot_start_fails_visibly(db_settings, data_source, repository):  # noqa: F811
+@pytest.mark.parametrize(("problem", "shown"), [
+    (LlmConfigError("GEMINI_API_KEY is not set."), "The run could not start: GEMINI_API_KEY is not set."),
+    (RuntimeError("socket at /var/run/x"), "The run could not start because of an internal error (ref "),
+])
+def test_run_that_cannot_start_fails_visibly(db_settings, data_source, repository, problem, shown):  # noqa: F811
     def broken_factory(model, budget, observer):
-        raise RuntimeError("GEMINI_API_KEY is not set")
+        raise problem
 
     runner = WorkflowRunner(db_settings, data_source, repository, llm_factory=broken_factory)
     run = repository.create_run(QUESTION, "test-model")
     outcome = runner.start(run.id)
 
-    assert outcome.status is RunStatus.FAILED and "GEMINI_API_KEY is not set" in outcome.error
+    # Our own configuration messages are shown; anything else only as a reference.
+    assert outcome.status is RunStatus.FAILED and outcome.error.startswith(shown)
+    assert "/var/run" not in outcome.error
     events = repository.list_events(run.id)
     assert [e.event_type for e in events] == ["run_started", "run_completed"]
     assert events[-1].payload["status"] == "failed"

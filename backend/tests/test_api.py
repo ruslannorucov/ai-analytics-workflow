@@ -115,6 +115,7 @@ def test_health_reports_unreachable_databases_without_secrets():
         assert body["status"] == "degraded"
         assert {c["status"] for c in body["checks"].values()} == {"error"}
         assert "Secret1" not in response.text
+        assert "127.0.0.1" not in response.text  # no host names or driver messages either
 
         runs = client.get("/runs")
         assert runs.status_code == 503

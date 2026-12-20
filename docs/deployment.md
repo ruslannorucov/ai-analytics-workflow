@@ -81,9 +81,9 @@ Settings chosen for the small instance: one run at a time (`MAX_CONCURRENT_RUNS=
 `gemini-flash-lite-latest` as the default model (fast, and within the free Gemini
 quota), a daily token limit of 300,000.
 
-Limits to know: a run that waits for SQL approval lives in the server's memory,
-so if the service sleeps or restarts meanwhile, the run is marked failed and the
-question has to be asked again.
+A run that waits for SQL approval is saved in the database, so it can still be
+approved after the service slept or restarted. A run that was executing a step
+when the service stopped is marked failed and the question has to be asked again.
 
 ## Protecting the public demo
 
@@ -107,3 +107,19 @@ Supabase pauses a free project after a week without activity.
 `.github/workflows/keep-database-awake.yml` runs one read-only query (as
 `analytics_reader`) every three days. It does nothing until the
 `ANALYTICS_DATABASE_URL` secret exists, and can also be run by hand.
+
+## Logs and alerts
+
+On Render the API writes JSON logs (`LOG_FORMAT=json`): one object per line with
+`time`, `level`, `logger`, `message`, the `run_id` of the run it belongs to, and
+the traceback in `exception`. In the Render dashboard (Logs) search for a run id
+to see everything one run did, or for `"level":"ERROR"` to see failures. An error
+a user saw as "... (ref 3f9a1c2b)" is found by searching for `ref 3f9a1c2b`.
+
+`.github/workflows/monitor.yml` checks `GET /api/health` every hour (three tries,
+up to 90 s each, because a sleeping free instance needs time to wake). When the
+service or a database does not answer, the job fails and GitHub emails the
+repository owner. It can also be run by hand: Actions > Monitor > Run workflow.
+Set a repository variable `MONITOR_URL` to watch another address. The hourly
+check also counts as activity for Supabase, and wakes the Render instance for
+about 15 minutes each hour (within the free plan's monthly hours).

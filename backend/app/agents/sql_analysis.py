@@ -22,6 +22,7 @@ interrupted node again from its first line. Keeping the LLM call in its own node
 means resuming never calls the LLM a second time or shows different SQL.
 """
 
+import logging
 from typing import Literal
 
 from langchain_core.runnables import RunnableConfig
@@ -38,12 +39,15 @@ from app.models.agent_outputs import (
     SqlAnalysisResult,
 )
 from app.models.enums import NodeId
+from app.public_errors import internal_error
 
 from . import analysis
 from .base import Agent
 from .context import AgentContext
 from .language import FOLLOW_PLAN_LANGUAGE
 from .state import ApprovalDecision, CheckedQuery, SqlProposal, WorkflowState
+
+logger = logging.getLogger(__name__)
 
 NODE = NodeId.SQL_ANALYSIS
 SAMPLE_ROWS = 50  # rows of each result passed on to the Insight Agent
@@ -172,8 +176,8 @@ def run_sql(state: WorkflowState, runtime: Runtime[AgentContext]) -> Command[Lit
     for number, query in enumerate(state["sql_queries"], start=1):
         try:
             result = ctx.data_source.execute_query(query.sql)
-        except DataSourceConnectionError as exc:
-            return _fail(f"The analytics database is not reachable: {exc}")
+        except DataSourceConnectionError as exc:  # the driver's message names hosts: log it, do not show it
+            return _fail(internal_error(logger, "The analytics database is not reachable", exc))
         except DataSourceError as exc:  # rejected, timed out or failed in the database
             ctx.log(NODE, f"Query {number} failed: {exc}", level="warning")
             feedback = f"query {number} ({query.purpose}) failed in the database: {exc}"

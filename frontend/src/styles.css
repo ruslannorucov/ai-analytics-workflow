@@ -205,6 +205,9 @@ code {
 .tone-text-hyp {
   color: var(--hyp);
 }
+.tone-text-wait {
+  color: var(--wait);
+}
 
 /* -- buttons ---------------------------------------------------------------------------- */
 .btn {

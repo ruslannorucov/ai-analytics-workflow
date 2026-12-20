@@ -14,13 +14,16 @@ splits resume() in two: accept_decision() checks and claims the paused run while
 the HTTP request waits, continue_run() does the slow work in the background. A lock
 guards the paused-run registry, so two approvals of the same run cannot both win.
 
-Checkpointer: InMemorySaver keeps paused runs in this process's memory. That is
-enough while the terminal script or one API process drives the runs; a paused run
-is lost when the process stops (recover_interrupted_runs() marks such runs failed
-at the next start). A database checkpointer (langgraph-checkpoint-postgres) can
-replace it without changing the agents.
+Checkpointer (checkpoints.py): the API saves checkpoints in PostgreSQL, so a run
+that waits for approval survives a restart. Its live tools (LLM client, recorder,
+token budget) were in the old process's memory; when a decision arrives for such
+a run, _restore() rebuilds them from the run history and the run continues from
+its checkpoint. Runs that were executing a node when the process stopped cannot
+continue and are marked failed at the next start (recover_interrupted_runs()).
+The terminal script and most tests use the in-memory checkpointer.
 """
 
+import functools
 import logging
 import threading
 from collections.abc import Callable
@@ -29,19 +32,19 @@ from typing import Any
 from uuid import UUID
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
-from langgraph.checkpoint.memory import InMemorySaver
-from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.types import Command
 
 from app.agents import ApprovalDecision, WorkflowState
-from app.agents.state import CHECKPOINT_TYPES
 from app.config import Settings
 from app.datasource import DataSource
-from app.history import RunRepository
-from app.llm import LlmCall, LlmClient, StructuredLlm, TokenBudget, create_chat_model
+from app.history import Run, RunRepository, RunStep
+from app.llm import LlmCall, LlmClient, LlmError, StructuredLlm, TokenBudget, TokenUsage, create_chat_model
 from app.models.agent_outputs import AgentStatus, InsightOutput
+from app.logging_config import run_context
 from app.models.enums import RunStatus
+from app.public_errors import internal_error
 
+from .checkpoints import create_memory_checkpointer
 from .definition import WORKFLOW
 from .graph import WorkflowContext, build_workflow_graph
 from .recorder import RunRecorder
@@ -55,8 +58,19 @@ LlmFactory = Callable[[str, TokenBudget, Callable[[LlmCall], None]], StructuredL
 INTERRUPTED_ERROR = "The server stopped while this run was active, so it cannot continue. Start a new run."
 
 
+def _logs_tagged_with_run_id(method):
+    """Every log line written while the method works on a run carries that run's id (JSON logs)."""
+
+    @functools.wraps(method)
+    def wrapper(self, run_id: UUID, *args, **kwargs):
+        with run_context(run_id):
+            return method(self, run_id, *args, **kwargs)
+
+    return wrapper
+
+
 class RunNotResumableError(Exception):
-    """The run is not paused in this process (unknown, finished or lost on restart)."""
+    """The run is not waiting for a decision (unknown, finished, lost, or already decided)."""
 
 
 @dataclass(frozen=True)
@@ -81,7 +95,8 @@ class WorkflowRunner:
         self.settings = settings
         self.data_source = data_source
         self.repository = repository
-        self.graph = build_workflow_graph(checkpointer or create_checkpointer(), WORKFLOW)
+        self.checkpointer = checkpointer or create_memory_checkpointer()
+        self.graph = build_workflow_graph(self.checkpointer, WORKFLOW)
         self._llm_factory = llm_factory or self._default_llm
         self._lock = threading.Lock()  # guards the two registries below (runs execute in several threads)
         self._paused: dict[UUID, WorkflowContext] = {}  # waiting for a human decision
@@ -94,34 +109,28 @@ class WorkflowRunner:
         run = self.repository.create_run(question=question, model=model or self.settings.llm_model)
         return self.start(run.id)
 
+    @_logs_tagged_with_run_id
     def start(self, run_id: UUID) -> RunOutcome:
         """Run a pending run until it ends or pauses for approval."""
         run = self.repository.get_run(run_id)
         if run is None or run.status is not RunStatus.PENDING:
             raise RunNotResumableError(f"Run {run_id} is not pending.")
-        recorder = RunRecorder(self.repository, run_id, WORKFLOW)
+        price = self.settings.model_price(run.model)
+        if price is None:
+            logger.warning("No price for model %s (LLM_PRICES): run %s gets no cost estimate", run.model, run_id)
+        recorder = RunRecorder(self.repository, run_id, WORKFLOW, price=price)
         recorder.run_started(run.question, run.model)  # raises if another thread started it first
         try:
-            budget = TokenBudget(
-                max_tokens_per_run=self.settings.llm_max_tokens_per_run,
-                daily_token_limit=self.settings.llm_daily_token_limit,
-                used_today=self.repository.tokens_used_today(),
-            )
-            llm = self._llm_factory(run.model, budget, recorder.llm_call)
+            ctx = self._context(run, recorder)
         except Exception as exc:  # e.g. no API key: the run fails visibly instead of staying "running"
-            logger.exception("Run %s could not start", run_id)
-            error = f"The run could not start: {exc}"[:500]
+            if isinstance(exc, LlmError):  # written for users, e.g. "GEMINI_API_KEY is not set."
+                logger.error("Run %s could not start: %s", run_id, exc)
+                error = f"The run could not start: {exc}"[:500]
+            else:
+                error = internal_error(logger, "The run could not start because of an internal error", exc,
+                                       log_message=f"Run {run_id} could not start")
             recorder.run_finished(RunStatus.FAILED, error=error)
             return RunOutcome(run_id, RunStatus.FAILED, error=error)
-        ctx = WorkflowContext(
-            run_id=run_id,
-            llm=llm,
-            data_source=self.data_source,
-            activity=recorder,
-            recorder=recorder,
-            sql_approval_mode=self.settings.sql_approval_mode,
-            sql_max_attempts=self.settings.sql_max_attempts,
-        )
         return self._drive(ctx, {"question": run.question})
 
     def resume(self, run_id: UUID, decision: ApprovalDecision) -> RunOutcome:
@@ -129,19 +138,23 @@ class WorkflowRunner:
         self.accept_decision(run_id, decision)
         return self.continue_run(run_id)
 
+    @_logs_tagged_with_run_id
     def accept_decision(self, run_id: UUID, decision: ApprovalDecision) -> None:
         """Check that the run waits for approval here, claim it and record the decision. Fast.
 
-        Raises RunNotResumableError when the run is not paused in this process, or when
-        another decision for it was accepted first.
+        A run paused by an earlier process (before a restart) is restored from its
+        checkpoint here. Raises RunNotResumableError when the run does not wait for
+        approval, or when another decision for it was accepted first.
         """
         with self._lock:
-            ctx = self._paused.get(run_id)
+            if run_id in self._decided:
+                raise RunNotResumableError(f"Run {run_id} already has a decision.")
+            ctx = self._paused.get(run_id) or self._restore(run_id)
             snapshot = self.graph.get_state(_config(run_id), subgraphs=True) if ctx else None
             requests = _approval_requests(snapshot) if snapshot else []
             if ctx is None or not requests:
-                raise RunNotResumableError(f"Run {run_id} is not waiting for approval in this process.")
-            del self._paused[run_id]
+                raise RunNotResumableError(f"Run {run_id} is not waiting for approval.")
+            self._paused.pop(run_id, None)
             self._decided[run_id] = (ctx, decision)
         try:
             ctx.recorder.approval_received(requests[0]["node_id"], decision.approved, decision.feedback)
@@ -151,6 +164,7 @@ class WorkflowRunner:
                 self._paused[run_id] = ctx
             raise
 
+    @_logs_tagged_with_run_id
     def continue_run(self, run_id: UUID) -> RunOutcome:
         """Run an accepted decision until the run ends or pauses again. Slow (LLM, SQL)."""
         with self._lock:
@@ -163,16 +177,25 @@ class WorkflowRunner:
     def recover_interrupted_runs(self) -> list[UUID]:
         """Mark runs that a stopped process left unfinished as failed. Call once at startup.
 
-        Their paused graph state lived in that process's memory, so nothing can
-        continue them. Each one gets node_failed / run_completed events, so a browser
+        A run that waits for approval and has its checkpoint (PostgreSQL
+        checkpointer) is kept: it continues when the reviewer decides. Every other
+        unfinished run was executing (or queued) in the stopped process and cannot
+        continue. Each one gets node_failed / run_completed events, so a browser
         following or replaying it sees it end.
         """
-        recovered = self.repository.fail_unfinished_runs(INTERRUPTED_ERROR)
+        waiting = [
+            run.id for run in self.repository.list_runs_with_status(RunStatus.AWAITING_APPROVAL)
+            if self._waits_for_approval(run.id)
+        ]
+        recovered = self.repository.fail_unfinished_runs(INTERRUPTED_ERROR, keep=waiting)
         for run, steps in recovered:
             recorder = RunRecorder(self.repository, run.id, WORKFLOW)
             recorder.run_interrupted(run, steps)
+            self._forget(run.id)
         if recovered:
             logger.warning("Marked %d interrupted run(s) as failed", len(recovered))
+        if waiting:
+            logger.info("%d run(s) still wait for SQL approval and can continue", len(waiting))
         return [run.id for run, _ in recovered]
 
     # -- internals -----------------------------------------------------------------------
@@ -182,15 +205,16 @@ class WorkflowRunner:
         try:
             state: dict = self.graph.invoke(graph_input, _config(run_id), context=ctx)
         except Exception as exc:  # a failure outside the agents (they turn their own errors into results)
-            logger.exception("Run %s crashed", run_id)
-            return self._finish(ctx, RunStatus.FAILED, error=f"Unexpected error ({type(exc).__name__}): {exc}"[:500])
+            error = internal_error(logger, "The run stopped because of an internal error", exc,
+                                   log_message=f"Run {run_id} crashed")
+            return self._finish(ctx, RunStatus.FAILED, error=error)
 
         interrupts = state.get("__interrupt__")
         if interrupts:
             request = interrupts[0].value
             with self._lock:  # registered before the event, so an approval can follow it at once
                 self._paused[run_id] = ctx
-            ctx.recorder.awaiting_approval(request["node_id"], request)
+            ctx.recorder.awaiting_approval(request["node_id"], request, ctx.llm.usage_for(request["node_id"]))
             return RunOutcome(run_id, RunStatus.AWAITING_APPROVAL, approval_request=request)
 
         status, error = _final_status(state)
@@ -204,15 +228,59 @@ class WorkflowRunner:
             self._paused.pop(ctx.run_id, None)
         final = insight.model_dump(mode="json") if insight and insight.payload else None
         ctx.recorder.run_finished(status, final_result=final, error=error)
+        self._forget(ctx.run_id)
         return RunOutcome(ctx.run_id, status, result=insight, error=error)
+
+    def _context(self, run: Run, recorder: RunRecorder, steps: list[RunStep] | None = None) -> WorkflowContext:
+        """The live tools of a run. `steps`: its recorded steps, when it continues after a restart."""
+        budget = TokenBudget(
+            max_tokens_per_run=self.settings.llm_max_tokens_per_run,
+            daily_token_limit=self.settings.llm_daily_token_limit,
+            used_today=self.repository.tokens_used_today(exclude_run=run.id),
+        )
+        for step in steps or []:  # tokens this run used before the restart still count
+            budget.record(step.node_id, TokenUsage(step.prompt_tokens, step.completion_tokens))
+        return WorkflowContext(
+            run_id=run.id,
+            llm=self._llm_factory(run.model, budget, recorder.llm_call),
+            data_source=self.data_source,
+            activity=recorder,
+            recorder=recorder,
+            sql_approval_mode=self.settings.sql_approval_mode,
+            sql_max_attempts=self.settings.sql_max_attempts,
+        )
+
+    def _restore(self, run_id: UUID) -> WorkflowContext | None:
+        """Rebuild the context of a run that an earlier process paused for approval."""
+        run = self.repository.get_run(run_id)
+        if run is None or run.status is not RunStatus.AWAITING_APPROVAL or not self._waits_for_approval(run_id):
+            return None
+        steps = self.repository.list_steps(run_id)
+        recorder = RunRecorder.resumed(self.repository, run_id, WORKFLOW, steps,
+                                       price=self.settings.model_price(run.model))
+        try:
+            ctx = self._context(run, recorder, steps)
+        except LlmError as exc:  # e.g. the API key was removed; the run keeps waiting
+            raise RunNotResumableError(f"Run {run_id} cannot continue now: {exc}") from None
+        logger.info("Run %s restored from its checkpoint to continue after approval", run_id)
+        return ctx
+
+    def _waits_for_approval(self, run_id: UUID) -> bool:
+        try:
+            return bool(_approval_requests(self.graph.get_state(_config(run_id), subgraphs=True)))
+        except Exception:  # checkpoints unreadable now: keep the run, a decision can try again
+            logger.warning("Could not read the checkpoint of run %s", run_id, exc_info=True)
+            return True
+
+    def _forget(self, run_id: UUID) -> None:
+        """Delete a finished run's checkpoints: its history is in app.runs, the state is not needed again."""
+        try:
+            self.checkpointer.delete_thread(str(run_id))
+        except Exception:
+            logger.warning("Could not delete the checkpoints of run %s", run_id, exc_info=True)
 
     def _default_llm(self, model: str, budget: TokenBudget, observer: Callable[[LlmCall], None]) -> StructuredLlm:
         return LlmClient(create_chat_model(self.settings, model), budget, model_name=model, observer=observer)
-
-
-def create_checkpointer() -> BaseCheckpointSaver:
-    """In-memory checkpoints that may contain only the workflow's own state types."""
-    return InMemorySaver(serde=JsonPlusSerializer(allowed_msgpack_modules=CHECKPOINT_TYPES))
 
 
 def _config(run_id: UUID) -> dict:

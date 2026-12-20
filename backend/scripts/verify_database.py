@@ -11,7 +11,7 @@ Checks, as analytics_reader (the role AI agents will use):
 - raw tables and run history are NOT readable
 - writing, creating tables, and switching off read-only are all refused
 Checks, as app_writer:
-- run history can be written (inside a transaction that is rolled back)
+- run history and workflow checkpoints can be written (inside a transaction that is rolled back)
 - company data is NOT readable
 
 Prints one line per check. Exit code 0 only if every check passes.
@@ -131,6 +131,16 @@ def check_writer() -> None:
             report(True, "write run, step and event (rolled back)")
         except psycopg.Error as exc:
             report(False, "write run history", str(exc).splitlines()[0])
+        finally:
+            conn.rollback()
+        try:
+            conn.execute(
+                "INSERT INTO app.checkpoints (thread_id, checkpoint_id, checkpoint) VALUES ('verify', '1', '{}')"
+            )
+            conn.execute("DELETE FROM app.checkpoints WHERE thread_id = 'verify'")
+            report(True, "write and delete workflow checkpoints (rolled back)")
+        except psycopg.Error as exc:
+            report(False, "write workflow checkpoints", str(exc).splitlines()[0])
         finally:
             conn.rollback()
         conn.autocommit = True

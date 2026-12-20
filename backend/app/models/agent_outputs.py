@@ -225,9 +225,22 @@ class InsightReport(_Model):
     )
 
 
+class FindingCheck(_Model):
+    """Our code's check of the numbers in one verified finding (app/agents/number_check.py)."""
+
+    finding: int = Field(ge=0, description="Index in verified_findings.")
+    checked: list[str] = Field(default_factory=list, description="Numbers found in the cited evidence.")
+    found_elsewhere: list[str] = Field(
+        default_factory=list, description="Numbers not in the cited evidence but elsewhere in the same analysis."
+    )
+    unmatched: list[str] = Field(default_factory=list, description="Numbers found nowhere in the analysis.")
+
+
 class InsightOutput(AgentResult):
     agent: Literal[NodeId.INSIGHT] = NodeId.INSIGHT
     payload: InsightReport | None = None
+    # Filled by code after the LLM answered, never by the LLM (not part of InsightReport).
+    finding_checks: list[FindingCheck] = Field(default_factory=list)
 
 
 # -- helpers ----------------------------------------------------------------------------

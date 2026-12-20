@@ -58,7 +58,7 @@ passwords, or URL-encode special characters.
 python scripts/download_olist.py     # 9 CSV files into data/raw, SHA-256 verified (~126 MB)
 python scripts/setup_database.py     # roles + migrations (safe to re-run)
 python scripts/load_olist.py         # COPY all files in one transaction (~15 s locally)
-python scripts/verify_database.py    # 34 checks: row counts, FKs, permissions
+python scripts/verify_database.py    # 35 checks: row counts, FKs, permissions
 ```
 
 `python scripts/check_database_urls.py` checks the shape of the three URLs first
@@ -78,7 +78,7 @@ names, project refs, weak or reused role passwords) without connecting.
    - `APP_DATABASE_URL`: the same URI with the user `app_writer.<project-ref>`
      and another new password.
 3. **Actions > Set up database > Run workflow** (mode `full`). The last step must
-   print `34/34 checks passed`. Mode `verify` runs only the checks.
+   print `35/35 checks passed`. Mode `verify` runs only the checks.
 
 The role passwords are set by the workflow itself: the database roles get the
 passwords written in the URLs. Use the session pooler, not the direct connection:

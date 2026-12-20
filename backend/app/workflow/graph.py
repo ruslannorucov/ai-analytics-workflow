@@ -24,10 +24,11 @@ from langgraph.runtime import Runtime
 
 from app.agents import AGENTS, Agent, AgentContext, WorkflowState
 from app.agents.state import dump
-from app.datasource import DataSourceError
+from app.datasource import DataSourceConnectionError, DataSourceError
 from app.llm import LlmError
 from app.models.agent_outputs import AgentResult, AgentStatus, NextAction
 from app.models.enums import StepStatus
+from app.public_errors import internal_error
 
 from .definition import WORKFLOW, WorkflowDefinition, WorkflowEdge
 from .recorder import RunRecorder
@@ -78,12 +79,10 @@ def _agent_node(agent: Agent, edge: WorkflowEdge | None):
         except GraphBubbleUp:
             raise  # interrupt(): the run pauses here; not an error
         except Exception as exc:
-            if not isinstance(exc, (LlmError, DataSourceError)):
-                logger.exception("Agent %s crashed", node_id)
             result = agent.output_model(
                 status=AgentStatus.FAILED,
                 summary=f"{node_id} failed.",
-                error=_describe(exc),
+                error=public_error(node_id, exc),
                 next_action=NextAction.STOP,
             )
             update = {node_id: result}
@@ -108,9 +107,16 @@ def _router(node_id: str, edge: WorkflowEdge | None):
     return route
 
 
-def _describe(exc: Exception) -> str:
+def public_error(node_id: str, exc: Exception) -> str:
+    """The error of a failed agent as users see it (see app/public_errors.py).
+
+    LLM layer errors and query errors are written for users; a lost database
+    connection or an unexpected crash is logged with a reference instead.
+    """
+    if isinstance(exc, DataSourceConnectionError):
+        return internal_error(logger, "The analytics database is not reachable", exc,
+                              log_message=f"Agent {node_id}: analytics database not reachable")
     if isinstance(exc, (LlmError, DataSourceError)):
-        text = str(exc)
-    else:
-        text = f"Unexpected error ({type(exc).__name__}): {exc}"
-    return " ".join(text.split())[:500]
+        return " ".join(str(exc).split())[:500]
+    return internal_error(logger, "The agent stopped because of an internal error", exc,
+                          log_message=f"Agent {node_id} crashed")

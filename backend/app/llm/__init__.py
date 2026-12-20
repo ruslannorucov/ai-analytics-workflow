@@ -13,6 +13,7 @@ from .budget import TokenBudget, TokenUsage
 from .client import LlmCall, LlmClient, StructuredLlm
 from .errors import BudgetExceededError, LlmCallError, LlmError, LlmOutputError
 from .factory import SUPPORTED_PROVIDERS, create_chat_model
+from .pricing import ModelPrice, price_table
 
 __all__ = [
     "SUPPORTED_PROVIDERS",
@@ -22,8 +23,10 @@ __all__ = [
     "LlmClient",
     "LlmError",
     "LlmOutputError",
+    "ModelPrice",
     "StructuredLlm",
     "TokenBudget",
     "TokenUsage",
     "create_chat_model",
+    "price_table",
 ]

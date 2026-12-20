@@ -1,7 +1,13 @@
 import { reportPdfUrl } from '../api/client';
-import { activeNodeId, analysisResult, insightReport, isFinished, keyMetrics } from '../state/runState';
+import { activeNodeId, analysisResult, findingCheck, insightReport, isFinished, keyMetrics } from '../state/runState';
 import { formatDuration, formatMetric, formatNumber, humanize } from './format';
 import { CheckIcon, DownloadIcon, FlaskIcon } from './icons';
+
+/** What our code found when it checked the numbers of a finding against the analysis. */
+function numbersNote(check) {
+  if (check.found_elsewhere?.length > 0) return ' · Numbers found in the analysis';
+  return check.checked.length > 0 ? ' · Numbers match the evidence' : '';
+}
 
 /** The Report tab: the Insight Agent's full report, with the numbers behind it. */
 export default function ReportTab({ state }) {
@@ -73,12 +79,21 @@ export default function ReportTab({ state }) {
           <CheckIcon size={15} /> Verified findings
         </h3>
         {report.verified_findings.length === 0 && <p className="muted">No finding could be verified with the data.</p>}
-        {report.verified_findings.map((finding) => (
-          <div className="finding" key={finding.statement}>
-            <p>{finding.statement}</p>
-            <p className="evidence">Based on: {finding.evidence.join(', ')}</p>
-          </div>
-        ))}
+        {report.verified_findings.map((finding, index) => {
+          const check = findingCheck(state, index);
+          return (
+            <div className="finding" key={finding.statement}>
+              <p>{finding.statement}</p>
+              <p className="evidence">
+                Based on: {finding.evidence.join(', ')}
+                {check?.unmatched.length === 0 && numbersNote(check)}
+              </p>
+              {check?.unmatched.length > 0 && (
+                <p className="evidence tone-text-wait">Not found in the analysis results: {check.unmatched.join(', ')}</p>
+              )}
+            </div>
+          );
+        })}
       </section>
 
       {report.hypotheses.length > 0 && (

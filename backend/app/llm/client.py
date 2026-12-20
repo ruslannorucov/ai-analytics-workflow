@@ -10,6 +10,8 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from pydantic import BaseModel
 
+from app.public_errors import internal_error
+
 from .budget import TokenBudget, TokenUsage
 from .errors import LlmCallError, LlmOutputError
 
@@ -70,7 +72,7 @@ class LlmClient:
             try:
                 answer = runnable.invoke(messages)
             except Exception as exc:  # provider SDKs raise many types; the run needs one
-                raise LlmCallError(_describe_provider_error(self.model_name, exc)) from exc
+                raise LlmCallError(_describe_provider_error(self.model_name, node, exc)) from exc
             raw: AIMessage = answer["raw"]
             usage = TokenUsage.from_metadata(raw.usage_metadata)
             self.budget.record(node, usage)
@@ -89,7 +91,12 @@ class LlmClient:
                     "Answer again with valid JSON for the same schema."
                 ),
             ]
-        raise LlmOutputError(f"The model's answer did not match {schema.__name__}: {_short(error)}")
+        logger.error("%s gave no valid %s for %s after %d attempts: %s",
+                     self.model_name, schema.__name__, node, self.max_attempts, _short(error))
+        raise LlmOutputError(
+            f"{self.model_name} did not answer in the required format ({schema.__name__}) "
+            f"after {self.max_attempts} attempts. Try again or use another model."
+        )
 
     def usage_for(self, node: str) -> TokenUsage:
         return self.budget.usage_for(node)
@@ -102,15 +109,16 @@ class LlmClient:
             self._observer(call)
 
 
-def _describe_provider_error(model: str, exc: Exception) -> str:
+def _describe_provider_error(model: str, node: str, exc: Exception) -> str:
     """A short message for the UI; the full provider error stays in the server log."""
     text = str(exc)
     if "RESOURCE_EXHAUSTED" in text or " 429" in f" {text}":
+        logger.warning("%s quota or rate limit for %s: %s", model, node, _short(exc))
         return f"{model}: the provider's quota or rate limit is reached (429). Try again later or use another model."
     if "UNAVAILABLE" in text or " 503" in f" {text}":
+        logger.warning("%s overloaded for %s: %s", model, node, _short(exc))
         return f"{model}: the provider is overloaded (503). Try again in a few minutes."
-    first_line = (text.strip().splitlines() or [type(exc).__name__])[0][:300]
-    return f"{model} call failed: {first_line}"
+    return internal_error(logger, f"The {model} call failed", exc, log_message=f"{model} call for {node} failed")
 
 
 def _ms(started: float) -> int:
