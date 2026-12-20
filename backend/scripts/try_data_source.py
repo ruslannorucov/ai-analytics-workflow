@@ -16,6 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.config import ConfigError, get_settings  # noqa: E402
+from app.datasets import DatasetError  # noqa: E402
 from app.datasource import DataSourceError, QueryRejectedError, create_data_source  # noqa: E402
 
 DELIVERY_QUERY = """
@@ -43,8 +44,8 @@ REFUSED_QUERIES = [
 def main() -> int:
     logging.getLogger("app").setLevel(logging.ERROR)  # the demo prints its own results
     try:
-        source = create_data_source(get_settings().data_source)
-    except (ConfigError, DataSourceError) as exc:
+        source = create_data_source(get_settings().data_source_settings("ecommerce"))  # the Olist examples below
+    except (ConfigError, DataSourceError, DatasetError) as exc:
         print(f"[FAIL] {exc}")
         return 1
 

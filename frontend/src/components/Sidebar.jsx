@@ -1,13 +1,18 @@
 import { useState } from 'react';
 
 import { relativeDay, statusInfo } from './format';
-import { CloseIcon, DatabaseIcon, LogoIcon, PlusIcon, TrashIcon } from './icons';
+import { CheckIcon, CloseIcon, DatabaseIcon, LogoIcon, PlusIcon, TrashIcon } from './icons';
 import StatusPill from './StatusPill';
 
 const WORKING = new Set(['pending', 'running', 'awaiting_approval']);
 
-/** Left column: new question, the run history (each opens and replays a past run) and the data sources. */
-export default function Sidebar({ runs, activeRunId, health, open, onClose, onSelect, onNew, onDelete }) {
+/**
+ * Left column: new question, the run history (each opens and replays a past run) and the
+ * data sources. Picking a data source chooses the dataset new questions are asked about.
+ */
+export default function Sidebar({
+  runs, activeRunId, health, datasets, dataset, onPickDataset, open, onClose, onSelect, onNew, onDelete,
+}) {
   const [confirmId, setConfirmId] = useState(null); // the run whose "Delete?" question is open
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState(null);
@@ -37,7 +42,7 @@ export default function Sidebar({ runs, activeRunId, health, open, onClose, onSe
     if (groups.at(-1)?.day !== day) groups.push({ day, runs: [] });
     groups.at(-1).runs.push(run);
   }
-  const analytics = health?.checks?.analytics_database;
+  const datasetName = Object.fromEntries(datasets.map((d) => [d.id, d.name]));
 
   return (
     <aside className={`side ${open ? 'is-open' : ''}`} aria-label="Run history">
@@ -72,7 +77,10 @@ export default function Sidebar({ runs, activeRunId, health, open, onClose, onSe
                   title={run.question}
                 >
                   <span className="hist-q">{run.question}</span>
-                  <StatusPill status={run.status} label={historyLabel(run.status)} />
+                  <span className="hist-meta">
+                    <StatusPill status={run.status} label={historyLabel(run.status)} />
+                    {datasets.length > 1 && <span className="hist-ds">{datasetName[run.dataset] ?? run.dataset}</span>}
+                  </span>
                 </button>
                 {confirmId === run.id ? (
                   <div className="hist-confirm" role="group" aria-label="Delete this run?">
@@ -114,15 +122,33 @@ export default function Sidebar({ runs, activeRunId, health, open, onClose, onSe
       </nav>
 
       <div className="side-sources">
-        <div className="label">Data sources</div>
-        <div className="source">
-          <span className="mini-tile" aria-hidden="true">
-            <DatabaseIcon size={14} />
-          </span>
-          <span className="source-name">
-            Olist e-commerce
-            <SourceState check={analytics} checked={Boolean(health)} />
-          </span>
+        <div className="label" id="sources-label">
+          Data sources
+        </div>
+        <div className="source-list" role="radiogroup" aria-labelledby="sources-label">
+          {datasets.map((item) => {
+            const selected = item.id === dataset?.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                className={`source source-pick ${selected ? 'is-selected' : ''}`}
+                onClick={() => onPickDataset(item.id)}
+                title={item.description}
+              >
+                <span className="mini-tile" aria-hidden="true">
+                  <DatabaseIcon size={14} />
+                </span>
+                <span className="source-name">
+                  {item.name}
+                  <SourceState check={health?.checks?.[`dataset_${item.id}`]} checked={Boolean(health)} />
+                </span>
+                {selected && <CheckIcon size={16} className="source-check" aria-hidden="true" />}
+              </button>
+            );
+          })}
         </div>
         <div className="source is-soon">
           <span className="mini-tile is-muted" aria-hidden="true">

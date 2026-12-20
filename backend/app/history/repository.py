@@ -34,7 +34,7 @@ logger = logging.getLogger(__name__)
 
 JsonInput = dict[str, Any] | BaseModel | None
 
-_RUN_COLUMNS = """id, question, model, status, created_at, started_at, finished_at, duration_ms,
+_RUN_COLUMNS = """id, question, model, dataset, status, created_at, started_at, finished_at, duration_ms,
     prompt_tokens, completion_tokens, total_tokens, cost_estimate_usd, final_result, error"""
 _STEP_COLUMNS = """id, run_id, node_id, attempt, status, started_at, finished_at, duration_ms,
     prompt_tokens, completion_tokens, input, output, error"""
@@ -83,14 +83,15 @@ class RunRepository:
 
     # -- runs ----------------------------------------------------------------------
 
-    def create_run(self, question: str, model: str) -> Run:
+    def create_run(self, question: str, model: str, dataset: str = "ecommerce") -> Run:
         with self._transaction() as conn:
             row = conn.execute(
-                text(f"INSERT INTO app.runs (question, model) VALUES (:question, :model) RETURNING {_RUN_COLUMNS}"),
-                {"question": question, "model": model},
+                text("INSERT INTO app.runs (question, model, dataset) VALUES (:question, :model, :dataset) "
+                     f"RETURNING {_RUN_COLUMNS}"),
+                {"question": question, "model": model, "dataset": dataset},
             ).one()
         run = Run.model_validate(row)
-        logger.info("Run %s created (model %s)", run.id, run.model)
+        logger.info("Run %s created (model %s, dataset %s)", run.id, run.model, run.dataset)
         return run
 
     def get_run(self, run_id: UUID) -> Run | None:

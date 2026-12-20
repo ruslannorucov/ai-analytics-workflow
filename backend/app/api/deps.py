@@ -11,7 +11,7 @@ from typing import Annotated
 from fastapi import Depends, Header, HTTPException, Request, status
 
 from app.config import Settings
-from app.datasource import DataSource
+from app.datasets import DatasetCatalog
 from app.history import RunRepository
 from app.workflow.executor import RunExecutor
 
@@ -20,8 +20,8 @@ def get_settings_dep(request: Request) -> Settings:
     return request.app.state.settings
 
 
-def get_data_source(request: Request) -> DataSource:
-    return request.app.state.data_source
+def get_datasets(request: Request) -> DatasetCatalog:
+    return request.app.state.datasets
 
 
 def get_run_repository(request: Request) -> RunRepository:
@@ -33,7 +33,7 @@ def get_run_executor(request: Request) -> RunExecutor:
 
 
 SettingsDep = Annotated[Settings, Depends(get_settings_dep)]
-DataSourceDep = Annotated[DataSource, Depends(get_data_source)]
+DatasetsDep = Annotated[DatasetCatalog, Depends(get_datasets)]
 RunRepositoryDep = Annotated[RunRepository, Depends(get_run_repository)]
 RunExecutorDep = Annotated[RunExecutor, Depends(get_run_executor)]
 

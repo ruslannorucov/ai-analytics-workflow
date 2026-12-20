@@ -73,6 +73,7 @@ class ApprovalDecision(BaseModel):
 class WorkflowState(TypedDict, total=False):
     # input
     question: str
+    dataset: str  # id of the dataset template; ctx.dataset holds the template itself
     # agent results, one key per workflow node (NodeId values)
     orchestrator: OrchestratorOutput
     sql_analysis: SqlAnalysisOutput

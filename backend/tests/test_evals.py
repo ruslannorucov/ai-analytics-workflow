@@ -2,7 +2,6 @@
 
 import pytest
 from fakes import FakeLlm
-from test_workflow import data_source  # noqa: F401  (a fixture)
 
 from app.agents.orchestrator import OrchestratorDecision
 from app.agents.state import SqlProposal
@@ -29,19 +28,19 @@ def _report(count_text: str) -> InsightReport:
 
 
 @pytest.fixture
-def evaluate(db_settings, data_source, repository):  # noqa: F811
+def evaluate(db_settings, datasets, repository):
     def run(case: EvalCase, answers: dict):
         llm = FakeLlm(answers)
-        runner = WorkflowRunner(db_settings, data_source, repository, llm_factory=lambda *args: llm)
-        return run_case(case, runner, repository, data_source)
+        runner = WorkflowRunner(db_settings, datasets, repository, llm_factory=lambda *args: llm)
+        return run_case(case, runner, repository)
     return run
 
 
-def test_cases_are_valid_and_every_reference_query_runs(data_source):  # noqa: F811
+def test_cases_are_valid_and_every_reference_query_runs(datasets):
     assert 20 <= len(CASES) <= 30
     assert {case.expect for case in CASES} == {"answer", "refuse"}
     for case in CASES:
-        numbers, texts = reference_values(case, data_source)  # passes the SQL guard, returns one row
+        numbers, texts = reference_values(case, datasets.data_source(case.dataset))  # passes the SQL guard, returns one row
         if case.reference_sql:
             assert numbers, f"{case.id}: the reference row has no number"
 

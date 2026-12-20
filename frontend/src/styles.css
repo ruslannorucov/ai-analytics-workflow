@@ -496,6 +496,19 @@ body.is-resizing {
 .hist-row {
   position: relative;
 }
+.hist-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.hist-ds {
+  font-size: 12px;
+  color: var(--mu);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .hist-row .hist {
   padding-right: 40px; /* room for the delete button */
 }
@@ -599,6 +612,37 @@ body.is-resizing {
 .source.is-soon {
   color: var(--mu);
 }
+.source-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 -8px; /* the buttons' padding lines their icons up with the rest */
+}
+.source-pick {
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.source-pick:hover {
+  background: var(--sf2);
+}
+.source-pick.is-selected {
+  background: var(--ics);
+}
+.source-pick:focus-visible {
+  outline: 2px solid var(--pr);
+  outline-offset: 1px;
+}
+.source-check {
+  color: var(--pr);
+  flex: 0 0 auto;
+}
 
 /* small square icon used in the sidebar and the chat status line */
 .mini-tile {
@@ -693,6 +737,14 @@ body.is-resizing {
   margin: 0;
   font-size: 26px;
   line-height: 1.25;
+}
+.welcome-dataset {
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--sf2);
+  font-size: 14px;
+  line-height: 1.5;
 }
 .welcome-icon {
   width: 52px;

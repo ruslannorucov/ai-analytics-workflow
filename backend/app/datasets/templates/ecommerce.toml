@@ -1,0 +1,136 @@
+# Dataset template: the business knowledge the agents get about the Olist e-commerce data.
+# Format: see app/datasets/model.py. Every SQL text here is run by tests/test_datasets.py.
+
+id = "ecommerce"
+name = "Olist e-commerce"
+description = "Public Brazilian marketplace data (Olist), 2016-2018: orders, deliveries, payments, reviews, products and sellers."
+domain = "e-commerce"
+schema = "analytics"
+currency = "BRL"
+
+instructions = [
+    "For delivery analysis use order_delivery and filter order_status = 'delivered' AND order_delivered_customer_date IS NOT NULL.",
+    "A delivery is late when it arrived after the estimated delivery date (is_late). Late rate = share of delivered orders that were late.",
+    "Item sales = sum(price) of order_items, without freight. Freight is freight_value.",
+    "One order can have several payments and several items: aggregate per order before averaging per order.",
+    "Group trends by purchase_month (order_delivery) or date_trunc('month', order_purchase_timestamp) (orders).",
+    "Timestamps are Brazil local time.",
+]
+
+sample_questions = [
+    "Analyze why customer delivery delays increased during the last three months.",
+    "Which product categories have the lowest review scores, and is it related to late delivery?",
+    "How did monthly revenue develop in 2018 compared with 2017?",
+]
+
+[coverage]
+view = "orders"
+column = "order_purchase_timestamp"
+
+[[metrics]]
+name = "orders"
+description = "Number of orders placed."
+view = "orders"
+expression = "count(*)"
+synonyms = ["order count", "sifariş"]
+
+[[metrics]]
+name = "late_rate_pct"
+description = "Share of delivered orders that arrived after the estimated delivery date."
+view = "order_delivery"
+expression = "round(100.0 * avg(is_late::int), 2)"
+filter = "order_status = 'delivered' AND order_delivered_customer_date IS NOT NULL"
+unit = "%"
+synonyms = ["late delivery rate", "delay rate", "gecikmə faizi"]
+
+[[metrics]]
+name = "avg_delivery_days"
+description = "Average days from purchase to delivery, for delivered orders."
+view = "order_delivery"
+expression = "round(avg(delivery_days), 2)"
+filter = "order_status = 'delivered' AND order_delivered_customer_date IS NOT NULL"
+unit = "days"
+synonyms = ["delivery time", "lead time"]
+
+[[metrics]]
+name = "item_sales"
+description = "Sum of item prices, without freight."
+view = "order_items"
+expression = "sum(price)"
+unit = "BRL"
+synonyms = ["revenue", "sales", "GMV"]
+
+[[metrics]]
+name = "avg_review_score"
+description = "Average customer review score, 1 to 5."
+view = "order_reviews"
+expression = "round(avg(review_score), 2)"
+synonyms = ["rating", "satisfaction", "review score"]
+
+[[dimensions]]
+name = "purchase_month"
+view = "order_delivery"
+column = "purchase_month"
+description = "Month of the purchase (first day of the month)."
+
+[[dimensions]]
+name = "customer_state"
+view = "order_delivery"
+column = "customer_state"
+description = "Two-letter Brazilian state of the customer, e.g. SP, RJ."
+synonyms = ["state", "region"]
+
+[[dimensions]]
+name = "category"
+view = "products"
+column = "category"
+description = "Product category in English."
+synonyms = ["product category"]
+
+[[dimensions]]
+name = "payment_type"
+view = "order_payments"
+column = "payment_type"
+description = "Payment method."
+values = ["credit_card", "boleto", "voucher", "debit_card"]
+
+[[relationships]]
+from_view = "order_items"
+from_column = "order_id"
+to_view = "orders"
+to_column = "order_id"
+cardinality = "many_to_one"
+
+[[relationships]]
+from_view = "order_items"
+from_column = "product_id"
+to_view = "products"
+to_column = "product_id"
+cardinality = "many_to_one"
+
+[[relationships]]
+from_view = "order_reviews"
+from_column = "order_id"
+to_view = "order_delivery"
+to_column = "order_id"
+cardinality = "many_to_one"
+description = "a few orders have more than one review"
+
+[[relationships]]
+from_view = "order_payments"
+from_column = "order_id"
+to_view = "orders"
+to_column = "order_id"
+cardinality = "many_to_one"
+
+[[verified_queries]]
+question = "Monthly late delivery rate with the number of delivered orders"
+sql = """
+SELECT purchase_month,
+       count(*) AS delivered_orders,
+       round(100.0 * avg(is_late::int), 2) AS late_rate_pct
+FROM analytics.order_delivery
+WHERE order_status = 'delivered' AND order_delivered_customer_date IS NOT NULL
+GROUP BY purchase_month
+ORDER BY purchase_month
+"""

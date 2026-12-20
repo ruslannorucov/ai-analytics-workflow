@@ -58,7 +58,10 @@ async function request(path, options = {}) {
 export const getWorkflow = () => request('/workflow');
 export const listRuns = (limit = 30) => request(`/runs?limit=${limit}`);
 export const getRun = (runId) => request(`/runs/${runId}`);
-export const createRun = (question) => request('/runs', { method: 'POST', body: JSON.stringify({ question }) });
+/** The datasets a question can be asked about: { default, items: [{ id, name, description, sample_questions, ... }] }. */
+export const listDatasets = () => request('/datasets');
+export const createRun = (question, dataset) =>
+  request('/runs', { method: 'POST', body: JSON.stringify(dataset ? { question, dataset } : { question }) });
 export const sendApproval = (runId, approved, feedback) =>
   request(`/runs/${runId}/approval`, {
     method: 'POST',

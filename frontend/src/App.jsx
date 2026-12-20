@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { createRun, deleteRun, getAccessCode, getHealth, getWorkflow, listRuns, setAccessCode } from './api/client';
+import {
+  createRun,
+  deleteRun,
+  getAccessCode,
+  getHealth,
+  getWorkflow,
+  listDatasets,
+  listRuns,
+  setAccessCode,
+} from './api/client';
 import { useRunStream } from './api/useRunStream';
 import Composer from './components/Composer';
 import Conversation from './components/Conversation';
@@ -8,6 +17,7 @@ import DetailPanel from './components/DetailPanel';
 import Header from './components/Header';
 import Sidebar from './components/Sidebar';
 import { buildRunState, isFinished } from './state/runState';
+import { useDataset } from './state/useDataset';
 import { useReplay } from './state/useReplay';
 import { CHAT_MIN_WIDTH, usePanelWidth } from './state/usePanelWidth';
 import { useTheme } from './state/useTheme';
@@ -19,6 +29,8 @@ export default function App() {
   const [theme, setTheme] = useTheme();
   const [workflow, setWorkflow] = useState(null);
   const [health, setHealth] = useState(null);
+  const [datasets, setDatasets] = useState(null); // { default, items } from GET /datasets
+  const [dataset, selectDataset] = useDataset(datasets); // the dataset new questions go to
   const [runs, setRuns] = useState([]);
   const [runId, setRunId] = useState(runIdFromHash);
   const [draft, setDraft] = useState('');
@@ -45,6 +57,7 @@ export default function App() {
   useEffect(() => {
     getWorkflow().then(setWorkflow).catch((err) => setLoadError(err.message));
     getHealth().then(setHealth).catch(() => setHealth(null));
+    listDatasets().then(setDatasets).catch((err) => setLoadError(err.message));
     refreshRuns();
   }, [refreshRuns]);
 
@@ -53,6 +66,12 @@ export default function App() {
   const events = replay.replaying ? stream.events.slice(0, replay.visibleCount) : stream.events;
   const state = useMemo(() => buildRunState(stream.run, events), [stream.run, events]);
   const finished = isFinished(state);
+
+  // An opened run brings its dataset along, so a follow-up question asks about the same data.
+  const runDataset = stream.run?.id === runId ? stream.run?.dataset : null;
+  useEffect(() => {
+    if (runDataset) selectDataset(runDataset);
+  }, [runDataset, selectDataset]);
 
   // Keep the history list in step with the open run's status.
   useEffect(() => {
@@ -91,7 +110,7 @@ export default function App() {
     setSending(true);
     setSendError(null);
     try {
-      const run = await createRun(question);
+      const run = await createRun(question, dataset?.id);
       setDraft('');
       openRun(run.id);
       if (window.matchMedia(DESKTOP).matches) setPanelOpen(true); // watch the agents work
@@ -112,7 +131,7 @@ export default function App() {
     } finally {
       setSending(false);
     }
-  }, [draft, sending, openRun, refreshRuns]);
+  }, [draft, sending, dataset, openRun, refreshRuns]);
 
   // The access code is saved in this browser, then the question is sent again.
   const unlock = useCallback(
@@ -140,6 +159,16 @@ export default function App() {
     [runId, newQuestion, refreshRuns],
   );
 
+  // Picking another dataset while a run is open starts a new question about it.
+  const pickDataset = useCallback(
+    (id) => {
+      if (runId && id !== dataset?.id) openRun(null);
+      selectDataset(id);
+      setSideOpen(false);
+    },
+    [runId, dataset, openRun, selectDataset],
+  );
+
   const showPanel = useCallback((name) => {
     setTab(name);
     setPanelOpen(true);
@@ -159,6 +188,9 @@ export default function App() {
         runs={runs}
         activeRunId={runId}
         health={health}
+        datasets={datasets?.items ?? []}
+        dataset={dataset}
+        onPickDataset={pickDataset}
         open={sideOpen}
         onClose={() => setSideOpen(false)}
         onSelect={openRun}
@@ -184,6 +216,7 @@ export default function App() {
           stream={stream}
           replaying={replay.replaying}
           loadError={loadError}
+          dataset={dataset}
           onShowPanel={showPanel}
           onReplay={() => {
             setTab(null); // automatic tabs: Workflow during the replay, Report at its end
@@ -200,6 +233,7 @@ export default function App() {
           error={sendError}
           needsCode={needsCode}
           onUnlock={unlock}
+          dataset={dataset}
         />
       </main>
 

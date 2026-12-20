@@ -28,7 +28,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.config import ConfigError, get_settings  # noqa: E402
-from app.datasource import create_data_source  # noqa: E402
+from app.datasets import DatasetCatalog  # noqa: E402
 from app.history import RunRepository  # noqa: E402
 from app.logging_config import configure_logging  # noqa: E402
 from app.workflow.runner import WorkflowRunner  # noqa: E402
@@ -74,9 +74,9 @@ def main() -> int:
     if args.limit:
         cases = cases[: args.limit]
 
-    data_source = create_data_source(settings.data_source)
+    datasets = DatasetCatalog.from_settings(settings)
     repository = RunRepository(settings.app_database_url.get_secret_value())
-    runner = WorkflowRunner(settings, data_source, repository)
+    runner = WorkflowRunner(settings, datasets, repository)
     results = list(previous)
     print(f"Running {len(cases)} case(s) with {model}" + (f" ({len(previous)} kept)" if previous else ""))
     try:
@@ -85,7 +85,7 @@ def main() -> int:
                 time.sleep(args.delay)
             started = time.monotonic()
             try:
-                result = run_case(case, runner, repository, data_source, model=model,
+                result = run_case(case, runner, repository, model=model,
                                   hide=not args.keep_in_history)
             except Exception as exc:  # one broken case must not stop the others
                 logging.getLogger("evals").exception("Case %s crashed", case.id)
@@ -97,7 +97,7 @@ def main() -> int:
                   + (f": {'; '.join(result.problems)}" if result.problems else ""))
     finally:
         repository.close()
-        data_source.close()
+        datasets.close()
 
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     stamp = dt.datetime.now(dt.UTC).strftime("%Y%m%d-%H%M%S")

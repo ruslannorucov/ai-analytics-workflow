@@ -22,6 +22,7 @@ class Run(_Record):
     id: UUID
     question: str
     model: str
+    dataset: str  # id of the dataset template the run analysed
     status: RunStatus
     created_at: dt.datetime
     started_at: dt.datetime | None

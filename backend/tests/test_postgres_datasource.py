@@ -28,7 +28,7 @@ EXPECTED_VIEWS = {
 @pytest.fixture(scope="module")
 def settings() -> DataSourceSettings:
     try:
-        return load_settings().data_source
+        return load_settings().data_source_settings("ecommerce")  # the Olist views these tests name
     except ConfigError:
         pytest.skip("database URLs are not configured")
 

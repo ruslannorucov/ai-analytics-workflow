@@ -3,6 +3,8 @@
 import pytest
 
 from app.config import ConfigError, load_settings
+from app.datasets import DatasetCatalog, load_templates
+from app.datasource import DataSourceConnectionError, create_data_source
 from app.history import RunHistoryUnavailableError, RunRepository
 
 
@@ -10,7 +12,8 @@ from app.history import RunHistoryUnavailableError, RunRepository
 def db_settings():
     """Settings from the environment or backend/.env; skips the test when not configured."""
     try:
-        return load_settings()
+        # The workflow tests use Olist SQL, so their runs analyse the e-commerce dataset by default.
+        return load_settings(default_dataset="ecommerce")
     except ConfigError:
         pytest.skip("database URLs are not configured")
 
@@ -24,3 +27,27 @@ def repository(db_settings):
         pytest.skip(f"run history database not reachable: {exc}")
     yield repo
     repo.close()
+
+
+@pytest.fixture(scope="session")
+def data_source(db_settings):
+    """The read-only Data Source of the e-commerce (Olist) dataset."""
+    source = create_data_source(db_settings.data_source)
+    try:
+        source.get_schema()
+    except DataSourceConnectionError as exc:
+        pytest.skip(f"analytics database not reachable: {exc}")
+    yield source
+    source.close()
+
+
+@pytest.fixture(scope="session")
+def datasets(db_settings, data_source):
+    """Every bundled dataset; e-commerce (the default) shares the data_source fixture."""
+    catalog = DatasetCatalog(
+        load_templates(),
+        lambda t: data_source if t.id == "ecommerce" else create_data_source(db_settings.data_source_settings(t)),
+        default="ecommerce",
+    )
+    yield catalog
+    catalog.close()

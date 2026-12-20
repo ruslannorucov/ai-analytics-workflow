@@ -14,7 +14,7 @@ from fakes import TOKENS_PER_CALL, FakeLlm
 from app.agents import ApprovalDecision
 from app.agents.orchestrator import OrchestratorDecision
 from app.agents.state import SqlProposal
-from app.datasource import DataSourceConnectionError, create_data_source
+from app.datasource import DataSourceConnectionError
 from app.models.agent_outputs import InsightReport
 from app.models.enums import RunStatus, StepStatus
 from app.workflow.runner import RunNotResumableError, WorkflowRunner
@@ -69,23 +69,12 @@ REPORT = InsightReport(
 )
 
 
-@pytest.fixture(scope="module")
-def data_source(db_settings):
-    source = create_data_source(db_settings.data_source)
-    try:
-        source.get_schema()
-    except DataSourceConnectionError as exc:
-        pytest.skip(f"analytics database not reachable: {exc}")
-    yield source
-    source.close()
-
-
 @pytest.fixture
-def make_runner(db_settings, data_source, repository):
+def make_runner(db_settings, datasets, repository):
     def make(answers: dict[str, list], **overrides) -> tuple[WorkflowRunner, FakeLlm]:
         llm = FakeLlm(answers)
         settings = db_settings.model_copy(update=overrides)
-        runner = WorkflowRunner(settings, data_source, repository, llm_factory=lambda model, budget, observer: llm)
+        runner = WorkflowRunner(settings, datasets, repository, llm_factory=lambda model, budget, observer: llm)
         return runner, llm
 
     return make

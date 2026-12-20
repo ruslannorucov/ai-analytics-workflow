@@ -19,6 +19,7 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from app.datasource import DataSourceSettings
 
 if TYPE_CHECKING:
+    from app.datasets import DatasetTemplate
     from app.llm.pricing import ModelPrice
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -42,8 +43,9 @@ class Settings(BaseSettings):
     # -- databases --
     analytics_database_url: SecretStr = Field(description="Read-only role used by the agents.")
     app_database_url: SecretStr = Field(description="Writer role for run history (schema app).")
-    analytics_schema: str = "analytics"
-    analytics_allowed_tables: CommaSeparated = []
+    # -- datasets (app/datasets/templates/<id>.toml): each one is a schema of the analytics database --
+    datasets: CommaSeparated = []  # the datasets this server offers, in this order; empty = every template
+    default_dataset: str = "restaurant"  # the dataset of a run that does not name one
 
     # -- SQL safety --
     sql_max_rows: PositiveInt = 1000
@@ -79,7 +81,7 @@ class Settings(BaseSettings):
     # code (header X-Access-Code). Reading and replaying runs stays open to everyone.
     demo_access_code: SecretStr | None = None
 
-    @field_validator("analytics_allowed_tables", "llm_allowed_models", mode="before")
+    @field_validator("datasets", "llm_allowed_models", mode="before")
     @classmethod
     def _split_commas(cls, value):
         if isinstance(value, str):
@@ -114,16 +116,21 @@ class Settings(BaseSettings):
 
         return price_table(self.llm_prices).get(model)
 
+    def data_source_settings(self, dataset: "DatasetTemplate | str") -> DataSourceSettings:
+        """Settings for the Data Source of one dataset (a template or its id): the read-only role,
+        the dataset's schema and views."""
+        from app.datasets.catalog import data_source_settings_for, load_templates
+
+        template = load_templates(enabled=[dataset])[0] if isinstance(dataset, str) else dataset
+        return data_source_settings_for(
+            template, self.analytics_database_url.get_secret_value(),
+            max_rows=self.sql_max_rows, timeout_seconds=self.sql_timeout_seconds,
+        )
+
     @property
     def data_source(self) -> DataSourceSettings:
-        """Settings for the Data Source Layer (the analytics database)."""
-        return DataSourceSettings(
-            url=self.analytics_database_url.get_secret_value(),
-            schema=self.analytics_schema,
-            allowed_tables=self.analytics_allowed_tables or None,
-            max_rows=self.sql_max_rows,
-            timeout_seconds=self.sql_timeout_seconds,
-        )
+        """Settings for the Data Source of the default dataset (DEFAULT_DATASET)."""
+        return self.data_source_settings(self.default_dataset)
 
 
 def load_settings(**overrides) -> Settings:

@@ -12,7 +12,7 @@ import uuid
 import pytest
 from fakes import FakeLlm
 from fastapi.testclient import TestClient
-from test_workflow import PLAN, QUESTION, REPORT, SQL, data_source  # noqa: F401  (data_source is a fixture)
+from test_workflow import PLAN, QUESTION, REPORT, SQL
 
 from app.agents import ApprovalDecision
 from app.api.deps import get_run_executor
@@ -28,7 +28,7 @@ def _answers():
 
 
 @pytest.fixture
-def live(db_settings, data_source, repository):  # noqa: F811
+def live(db_settings, datasets, repository):
     """An API whose runs execute for real in background threads, with a fresh fake LLM per run."""
     settings = db_settings.model_copy(update={"sse_poll_interval_seconds": 0.05})
     llms: list[FakeLlm] = []
@@ -37,7 +37,7 @@ def live(db_settings, data_source, repository):  # noqa: F811
         llms.append(FakeLlm(_answers()))
         return llms[-1]
 
-    runner = WorkflowRunner(settings, data_source, repository, llm_factory=llm_factory)
+    runner = WorkflowRunner(settings, datasets, repository, llm_factory=llm_factory)
     executor = RunExecutor(runner, max_workers=2)
     app = create_app(settings)
     app.dependency_overrides[get_run_executor] = lambda: executor
@@ -170,11 +170,11 @@ def test_only_the_first_of_two_decisions_wins(live):
     (LlmConfigError("GEMINI_API_KEY is not set."), "The run could not start: GEMINI_API_KEY is not set."),
     (RuntimeError("socket at /var/run/x"), "The run could not start because of an internal error (ref "),
 ])
-def test_run_that_cannot_start_fails_visibly(db_settings, data_source, repository, problem, shown):  # noqa: F811
+def test_run_that_cannot_start_fails_visibly(db_settings, datasets, repository, problem, shown):
     def broken_factory(model, budget, observer):
         raise problem
 
-    runner = WorkflowRunner(db_settings, data_source, repository, llm_factory=broken_factory)
+    runner = WorkflowRunner(db_settings, datasets, repository, llm_factory=broken_factory)
     run = repository.create_run(QUESTION, "test-model")
     outcome = runner.start(run.id)
 
@@ -186,7 +186,7 @@ def test_run_that_cannot_start_fails_visibly(db_settings, data_source, repositor
     assert events[-1].payload["status"] == "failed"
 
 
-def test_runs_left_by_a_stopped_server_are_marked_failed(db_settings, data_source, repository):  # noqa: F811
+def test_runs_left_by_a_stopped_server_are_marked_failed(db_settings, datasets, repository):
     paused = repository.create_run(QUESTION, "test-model")
     repository.start_run(paused.id)
     step = repository.start_step(paused.id, NodeId.SQL_ANALYSIS)
@@ -195,7 +195,7 @@ def test_runs_left_by_a_stopped_server_are_marked_failed(db_settings, data_sourc
     queued = repository.create_run(QUESTION, "test-model")
 
     # A new process starts: its runner knows nothing about these runs.
-    runner = WorkflowRunner(db_settings, data_source, repository, llm_factory=lambda *args: FakeLlm())
+    runner = WorkflowRunner(db_settings, datasets, repository, llm_factory=lambda *args: FakeLlm())
     recovered = runner.recover_interrupted_runs()
 
     assert {paused.id, queued.id} <= set(recovered)

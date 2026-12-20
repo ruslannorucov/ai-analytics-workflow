@@ -7,15 +7,9 @@ import ApprovalCard from './ApprovalCard';
 import { formatCost, formatDuration, formatNumber, shortName } from './format';
 import { AlertIcon, ChartIcon, DownloadIcon, ReplayIcon, SparkIcon, nodeIcon } from './icons';
 
-const EXAMPLES = [
-  'Analyze why customer delivery delays increased during the last three months.',
-  'Which product categories have the lowest review scores, and is it related to late delivery?',
-  'How did monthly revenue develop in 2018 compared with 2017?',
-];
-
 /** The middle column: one run told as a conversation, built only from the run's events. */
 export default function Conversation({
-  runId, state, workflow, stream, replaying, loadError, onShowPanel, onReplay, onStopReplay, onSuggest,
+  runId, state, workflow, stream, replaying, loadError, dataset, onShowPanel, onReplay, onStopReplay, onSuggest,
 }) {
   const end = useRef(null);
   const count = state.lastSeq;
@@ -28,7 +22,7 @@ export default function Conversation({
     document.getElementById('question')?.focus();
   };
 
-  if (!runId) return <Welcome onSuggest={suggest} error={loadError} />;
+  if (!runId) return <Welcome dataset={dataset} onSuggest={suggest} error={loadError} />;
 
   const open = openApproval(state);
   const finished = isFinished(state);
@@ -71,7 +65,7 @@ export default function Conversation({
   );
 }
 
-function Welcome({ onSuggest, error }) {
+function Welcome({ dataset, onSuggest, error }) {
   return (
     <div className="chat-scroll">
       <div className="chat-col welcome">
@@ -83,9 +77,14 @@ function Welcome({ onSuggest, error }) {
           Ask a business question in your own words, in any language. Three AI agents plan the analysis, query the
           data and explain the result, and you can watch every step.
         </p>
+        {dataset && (
+          <p className="welcome-dataset">
+            Asking about <strong>{dataset.name}</strong>. {dataset.description}
+          </p>
+        )}
         {error && <Notice tone="bad">{error}</Notice>}
         <div className="chips">
-          {EXAMPLES.map((text) => (
+          {(dataset?.sample_questions ?? []).map((text) => (
             <button type="button" key={text} className="chip" onClick={() => onSuggest(text)}>
               {text}
             </button>

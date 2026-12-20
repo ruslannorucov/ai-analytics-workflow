@@ -12,7 +12,7 @@ import pytest
 from dotenv import dotenv_values
 from fakes import FakeLlm
 from langgraph.checkpoint.postgres import PostgresSaver, base
-from test_workflow import PLAN, QUESTION, REPORT, SQL, data_source  # noqa: F401  (data_source is a fixture)
+from test_workflow import PLAN, QUESTION, REPORT, SQL
 
 from app.agents import ApprovalDecision
 from app.config import BACKEND_DIR
@@ -28,7 +28,7 @@ def _answers():
 
 
 @pytest.fixture
-def start_process(db_settings, data_source, repository):  # noqa: F811
+def start_process(db_settings, datasets, repository):
     """Starts a simulated API process: a runner with its own PostgreSQL checkpointer."""
     checkpointers = []
 
@@ -36,7 +36,7 @@ def start_process(db_settings, data_source, repository):  # noqa: F811
         checkpointer = create_postgres_checkpointer(db_settings.app_database_url.get_secret_value())
         checkpointers.append(checkpointer)
         llm = FakeLlm(answers or _answers())
-        runner = WorkflowRunner(db_settings, data_source, repository, checkpointer=checkpointer,
+        runner = WorkflowRunner(db_settings, datasets, repository, checkpointer=checkpointer,
                                 llm_factory=lambda model, budget, observer: llm)
         return runner, llm
 

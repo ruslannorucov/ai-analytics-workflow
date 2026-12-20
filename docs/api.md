@@ -11,6 +11,7 @@ backend/app/
   logging_config.py  log format and levels
   api/               HTTP layer: routers, request/response schemas, errors
     health.py        GET /health
+    datasets.py      GET /datasets
     workflow.py      GET /workflow
     runs.py          POST /runs, GET /runs, GET /runs/{id}, POST /runs/{id}/approval,
                      GET /runs/{id}/report.pdf
@@ -41,9 +42,10 @@ from the code, where every endpoint can be tried from the browser.
 
 | Method and path | What it does | Status codes |
 |---|---|---|
-| `GET /health` | Checks both databases: a real guarded query as `analytics_reader`, and a read of `app.runs` as `app_writer`. | 200 ok, 503 degraded |
+| `GET /health` | Checks every dataset (`dataset_<id>`: a real guarded query as `analytics_reader` in its schema) and the run history (a read of `app.runs` as `app_writer`). | 200 ok, 503 degraded |
+| `GET /datasets` | The datasets a question can be asked about, with sample questions, and the default. From the templates only. See [datasets.md](datasets.md). | 200 |
 | `GET /workflow` | The workflow graph: nodes (agents), edges (what travels between them), entry node, and human checkpoints inside a node (the SQL review). No states. | 200 |
-| `POST /runs` | Records a new run and starts it in the background. Body: `{"question": "...", "model": null}`. Returns the run with status `pending` and a `Location` header at once. | 201, 422 invalid input, 503 database down |
+| `POST /runs` | Records a new run and starts it in the background. Body: `{"question": "...", "model": null, "dataset": null}` (empty = the default). An unknown model or dataset is a 422. Returns the run with status `pending` and a `Location` header at once. | 201, 422 invalid input, 503 database down |
 | `GET /runs?limit=20&offset=0` | Most recent runs first (limit 1 to 100). | 200 |
 | `GET /runs/{id}` | One run with its steps (`steps` fills as agents run). | 200, 404, 422 not a UUID |
 | `GET /runs/{id}/events` | Live events of the run over SSE, from the start (or after `Last-Event-ID` / `?after=`) to `run_completed`. A finished run is replayed. See [live-events.md](live-events.md). | 200 `text/event-stream`, 404 |
@@ -70,7 +72,7 @@ without showing any secret.
 |---|---|---|
 | `ANALYTICS_DATABASE_URL` | required | Read-only role for the agents (Data Source Layer). |
 | `APP_DATABASE_URL` | required | Writer role for run history (schema `app`). |
-| `ANALYTICS_SCHEMA`, `ANALYTICS_ALLOWED_TABLES` | `analytics`, all | See [data-source-layer.md](data-source-layer.md). |
+| `DATASETS`, `DEFAULT_DATASET` | every template, `restaurant` | Datasets the server offers. See [datasets.md](datasets.md). |
 | `SQL_MAX_ROWS`, `SQL_TIMEOUT_SECONDS` | `1000`, `30` | Query limits. |
 | `SQL_APPROVAL_MODE` | `always` | Human approval of generated SQL (Phase 4). |
 | `SQL_MAX_ATTEMPTS` | `3` | SQL generations per run (guard errors, rejections with feedback, failed queries). |

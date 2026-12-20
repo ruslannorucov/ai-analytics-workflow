@@ -52,7 +52,7 @@ Each query runs in its own transaction:
 ```
 SET TRANSACTION READ ONLY
 set_config('statement_timeout', '<SQL_TIMEOUT_SECONDS>s', true)   -- SET LOCAL
-set_config('search_path', '<ANALYTICS_SCHEMA>', true)
+set_config('search_path', '<the dataset schema>', true)
 <guarded SQL>
 ROLLBACK
 ```
@@ -65,15 +65,16 @@ guard on purpose and shows the role still refuses writes and raw tables.
 ## Configuration
 
 The layer itself reads no environment variables: it receives a `DataSourceSettings`
-object. The application builds it from its settings (`app/config.py`,
-`get_settings().data_source`, Phase 3), so a future version can build it from a
-stored company connection instead.
+object. The application builds one per dataset from its settings and the
+dataset's template (`app/datasets/catalog.py`, `Settings.data_source_settings`,
+see [datasets.md](datasets.md)), so a future version can build it from a stored
+company connection instead.
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `ANALYTICS_DATABASE_URL` | required | URL of the read-only role. The scheme picks the implementation (`postgresql://`). |
-| `ANALYTICS_SCHEMA` | `analytics` | Schema with the approved views. |
-| `ANALYTICS_ALLOWED_TABLES` | all readable views | Optional comma-separated allowlist. |
+| `schema` in the dataset template | - | Schema with the approved views (M1: was `ANALYTICS_SCHEMA`). |
+| `allowed_views` in the dataset template | all readable views | Optional allowlist (M1: was `ANALYTICS_ALLOWED_TABLES`). |
 | `SQL_MAX_ROWS` | `1000` | Most rows one query returns. |
 | `SQL_TIMEOUT_SECONDS` | `30` | Per-query timeout. |
 

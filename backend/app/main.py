@@ -16,14 +16,14 @@ from fastapi import FastAPI
 
 from app import __version__
 from app.config import Settings, get_settings
-from app.datasource import create_data_source
+from app.datasets import DatasetCatalog
 from app.history import RunHistoryError, RunRepository
 from app.logging_config import configure_logging
 from app.workflow.checkpoints import close_checkpointer, create_postgres_checkpointer
 from app.workflow.executor import RunExecutor
 from app.workflow.runner import WorkflowRunner
 
-from .api import events, health, runs, workflow
+from .api import datasets, events, health, runs, workflow
 from .api.errors import register_error_handlers
 from .web import ApiPrefixMiddleware, mount_frontend
 
@@ -41,13 +41,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app_settings = settings or get_settings()
         configure_logging(app_settings.log_level, app_settings.log_format)
         app.state.settings = app_settings
-        app.state.data_source = create_data_source(app_settings.data_source)
+        # One Data Source per dataset template, all read-only (M1: restaurant and e-commerce).
+        app.state.datasets = DatasetCatalog.from_settings(app_settings)
         app.state.run_repository = RunRepository(app_settings.app_database_url.get_secret_value())
         # Paused runs are saved in PostgreSQL, so they survive a restart (M0).
         checkpointer = create_postgres_checkpointer(
             app_settings.app_database_url.get_secret_value(), max_connections=app_settings.max_concurrent_runs + 1
         )
-        runner = WorkflowRunner(app_settings, app.state.data_source, app.state.run_repository,
+        runner = WorkflowRunner(app_settings, app.state.datasets, app.state.run_repository,
                                 checkpointer=checkpointer)
         _recover_interrupted_runs(runner)
         app.state.run_executor = RunExecutor(runner, max_workers=app_settings.max_concurrent_runs)
@@ -57,7 +58,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.run_executor.shutdown()
         close_checkpointer(checkpointer)
         app.state.run_repository.close()
-        app.state.data_source.close()
+        app.state.datasets.close()
         logger.info("API stopped")
 
     app = FastAPI(
@@ -69,6 +70,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     register_error_handlers(app)
     app.include_router(health.router)
     app.include_router(workflow.router)
+    app.include_router(datasets.router)
     app.include_router(runs.router)
     app.include_router(events.router)
     # One address for everything (Phase 7): /api/... reaches the routes above,

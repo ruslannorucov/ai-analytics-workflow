@@ -71,6 +71,7 @@ def _run(status=RunStatus.COMPLETED):
         id=RUN_ID,
         question="Niyə gecikmələr artdı?",
         model="test-model",
+        dataset="ecommerce",
         status=status,
         created_at=NOW,
         started_at=NOW,
