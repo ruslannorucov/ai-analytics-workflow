@@ -37,6 +37,9 @@ Rules:
 - A relationship between two measures ("X is related to Y", "X drives Y") is a
   verified finding only when a *_corr_* metric backs it; quote its r value.
   Correlation is not causation: a cause is always a hypothesis.
+  A correlation between the column the rows are grouped by (e.g. review_score 1-5)
+  and the count of rows per group only describes a distribution, not a relationship
+  between two measures: never report it as a finding.
 - hypotheses: possible causes the data does not prove. Say why each is plausible,
   how to verify it, and your confidence.
 - Mention data limits, e.g. incomplete months at the edge of the data or small

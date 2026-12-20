@@ -54,9 +54,10 @@ Azerbaijani. View names, column names, SQL and metric names stay in English.
      rejected without feedback (run ends as `rejected`).
    - `run_sql`: runs exactly the approved SQL, then `analysis.profile()` computes
      named metrics (`q1_late_rate_pct_latest`, ...) with Pandas, including the
-     Pearson correlation of every pair of numeric columns
-     (`q1_corr_avg_review_score_vs_late_delivery_rate`). A claim that two measures
-     are related is verified only with such a metric.
+     Pearson correlation of every pair of numeric columns when the result has at
+     least 10 rows (`q1_corr_avg_review_score_vs_late_delivery_rate`). A claim that
+     two measures are related is verified only with such a metric; a grouping
+     column against its own row count (a distribution) is never reported as one.
    - At most `SQL_MAX_ATTEMPTS` SQL generations per run.
 4. **Insight** turns the results into an `InsightReport`. Every verified finding
    must cite metric names or query purposes that exist; otherwise the run ends as
