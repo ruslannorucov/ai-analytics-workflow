@@ -62,6 +62,13 @@ Azerbaijani. View names, column names, SQL and metric names stay in English.
 4. **Insight** turns the results into an `InsightReport`. Every verified finding
    must cite metric names or query purposes that exist; otherwise the run ends as
    `needs_review`.
+   - Number check (M0, `app/agents/number_check.py`): every number in a verified
+     finding must be in the evidence it cites, after rounding to the precision it
+     is written with, x100 for shares, or as the difference or percent change of
+     two evidence numbers. Dates, years, whole numbers up to 12 and numbers from
+     the question are skipped; decimal commas and "k/million/min" words are read.
+     The result is `InsightOutput.finding_checks` (shown in the Report tab); a
+     number that is not in the evidence makes the run `needs_review`.
 
 Resuming after `interrupt()` runs the interrupted node again from its first line.
 That is why the LLM call (`write_sql`) and the pause (`review_sql`) are separate

@@ -154,6 +154,7 @@ python -m pytest
 | `test_postgres_datasource.py` | yes | Data Source Layer (Phase 2) |
 | `test_llm.py`, `test_analysis.py`, `test_workflow.py` | see [agents.md](agents.md) | Agents (Phase 4) |
 | `test_live_runs.py` | yes | Background runs, SSE stream (live, replay, reconnect), approval endpoint, double approvals, restart recovery (Phase 5) |
+| `test_number_check.py` | no | Numbers in verified findings against their evidence (M0) |
 | `test_checkpoints.py` | yes | Paused runs in PostgreSQL continue after a restart; migration 006 matches the library (M0) |
 
 Database tests are skipped when the URLs are not configured. Test runs stay in

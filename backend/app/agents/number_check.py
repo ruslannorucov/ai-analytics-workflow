@@ -1,0 +1,208 @@
+"""Check the numbers in verified findings against the evidence they cite.
+
+The Insight Agent (an LLM) writes findings such as
+    "The late delivery rate rose from 6.1% to 9.4% (+54%)."  evidence: [q1_late_rate_pct_latest, ...]
+The metric names are already checked (insight.py). This module checks the
+numbers: every number in a verified finding must come from its own evidence,
+so a model that misreads or invents a number cannot call it "verified".
+
+A number in the text matches when it equals, after rounding to the precision it
+is written with:
+- a value of a cited metric, or a value in the rows of a cited query (or its row count);
+- that value x 100 (a 0.094 share written as 9.4%);
+- the difference or the percent change of two such values ("+3.3 points", "+54%").
+Signs are ignored ("fell by 5%" against a change of -5.0).
+
+Not checked, to avoid false alarms: dates and years (2018-08, 2017), small whole
+numbers up to 12 ("3 months", "top 5 states"), numbers glued to letters (q1,
+3rd) and numbers that already appear in the user's question.
+
+Number formats vary with the language of the answer: 12,345 / 12.345 / 12 345
+(thousands), 8.3 / 8,3 (decimals), and words such as "1.2 million" or "96 min"
+(Azerbaijani for thousand). An ambiguous token matches if any reading matches.
+"""
+
+import math
+import re
+from collections.abc import Iterable
+from decimal import Decimal, InvalidOperation
+from itertools import combinations
+
+from pydantic import BaseModel
+
+from app.models.agent_outputs import FindingCheck, JsonScalar, Metric, QueryOutput, VerifiedFinding
+
+SMALL_WHOLE_NUMBER = 12
+MAX_DERIVED_VALUES = 120  # pairwise differences grow fast; enough for a few metrics and rows
+
+_DATES = re.compile(r"\b(?:1[89]|20)\d\d-\d{1,2}(?:-\d{1,2})?\b|\b\d{1,2}[./]\d{1,2}[./](?:1[89]|20)?\d\d\b")
+_NUMBER = re.compile(
+    r"(?<![\w.,])[-+−]?\d{1,3}(?:(?:[,.]|\s(?=\d{3}\b))\d{3})+(?:[.,]\d+)?(?!\w)"  # 12,345 / 1.234,5 / 12 345
+    r"|(?<![\w.,])[-+−]?\d+(?:[.,]\d+)?(?=\s?(?:k|K|m|M|bn)\b)"  # 96k, 1.2M
+    r"|(?<![\w.,])[-+−]?\d+(?:[.,]\d+)?(?![\w]|[.,]\d)"  # 8.3 / 8,3 / 120
+)
+_MULTIPLIERS = {
+    "k": 1e3, "thousand": 1e3, "min": 1e3, "mil": 1e3,
+    "m": 1e6, "million": 1e6, "millions": 1e6, "mln": 1e6, "milyon": 1e6, "milhão": 1e6, "milhões": 1e6,
+    "bn": 1e9, "billion": 1e9, "milyard": 1e9, "bilhão": 1e9, "bilhões": 1e9,
+}
+_MULTIPLIER_AFTER = re.compile(r"\s?([A-Za-zçğıöşüÇĞİÖŞÜãõ]+)")
+
+
+class NumberInText(BaseModel):
+    """One number as written, with the values it can mean."""
+
+    text: str
+    readings: list[float]  # candidate values (an ambiguous separator gives two)
+    decimals: list[int]  # precision of each reading, as written
+    scales: list[float] = [1.0]  # also 1e3 for "96k" or "96 min", 1e6 for "1.2 million"
+
+
+def numbers_in(text: str, ignore: Iterable[str] = ()) -> list[NumberInText]:
+    """The numbers worth checking in `text` (see the module docstring for what is skipped)."""
+    ignored = {_normalise(token) for token in ignore}
+    text = _DATES.sub(" ", text)
+    found = []
+    for match in _NUMBER.finditer(text):
+        token = match.group().strip()
+        unsigned = token.lstrip("+-−")
+        number = _parse(unsigned)
+        if number is None or _normalise(unsigned) in ignored:
+            continue
+        readings, decimals = number
+        scale = _scale_after(text, match.end())
+        whole = all(d == 0 for d in decimals)
+        percent = text[match.end():match.end() + 2].strip().startswith("%")
+        if scale is None and whole and not percent:
+            if all(abs(value) <= SMALL_WHOLE_NUMBER for value in readings):
+                continue
+            if all(1900 <= value <= 2100 for value in readings):  # a year
+                continue
+        # "min" or "m" can also be minutes or metres: the plain reading stays possible.
+        scales = [1.0] if scale is None else [1.0, scale]
+        found.append(NumberInText(text=token, readings=readings, decimals=decimals, scales=scales))
+    return found
+
+
+def evidence_values(
+    evidence: Iterable[str], metrics: list[Metric], queries: list[QueryOutput]
+) -> list[float]:
+    """The numbers a finding may use: its cited metrics and the rows of its cited queries."""
+    by_metric = {m.name.lower(): m for m in metrics}
+    by_query = {q.purpose.lower(): q for q in queries}
+    values: list[float] = []
+    for item in evidence:
+        key = item.strip().lower()
+        if key in by_metric:
+            values += _numeric([by_metric[key].value])
+        elif key in by_query:
+            query = by_query[key]
+            values += _numeric([query.row_count])
+            values += _numeric(value for row in query.sample_rows for value in row.values())
+    return list(dict.fromkeys(values))  # unique, in order
+
+
+def check_findings(
+    findings: list[VerifiedFinding],
+    metrics: list[Metric],
+    queries: list[QueryOutput],
+    question: str = "",
+) -> list[FindingCheck]:
+    """One FindingCheck per verified finding."""
+    in_question = [n.text.lstrip("+-−") for n in numbers_in(question)]
+    checks = []
+    for index, finding in enumerate(findings):
+        allowed = _with_derived(evidence_values(finding.evidence, metrics, queries))
+        check = FindingCheck(finding=index)
+        for number in numbers_in(finding.statement, ignore=in_question):
+            (check.checked if _matches(number, allowed) else check.unmatched).append(number.text)
+        checks.append(check)
+    return checks
+
+
+# -- helpers -----------------------------------------------------------------------------
+
+
+def _parse(token: str) -> tuple[list[float], list[int]] | None:
+    """All readings of a number token, with the decimals each one is written with."""
+    token = token.replace("\u00a0", " ").replace(" ", "")
+    readings: list[tuple[str, int]] = []
+    if "," in token and "." in token:  # both: the last one is the decimal separator
+        decimal_sep = "," if token.rfind(",") > token.rfind(".") else "."
+        thousands = "." if decimal_sep == "," else ","
+        plain = token.replace(thousands, "").replace(decimal_sep, ".")
+        readings.append((plain, len(plain.split(".")[1])))
+    elif "," in token or "." in token:
+        sep = "," if "," in token else "."
+        parts = token.split(sep)
+        if len(parts) > 2:  # 1,234,567: only thousands
+            readings.append(("".join(parts), 0))
+        else:
+            readings.append((f"{parts[0]}.{parts[1]}", len(parts[1])))  # decimal
+            if len(parts[1]) == 3:  # 12,345 or 12.345: maybe thousands
+                readings.append(("".join(parts), 0))
+    else:
+        readings.append((token, 0))
+    values, decimals = [], []
+    for text, places in readings:
+        try:
+            values.append(float(Decimal(text)))
+        except InvalidOperation:
+            return None
+        decimals.append(places)
+    return values, decimals
+
+
+def _scale_after(text: str, end: int) -> float | None:
+    word = _MULTIPLIER_AFTER.match(text, end)
+    return _MULTIPLIERS.get(word.group(1).lower()) if word else None
+
+
+def _numeric(values: Iterable[JsonScalar]) -> list[float]:
+    out = []
+    for value in values:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            continue
+        if math.isfinite(value):
+            out.append(float(value))
+    return out
+
+
+def _with_derived(values: list[float]) -> list[float]:
+    """Each value, its x100 form, and the differences and percent changes of pairs."""
+    allowed = list(values)
+    allowed += [v * 100 for v in values]
+    base = values[:MAX_DERIVED_VALUES]
+    for a, b in combinations(base, 2):
+        allowed.append(b - a)
+        if a:
+            allowed.append((b - a) / a * 100)
+        if b:
+            allowed.append((a - b) / b * 100)
+    return allowed
+
+
+def _matches(number: NumberInText, allowed: list[float]) -> bool:
+    for reading, places in zip(number.readings, number.decimals):
+        for scale in number.scales:
+            if any(_rounds_to(abs(value) / scale, reading, places) for value in allowed):
+                return True
+    return False
+
+
+def _rounds_to(value: float, written: float, places: int) -> bool:
+    """True when `value` written with `places` decimals gives `written`.
+
+    Whole numbers with trailing zeros may be rounded further: "96,000" matches 96,478.
+    A tiny tolerance absorbs float noise (8.25 -> 8.3 with half-up rounding as well).
+    """
+    if places == 0 and written >= 1000:
+        zeros = len(str(int(written))) - len(str(int(written)).rstrip("0"))
+        step = 10 ** zeros
+    else:
+        step = 10 ** -places
+    return abs(value - written) <= step / 2 + 1e-9 * max(1.0, abs(value))
+
+
+def _normalise(token: str) -> str:
+    return token.replace(",", ".").replace(" ", "")

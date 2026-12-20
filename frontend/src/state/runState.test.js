@@ -5,6 +5,7 @@ import {
   applyEvent,
   buildRunState,
   edgeStatus,
+  findingCheck,
   initialRunState,
   keyMetrics,
   openApproval,
@@ -69,6 +70,15 @@ describe('run state from real events', () => {
     expect(edgeStatus(state, EDGE_PLAN)).toBe('done');
     expect(state.nodes.insight.output.payload.headline).toBeTruthy();
     expect(keyMetrics(state).length).toBeGreaterThan(0);
+  });
+
+  it('reads the number check of a finding, and none for runs recorded before it existed', () => {
+    const state = buildRunState(RUN, recorded);
+    expect(findingCheck(state, 0)).toBeNull();
+    const checked = structuredClone(state);
+    checked.nodes.insight.output.finding_checks = [{ finding: 0, checked: ['9.4'], unmatched: [] }];
+    expect(findingCheck(checked, 0).checked).toEqual(['9.4']);
+    expect(findingCheck(checked, 1)).toBeNull();
   });
 
   it('ignores an event it has already applied (reconnect)', () => {

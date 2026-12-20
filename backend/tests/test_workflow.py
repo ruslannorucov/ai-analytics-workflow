@@ -5,6 +5,7 @@ errors, database errors, unanswerable questions, crashes and needs_review.
 Test runs stay in app.runs with questions starting with "[test]".
 """
 
+import json
 import re
 
 import pytest
@@ -364,3 +365,37 @@ def test_public_errors_keep_user_messages_and_hide_internals():
     assert re.fullmatch(r"The analytics database is not reachable \(ref [0-9a-f]{8}\)\.", hidden)
     shown = "The query took too long and was cancelled by the timeout."
     assert public_error("sql_analysis", QueryTimeoutError(shown)) == shown
+
+
+def _report_quoting_the_peak(offset: float):
+    """An InsightReport whose finding quotes the real peak late rate (+ offset), read from the prompt."""
+    def answer(prompt: str) -> InsightReport:
+        results = json.loads(prompt.split("Analysis results (JSON):\n", 1)[1])
+        peak = next(m["value"] for m in results["metrics"] if m["name"] == "q1_late_rate_pct_peak")
+        return InsightReport.model_validate({**REPORT.model_dump(), "verified_findings": [{
+            "statement": f"The late delivery rate peaked at {peak + offset:.1f}%.",
+            "evidence": ["q1_late_rate_pct_peak"],
+        }]})
+    return answer
+
+
+def test_numbers_in_findings_are_checked_against_the_evidence(make_runner, repository):
+    runner, _ = make_runner(_answers(report=_report_quoting_the_peak(0)))
+    outcome = runner.resume(runner.submit(QUESTION).run_id, ApprovalDecision(approved=True))
+
+    assert outcome.status is RunStatus.COMPLETED, outcome.error
+    check = repository.list_steps(outcome.run_id)[-1].output["finding_checks"][0]
+    assert check["finding"] == 0 and len(check["checked"]) == 1 and check["unmatched"] == []
+
+
+def test_a_number_not_in_the_evidence_needs_review(make_runner, repository):
+    runner, _ = make_runner(_answers(report=_report_quoting_the_peak(+4.0)))
+    outcome = runner.resume(runner.submit(QUESTION).run_id, ApprovalDecision(approved=True))
+
+    assert outcome.status is RunStatus.NEEDS_REVIEW
+    assert "1 numbers in verified findings are not in their evidence" in outcome.error
+    insight = repository.list_steps(outcome.run_id)[-1]
+    assert insight.status is StepStatus.NEEDS_REVIEW and len(insight.output["finding_checks"][0]["unmatched"]) == 1
+    warnings = [e.payload for e in repository.list_events(outcome.run_id)
+                if e.event_type == "log" and e.payload["level"] == "warning"]
+    assert any("not in their evidence" in w["message"] for w in warnings)
