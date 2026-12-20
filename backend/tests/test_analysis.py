@@ -75,18 +75,25 @@ def test_change_from_zero_is_not_a_number():
 
 
 def test_correlation_of_numeric_columns_across_groups():
-    rows = [("a", Decimal("3.5"), Decimal("12.0"), 200), ("b", Decimal("3.9"), Decimal("9.0"), 150),
-            ("c", Decimal("4.1"), Decimal("7.5"), 400), ("d", Decimal("4.3"), Decimal("6.0"), 120),
-            ("e", Decimal("4.6"), Decimal("4.0"), 300)]
+    rows = [(f"c{i}", Decimal(str(3.5 + i / 10)), Decimal(str(12.0 - i)), reviews)
+            for i, reviews in enumerate([200, 150, 400, 120, 300, 250, 180, 330, 90, 210])]
     frame = analysis.to_dataframe(_result(["category", "avg_review_score", "late_rate_pct", "reviews"], rows))
     metrics = {m.name: m for m in analysis.profile("q1", frame)[0]}
     corr = metrics["q1_corr_avg_review_score_vs_late_rate_pct"]
     assert corr.value < -0.95 and corr.unit == "r"
-    assert "strong negative" in corr.description and "5 rows" in corr.description
+    assert "strong negative" in corr.description and "10 rows" in corr.description
     assert "q1_corr_avg_review_score_vs_reviews" in metrics
 
 
-def test_no_correlation_for_few_rows_or_constant_columns():
-    rows = [("a", 1, 5), ("b", 2, 5), ("c", 3, 5), ("d", 4, 5)]
+def test_no_correlation_for_few_rows():
+    # A 1-5 review score against its own count of reviews: a distribution, not a
+    # relationship. A real run reported r = -0.6 from these 5 rows as a finding.
+    rows = [(1, 3444), (2, 556), (3, 697), (4, 652), (5, 1060)]
+    frame = analysis.to_dataframe(_result(["review_score", "reviews_count"], rows))
+    assert not [m for m in analysis.profile("q1", frame)[0] if "_corr_" in m.name]
+
+
+def test_no_correlation_for_constant_columns():
+    rows = [(f"c{i}", i, 5) for i in range(12)]
     frame = analysis.to_dataframe(_result(["category", "x", "y"], rows))
     assert not [m for m in analysis.profile("q1", frame)[0] if "_corr_" in m.name]
