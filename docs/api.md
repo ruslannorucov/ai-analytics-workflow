@@ -101,6 +101,12 @@ Every agent returns the same envelope with a typed payload:
 | `error` | text | Required when `status` is `failed`. |
 | `payload` | per agent | Required unless `status` is `failed`. |
 
+Errors users see (run `error`, step `error`, `/health` details) never contain
+exception names, stack traces, host names or provider answers (`app/public_errors.py`).
+Messages written for users (SQL guard refusals, query errors, budget and quota
+limits) are shown as they are; anything else becomes "... internal error (ref
+3f9a1c2b)." and the server log has the full error under `[ref 3f9a1c2b]`.
+
 | Agent | Output | Payload |
 |---|---|---|
 | Orchestrator | `OrchestratorOutput` | `AnalysisPlan`: objective, ordered steps (each for `sql_analysis` or `insight`, with `depends_on`), views to read, assumptions. |

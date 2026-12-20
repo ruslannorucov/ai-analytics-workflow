@@ -38,9 +38,10 @@ from app.agents.state import CHECKPOINT_TYPES
 from app.config import Settings
 from app.datasource import DataSource
 from app.history import RunRepository
-from app.llm import LlmCall, LlmClient, StructuredLlm, TokenBudget, create_chat_model
+from app.llm import LlmCall, LlmClient, LlmError, StructuredLlm, TokenBudget, create_chat_model
 from app.models.agent_outputs import AgentStatus, InsightOutput
 from app.models.enums import RunStatus
+from app.public_errors import internal_error
 
 from .definition import WORKFLOW
 from .graph import WorkflowContext, build_workflow_graph
@@ -112,8 +113,12 @@ class WorkflowRunner:
             )
             llm = self._llm_factory(run.model, budget, recorder.llm_call)
         except Exception as exc:  # e.g. no API key: the run fails visibly instead of staying "running"
-            logger.exception("Run %s could not start", run_id)
-            error = f"The run could not start: {exc}"[:500]
+            if isinstance(exc, LlmError):  # written for users, e.g. "GEMINI_API_KEY is not set."
+                logger.error("Run %s could not start: %s", run_id, exc)
+                error = f"The run could not start: {exc}"[:500]
+            else:
+                error = internal_error(logger, "The run could not start because of an internal error", exc,
+                                       log_message=f"Run {run_id} could not start")
             recorder.run_finished(RunStatus.FAILED, error=error)
             return RunOutcome(run_id, RunStatus.FAILED, error=error)
         ctx = WorkflowContext(
@@ -185,8 +190,9 @@ class WorkflowRunner:
         try:
             state: dict = self.graph.invoke(graph_input, _config(run_id), context=ctx)
         except Exception as exc:  # a failure outside the agents (they turn their own errors into results)
-            logger.exception("Run %s crashed", run_id)
-            return self._finish(ctx, RunStatus.FAILED, error=f"Unexpected error ({type(exc).__name__}): {exc}"[:500])
+            error = internal_error(logger, "The run stopped because of an internal error", exc,
+                                   log_message=f"Run {run_id} crashed")
+            return self._finish(ctx, RunStatus.FAILED, error=error)
 
         interrupts = state.get("__interrupt__")
         if interrupts:

@@ -35,7 +35,7 @@ def _check_analytics(data_source: DataSourceDep) -> CheckResult:
         views = len(data_source.get_schema().tables)
     except DataSourceError as exc:
         logger.warning("Health check: analytics database: %s", exc)
-        return CheckResult(status="error", detail=str(exc))
+        return CheckResult(status="error", detail="not reachable")  # the driver's message names hosts
     return CheckResult(status="ok", detail=f"{views} approved views")
 
 
@@ -44,5 +44,5 @@ def _check_history(runs: RunRepositoryDep) -> CheckResult:
         runs.ping()
     except RunHistoryError as exc:
         logger.warning("Health check: run history database: %s", exc)
-        return CheckResult(status="error", detail=str(exc))
+        return CheckResult(status="error", detail="not reachable")
     return CheckResult(status="ok", detail="app schema reachable")

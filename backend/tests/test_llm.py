@@ -103,8 +103,9 @@ def test_no_call_when_budget_is_used_up():
 
 def test_provider_errors_become_llm_call_errors():
     client = LlmClient(StubChatModel([TimeoutError("deadline exceeded\nmore")]), _budget(), model_name="stub")
-    with pytest.raises(LlmCallError, match="stub call failed: deadline exceeded$"):
+    with pytest.raises(LlmCallError, match=r"^The stub call failed \(ref [0-9a-f]{8}\)\.$") as raised:
         client.structured("insight", Answer, system="s", user="u")
+    assert "deadline" not in str(raised.value)  # the provider's text stays in the server log
 
 
 def test_quota_and_overload_errors_get_short_messages():
