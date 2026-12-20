@@ -2,7 +2,7 @@
 
 ![CI](https://github.com/ruslannorucov/ai-analytics-workflow/actions/workflows/ci.yml/badge.svg)
 
-Ask a business question in plain English. Three AI agents plan the analysis, write
+Ask a business question in your own words, in any language. Three AI agents plan the analysis, write
 SQL, run it on a real database after **you approve it**, compute the numbers with
 Pandas and explain the result. Every step is shown live as a node-based workflow.
 
