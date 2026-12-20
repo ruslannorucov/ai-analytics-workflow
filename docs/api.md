@@ -78,6 +78,7 @@ without showing any secret.
 | `LLM_ALLOWED_MODELS` | only `LLM_MODEL` | Comma-separated models `POST /runs` accepts in `model`. |
 | `GEMINI_API_KEY` | none | LLM key (Phase 4). |
 | `LLM_MAX_TOKENS_PER_RUN`, `LLM_DAILY_TOKEN_LIMIT` | `50000`, `500000` | Budget guard (Phase 4). |
+| `LLM_PRICES` | see `app/llm/pricing.py` | JSON, USD per 1M tokens `[input, output]` per model, for `cost_estimate_usd`. A model without a price gets no estimate. |
 | `LLM_TEMPERATURE`, `LLM_MAX_OUTPUT_TOKENS` | `0`, `8192` | Per call; output includes thinking tokens. |
 | `LLM_THINKING_BUDGET` | `1024` | Gemini thinking tokens per call (`0` off where allowed, `-1` model decides). |
 | `LLM_TIMEOUT_SECONDS`, `LLM_MAX_RETRIES` | `180`, `4` | Provider call timeout and retries on 429/503. |

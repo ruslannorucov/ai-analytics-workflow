@@ -25,6 +25,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Connection, make_url
 from sqlalchemy.exc import ArgumentError, DBAPIError, OperationalError, SQLAlchemyError
 
+from app.llm.pricing import ModelPrice
 from app.models.enums import FINAL_RUN_STATUSES, FINAL_STEP_STATUSES, RunStatus, StepStatus
 
 from .models import Run, RunEvent, RunStep
@@ -161,17 +162,24 @@ class RunRepository:
         *,
         final_result: JsonInput = None,
         error: str | None = None,
-        cost_estimate_usd: float | None = None,
+        price: ModelPrice | None = None,
     ) -> Run:
+        """End a run. With the model's price, its cost estimate is computed from the run's token totals
+        (the sum of its finished steps); without one, cost_estimate_usd stays NULL."""
         if status not in FINAL_RUN_STATUSES:
             raise ValueError(f"{status.value} is not a final run status")
         return self._update_run(
             run_id,
             f"""status = :status, finished_at = now(), duration_ms = {_ELAPSED_MS},
                 final_result = CAST(:final_result AS jsonb), error = :error,
-                cost_estimate_usd = :cost""",
+                cost_estimate_usd = round((prompt_tokens * CAST(:input_price AS numeric)
+                    + completion_tokens * CAST(:output_price AS numeric)) / 1000000, 6)""",
             _not_final("status"),
-            {"status": status.value, "final_result": _json(final_result), "error": error, "cost": cost_estimate_usd},
+            {
+                "status": status.value, "final_result": _json(final_result), "error": error,
+                "input_price": price.input_per_million if price else None,
+                "output_price": price.output_per_million if price else None,
+            },
         )
 
     def fail_unfinished_runs(self, error: str) -> list[tuple[Run, list[RunStep]]]:

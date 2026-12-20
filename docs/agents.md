@@ -110,6 +110,9 @@ event with its model, tokens and duration. Phase 5 streams these events over SSE
 - `TokenBudget` checks `LLM_MAX_TOKENS_PER_RUN` and `LLM_DAILY_TOKEN_LIMIT` before
   every call (today's usage comes from `app.runs`). Thinking tokens are counted as
   output tokens. `LLM_MAX_OUTPUT_TOKENS` and `LLM_THINKING_BUDGET` cap each call.
+- Cost estimate: when a run ends, `app.runs.cost_estimate_usd` = input tokens x input
+  price + output tokens x output price (paid-tier prices per 1M tokens from
+  `app/llm/pricing.py`, overridable with `LLM_PRICES`), also in the `run_completed` event.
 - Provider errors become short messages (quota 429, overload 503); the details stay
   in the server log.
 

@@ -11,12 +11,15 @@ local file. Secrets are SecretStr: they print as '**********'.
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Literal
 
-from pydantic import Field, PositiveInt, SecretStr, ValidationError, field_validator, model_validator
+from pydantic import Field, NonNegativeFloat, PositiveInt, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from app.datasource import DataSourceSettings
+
+if TYPE_CHECKING:
+    from app.llm.pricing import ModelPrice
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 
@@ -59,6 +62,9 @@ class Settings(BaseSettings):
     llm_thinking_budget: int | None = Field(default=1024, ge=-1)
     llm_timeout_seconds: PositiveInt = 180
     llm_max_retries: int = Field(default=4, ge=0, le=10)  # provider retries on 429/503 ("high demand")
+    # USD per 1M tokens, [input, output], overriding the defaults in app/llm/pricing.py.
+    # JSON, e.g. {"gemini-flash-latest": [1.5, 9.0]}
+    llm_prices: dict[str, tuple[NonNegativeFloat, NonNegativeFloat]] = {}
     # -- budget guard --
     llm_max_tokens_per_run: PositiveInt = 50_000
     llm_daily_token_limit: PositiveInt = 500_000
@@ -95,6 +101,12 @@ class Settings(BaseSettings):
         """Models a run may ask for. The first one is the default."""
         others = [m for m in self.llm_allowed_models if m != self.llm_model]
         return [self.llm_model, *others]
+
+    def model_price(self, model: str) -> "ModelPrice | None":
+        """Price of `model` for cost estimates; None when it has no known price."""
+        from app.llm.pricing import price_table  # app.llm imports this module
+
+        return price_table(self.llm_prices).get(model)
 
     @property
     def data_source(self) -> DataSourceSettings:

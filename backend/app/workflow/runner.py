@@ -99,7 +99,10 @@ class WorkflowRunner:
         run = self.repository.get_run(run_id)
         if run is None or run.status is not RunStatus.PENDING:
             raise RunNotResumableError(f"Run {run_id} is not pending.")
-        recorder = RunRecorder(self.repository, run_id, WORKFLOW)
+        price = self.settings.model_price(run.model)
+        if price is None:
+            logger.warning("No price for model %s (LLM_PRICES): run %s gets no cost estimate", run.model, run_id)
+        recorder = RunRecorder(self.repository, run_id, WORKFLOW, price=price)
         recorder.run_started(run.question, run.model)  # raises if another thread started it first
         try:
             budget = TokenBudget(

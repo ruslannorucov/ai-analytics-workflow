@@ -4,7 +4,7 @@ import { reportPdfUrl } from '../api/client';
 import { workflowSteps } from '../state/workflow';
 import { activeNodeId, insightReport, isFinished, nodeStatus, openApproval, reviewStatus } from '../state/runState';
 import ApprovalCard from './ApprovalCard';
-import { formatDuration, formatNumber, shortName } from './format';
+import { formatCost, formatDuration, formatNumber, shortName } from './format';
 import { AlertIcon, ChartIcon, DownloadIcon, ReplayIcon, SparkIcon, nodeIcon } from './icons';
 
 const EXAMPLES = [
@@ -107,6 +107,7 @@ function StatusCard({ state, workflow, onShowPanel }) {
     const parts = [];
     if (state.result?.duration_ms != null) parts.push(formatDuration(state.result.duration_ms));
     if (state.result?.total_tokens) parts.push(`${formatNumber(state.result.total_tokens)} tokens`);
+    if (state.result?.cost_estimate_usd != null) parts.push(`≈ ${formatCost(state.result.cost_estimate_usd)}`);
     line = parts.join(' · ');
   } else if (active) {
     title = shortName(active);

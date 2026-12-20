@@ -1,4 +1,6 @@
-"""LLM layer: budget guard, structured calls and the provider factory (no network)."""
+"""LLM layer: budget guard, structured calls, prices and the provider factory (no network)."""
+
+from decimal import Decimal
 
 import pytest
 from langchain_core.messages import AIMessage
@@ -15,6 +17,7 @@ from app.llm import (
     create_chat_model,
 )
 from app.llm.errors import LlmConfigError
+from app.llm.pricing import DEFAULT_PRICES, ModelPrice, price_table
 
 
 class Answer(BaseModel):
@@ -121,3 +124,21 @@ def test_factory_checks_provider_and_key():
         create_chat_model(load_settings(**base, gemini_api_key=None))
     model = create_chat_model(load_settings(**base, gemini_api_key="test-key", llm_thinking_budget=0), "gemini-x")
     assert model.model.endswith("gemini-x") and model.thinking_budget == 0
+
+
+def test_cost_uses_separate_input_and_output_prices():
+    price = ModelPrice.of("0.25", "1.50")
+    # 10,000 input tokens at $0.25/M + 2,000 output (thinking included) at $1.50/M
+    assert price.cost(TokenUsage(input_tokens=10_000, output_tokens=2_000)) == Decimal("0.005500")
+    assert price.cost(TokenUsage()) == 0
+
+
+def test_price_overrides_from_settings(monkeypatch):
+    monkeypatch.setenv("LLM_PRICES", '{"gemini-flash-latest": [2, 12], "my-model": [0.1, 0.4]}')
+    settings = load_settings(analytics_database_url="postgresql://a:b@h/d", app_database_url="postgresql://a:b@h/d")
+    assert settings.model_price("gemini-flash-latest") == ModelPrice.of(2, 12)
+    assert settings.model_price("my-model") == ModelPrice.of("0.1", "0.4")
+    assert settings.model_price("gemini-flash-lite-latest") == DEFAULT_PRICES["gemini-flash-lite-latest"]
+    assert settings.model_price("unknown-model") is None
+    with pytest.raises(ValueError):
+        price_table({"bad": (-1, 1)})

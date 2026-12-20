@@ -125,6 +125,13 @@ def test_approved_run_completes_and_records_everything(make_runner, repository):
     run = repository.get_run(outcome.run_id)
     assert run.status is RunStatus.COMPLETED and run.final_result["payload"]["headline"] == REPORT.headline
     assert run.total_tokens == 3 * TOKENS_PER_CALL.total_tokens
+    # Cost estimate: the run's tokens at the price of its model (USD per 1M tokens).
+    price = runner.settings.model_price(run.model)
+    expected_cost = (3 * TOKENS_PER_CALL.input_tokens * price.input_per_million
+                     + 3 * TOKENS_PER_CALL.output_tokens * price.output_per_million) / 1_000_000
+    assert run.cost_estimate_usd == expected_cost > 0
+    completed = [e for e in repository.list_events(outcome.run_id) if e.event_type == "run_completed"][0]
+    assert completed.payload["cost_estimate_usd"] == float(expected_cost)
     steps = repository.list_steps(outcome.run_id)
     assert [(s.node_id, s.status, s.attempt) for s in steps] == [
         ("orchestrator", StepStatus.COMPLETED, 1),
@@ -332,3 +339,11 @@ def test_checkpoints_load_without_unregistered_types(make_runner, caplog):
     with caplog.at_level("WARNING", logger="langgraph"):
         assert runner.resume(outcome.run_id, ApprovalDecision(approved=True)).status is RunStatus.COMPLETED
     assert not [r for r in caplog.records if "unregistered type" in r.getMessage()]
+
+
+def test_model_without_a_price_gets_no_cost_estimate(make_runner, repository):
+    runner, _ = make_runner(_answers(), llm_model="model-without-price", llm_allowed_models=[])
+    outcome = runner.resume(runner.submit(QUESTION).run_id, ApprovalDecision(approved=True))
+    run = repository.get_run(outcome.run_id)
+    assert run.status is RunStatus.COMPLETED and run.total_tokens > 0
+    assert run.cost_estimate_usd is None

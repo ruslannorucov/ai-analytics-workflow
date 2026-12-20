@@ -12,7 +12,7 @@ from typing import Any, Literal
 from uuid import UUID
 
 from app.history import Run, RunRepository, RunStep
-from app.llm import LlmCall, TokenUsage
+from app.llm import LlmCall, ModelPrice, TokenUsage
 from app.models.agent_outputs import AgentResult
 from app.models.enums import RunStatus, StepStatus
 
@@ -23,10 +23,17 @@ logger = logging.getLogger("app.workflow.run")
 
 
 class RunRecorder:
-    def __init__(self, repository: RunRepository, run_id: UUID, definition: WorkflowDefinition):
+    def __init__(
+        self,
+        repository: RunRepository,
+        run_id: UUID,
+        definition: WorkflowDefinition,
+        price: ModelPrice | None = None,
+    ):
         self.repository = repository
         self.run_id = run_id
         self.definition = definition
+        self.price = price  # of the run's model, for its cost estimate
         self._open_steps: dict[str, int] = {}  # node id -> step id of the step still running or paused
 
     # -- run -----------------------------------------------------------------------------
@@ -40,11 +47,16 @@ class RunRecorder:
         for node_id, step_id in list(self._open_steps.items()):  # e.g. a crash outside an agent
             self.repository.finish_step(step_id, StepStatus.FAILED, error=error or "The run ended.")
             del self._open_steps[node_id]
-        run = self.repository.finish_run(self.run_id, status, final_result=final_result, error=error)
+        run = self.repository.finish_run(
+            self.run_id, status, final_result=final_result, error=error, price=self.price
+        )
+        cost = run.cost_estimate_usd
         self._event(EventType.RUN_COMPLETED, None, {
             "status": status.value, "error": error, "duration_ms": run.duration_ms, "total_tokens": run.total_tokens,
+            "cost_estimate_usd": float(cost) if cost is not None else None,
         })
-        logger.info("Run %s finished: %s (%s tokens)", self.run_id, status.value, run.total_tokens)
+        logger.info("Run %s finished: %s (%s tokens, cost estimate %s USD)",
+                    self.run_id, status.value, run.total_tokens, cost if cost is not None else "unknown")
 
     def run_interrupted(self, run: Run, failed_steps: list[RunStep]) -> None:
         """Events for a run the repository already marked failed after a server stop."""
