@@ -1,6 +1,8 @@
 """Orchestrator Agent: understands the question and plans the analysis.
 
-Input:  the user's question and the approved schema (views + column descriptions).
+Input:  the user's question, the approved schema (views + column descriptions), the
+        business context of the dataset (rules, metric definitions, dimensions) and
+        the period the data covers, read from the database.
 Output: OrchestratorOutput with an AnalysisPlan, or a failed result when the
         question cannot be answered with the available data.
 
@@ -13,6 +15,8 @@ decides the content of their work, not the route.
 from langchain_core.runnables import RunnableConfig
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.datasets import describe_coverage
+from app.datasource import DataSourceError
 from app.models.agent_outputs import AgentStatus, AnalysisPlan, NextAction, OrchestratorOutput
 from app.models.enums import NodeId
 
@@ -46,13 +50,14 @@ question into a short analysis plan for two other agents:
 Rules for the plan:
 - 2 to 4 steps. First the sql_analysis steps, then exactly one insight step that
   depends on them.
-- Each sql_analysis task names the metric, the grouping (e.g. by purchase month,
-  by customer state) and the filter it needs. Prefer a few aggregated results over
-  raw rows.
+- Each sql_analysis task names the metric, the grouping (e.g. by month, by branch)
+  and the filter it needs. Prefer a few aggregated results over raw rows.
+- When the business context defines a metric the question asks about, name that
+  metric in the task so its definition is used.
 - required_views: only names from the list below, without the schema prefix.
 - Relative dates ("last three months", "this year") refer to the data, not to
-  today's date: the view descriptions say which period the data covers and which
-  months are incomplete. Never count an incomplete month: if the data ends with
+  today's date: the data period below (or the view descriptions) says which period
+  the data covers and which months are incomplete. Never count an incomplete month: if the data ends with
   incomplete months, "the last three months" are the three complete months before
   them. Write the exact months you chose in assumptions.
 - relationship_checks: fill only when the question asks whether two measures are
@@ -66,13 +71,16 @@ Rules for the plan:
 
 def run(state: WorkflowState, ctx: AgentContext, config: RunnableConfig) -> dict:
     schema = ctx.data_source.get_schema()
-    ctx.log(NODE, f"Planning with {len(schema.tables)} approved views")
-    decision = ctx.llm.structured(
-        NODE,
-        OrchestratorDecision,
-        system=SYSTEM_PROMPT,
-        user=f"Approved data:\n{schema.to_prompt()}\nQuestion: {state['question']}",
-    )
+    name = f" of {ctx.dataset.name}" if ctx.dataset else ""
+    ctx.log(NODE, f"Planning with {len(schema.tables)} approved views{name}")
+    prompt = [f"Approved data:\n{schema.to_prompt()}"]
+    if ctx.dataset:
+        prompt.append(f"Business context:\n{ctx.dataset.to_prompt(with_examples=False)}")
+    period = _data_period(ctx)
+    if period:
+        prompt.append(f"Data period: {period}")
+    prompt.append(f"Question: {state['question']}")
+    decision = ctx.llm.structured(NODE, OrchestratorDecision, system=SYSTEM_PROMPT, user="\n\n".join(prompt))
 
     if not decision.answerable or decision.plan is None:
         reason = decision.reason or "The question cannot be answered with the approved data."
@@ -101,6 +109,22 @@ def run(state: WorkflowState, ctx: AgentContext, config: RunnableConfig) -> dict
     )}
 
 
+def _data_period(ctx: AgentContext) -> str | None:
+    """Which days the data covers, read now: a dataset that grows every day moves "last month"."""
+    sql = ctx.dataset.coverage_sql() if ctx.dataset else None
+    if sql is None:
+        return None
+    try:
+        result = ctx.data_source.execute_query(sql)  # a fixed template query, through the SQL guard
+    except DataSourceError as exc:
+        ctx.log(NODE, f"Could not read the data period, planning without it: {exc}", level="warning")
+        return None
+    period = describe_coverage(*result.rows[0]) if result.rows else None
+    if period:
+        ctx.log(NODE, period)
+    return period
+
+
 def _clip(text: str, limit: int = 500) -> str:
     return text if len(text) <= limit else text[: limit - 3] + "..."
 
@@ -109,5 +133,5 @@ ORCHESTRATOR_AGENT = Agent(
     node_id=NODE,
     run=run,
     output_model=OrchestratorOutput,
-    step_input=lambda state: {"question": state["question"]},
+    step_input=lambda state: {"question": state["question"], "dataset": state.get("dataset")},
 )

@@ -6,7 +6,7 @@ import logging
 
 import pytest
 from fakes import FakeLlm
-from test_workflow import PLAN, QUESTION, REPORT, SQL, data_source  # noqa: F401  (data_source is a fixture)
+from test_workflow import PLAN, QUESTION, REPORT, SQL
 
 from app.logging_config import JsonFormatter, _RunIdFilter, configure_logging, run_context
 from app.workflow.runner import WorkflowRunner
@@ -46,9 +46,9 @@ def test_a_line_is_one_json_object_with_run_id_extras_and_traceback(json_lines):
     assert failed["run_id"] == "run-1" and "ValueError: bad" in failed["exception"]
 
 
-def test_every_line_of_a_run_carries_its_id(json_lines, db_settings, data_source, repository):  # noqa: F811
+def test_every_line_of_a_run_carries_its_id(json_lines, db_settings, datasets, repository):
     llm = FakeLlm({"OrchestratorDecision": [PLAN], "SqlProposal": [SQL], "InsightReport": [REPORT]})
-    runner = WorkflowRunner(db_settings, data_source, repository, llm_factory=lambda *args: llm)
+    runner = WorkflowRunner(db_settings, datasets, repository, llm_factory=lambda *args: llm)
     run = repository.create_run(QUESTION, db_settings.llm_model)
     runner.start(run.id)
 

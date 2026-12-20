@@ -43,7 +43,8 @@ def test_health_ok(client):
     assert response.status_code == 200
     body = response.json()
     assert body["status"] == "ok"
-    assert body["checks"]["analytics_database"] == {"status": "ok", "detail": "9 approved views"}
+    assert body["checks"]["dataset_ecommerce"] == {"status": "ok", "detail": "9 approved views"}
+    assert body["checks"]["dataset_restaurant"] == {"status": "ok", "detail": "11 approved views"}
     assert body["checks"]["run_history_database"]["status"] == "ok"
 
 
@@ -72,6 +73,23 @@ def test_create_and_read_run(client, db_settings, executor):
 
     listed = client.get("/runs", params={"limit": 5}).json()
     assert listed["limit"] == 5 and run["id"] in [r["id"] for r in listed["items"]]
+    assert run["dataset"] == "ecommerce"  # the default dataset of the test settings
+
+
+def test_run_records_its_dataset(client):
+    run = client.post("/runs", json={"question": "[test] Net sales by branch", "dataset": "restaurant"}).json()
+    assert run["dataset"] == "restaurant"
+    assert client.get(f"/runs/{run['id']}").json()["dataset"] == "restaurant"
+
+
+def test_datasets_list_comes_from_the_templates(client):
+    body = client.get("/datasets").json()
+    assert body["default"] == "ecommerce"
+    by_id = {item["id"]: item for item in body["items"]}
+    assert set(by_id) == {"ecommerce", "restaurant"}
+    assert by_id["restaurant"]["name"] == "Restaurant demo"
+    assert by_id["restaurant"]["currency"] == "AZN"
+    assert by_id["restaurant"]["sample_questions"]
 
 
 @pytest.mark.parametrize(
@@ -80,6 +98,7 @@ def test_create_and_read_run(client, db_settings, executor):
         ({"question": "   "}, "The question is empty."),
         ({"question": "x" * 5000}, "longer than"),
         ({"question": QUESTION, "model": "unknown-model"}, "is not available"),
+        ({"question": QUESTION, "dataset": "weather"}, "Unknown dataset 'weather'"),
     ],
 )
 def test_create_run_rejects_bad_input(client, body, message):

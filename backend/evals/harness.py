@@ -17,6 +17,9 @@ A case expects either
   A case without reference SQL only needs a completed run with verified findings.
 - "refuse": the Orchestrator declines the question and no SQL runs.
 
+Each case names its dataset (default "ecommerce", the Olist data); its question
+and reference SQL run on that dataset.
+
 Numbers match within the case's relative tolerance (default 0.5 %), so
 "6.8%" in an answer matches a reference value of 6.77.
 """
@@ -49,6 +52,7 @@ class EvalCase:
     id: str
     question: str
     expect: Literal["answer", "refuse"] = "answer"
+    dataset: str = "ecommerce"
     reference_sql: str | None = None
     tolerance: float = DEFAULT_TOLERANCE
     note: str = ""
@@ -100,15 +104,18 @@ def run_case(
     case: EvalCase,
     runner: WorkflowRunner,
     repository: RunRepository,
-    data_source: DataSource,
+    data_source: DataSource | None = None,
     *,
     model: str | None = None,
     max_approvals: int = 3,
     hide: bool = True,
 ) -> CaseResult:
-    """Run one case through the real workflow, approving its SQL, and score it."""
-    numbers, texts = reference_values(case, data_source)
-    outcome = runner.submit(QUESTION_PREFIX + case.question, model=model)
+    """Run one case through the real workflow, approving its SQL, and score it.
+
+    data_source runs the reference SQL; default: the Data Source of the case's dataset.
+    """
+    numbers, texts = reference_values(case, data_source or runner.datasets.data_source(case.dataset))
+    outcome = runner.submit(QUESTION_PREFIX + case.question, model=model, dataset=case.dataset)
     approvals = 0
     while outcome.status is RunStatus.AWAITING_APPROVAL and approvals < max_approvals:
         approvals += 1

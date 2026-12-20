@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { FileIcon, PlusIcon, SendIcon, SheetIcon } from './icons';
 
 /** The message box at the bottom. Enter sends, Shift+Enter starts a new line. */
-export default function Composer({ value, onChange, onSubmit, sending, error, needsCode, onUnlock }) {
+export default function Composer({ value, onChange, onSubmit, sending, error, needsCode, onUnlock, dataset }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [code, setCode] = useState('');
   const input = useRef(null);
@@ -83,7 +83,7 @@ export default function Composer({ value, onChange, onSubmit, sending, error, ne
             ref={input}
             rows={1}
             value={value}
-            placeholder="Ask a question about your data…"
+            placeholder={`Ask a question about ${dataset?.name ?? 'your data'}…`}
             onChange={(event) => onChange(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) submit(event);

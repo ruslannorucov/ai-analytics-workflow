@@ -23,6 +23,7 @@ from the chat ("Workflow", "Open report").
 ```
 Browser (React)                         Vite dev server              FastAPI
   fetch /api/workflow       ------->    proxy /api -> :8000  ----->  GET /workflow
+  fetch /api/datasets       ------->                         ----->  GET /datasets
   fetch /api/runs           ------->                         ----->  GET /runs
   POST  /api/runs           ------->                         ----->  POST /runs
   EventSource /api/runs/{id}/events ->                       ----->  GET /runs/{id}/events (SSE)
@@ -135,6 +136,16 @@ If the API runs elsewhere, start Vite with `API_TARGET=http://host:port` (PowerS
 - **PDF.** "Download PDF" in the chat answer and "PDF" in the Report tab are
   plain links to `GET /api/runs/{id}/report.pdf`; the browser downloads the file
   the backend builds (see [api.md](api.md#report-pdf)).
+
+## Dataset picker (M1)
+
+**Data sources** in the sidebar lists the datasets of `GET /datasets`, each with
+its connection state from `GET /health` (`dataset_<id>`). The selected one
+(remembered in the browser, `src/state/useDataset.js`) is sent with every new
+question; the welcome screen shows its description and sample questions, and the
+message box says which data it asks about. Opening a past run selects that run's
+dataset, so a follow-up question asks about the same data. History rows show the
+dataset of each run. See [datasets.md](datasets.md).
 
 ## Not yet (placeholders only)
 

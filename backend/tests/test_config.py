@@ -13,7 +13,7 @@ URLS = {
 @pytest.fixture
 def env(monkeypatch):
     """A clean environment with only the given variables (backend/.env is not read)."""
-    for name in ("ANALYTICS_DATABASE_URL", "APP_DATABASE_URL", "ANALYTICS_ALLOWED_TABLES", "LLM_MODEL",
+    for name in ("ANALYTICS_DATABASE_URL", "APP_DATABASE_URL", "DATASETS", "DEFAULT_DATASET", "LLM_MODEL",
                  "LLM_ALLOWED_MODELS", "SQL_MAX_ROWS", "LOG_LEVEL", "GEMINI_API_KEY"):
         monkeypatch.delenv(name, raising=False)
 
@@ -30,17 +30,26 @@ def env(monkeypatch):
 
 def test_defaults(env):
     settings = env()
-    assert settings.analytics_schema == "analytics"
+    assert settings.default_dataset == "restaurant"
+    assert settings.datasets == []  # every bundled template
     assert settings.sql_max_rows == 1000
     assert settings.available_models == ["gemini-flash-latest"]
+    assert settings.data_source.schema == "restaurant_analytics"
     assert settings.data_source.allowed_tables is None
 
 
 def test_values_are_converted_to_types(env):
-    settings = env(SQL_MAX_ROWS="250", ANALYTICS_ALLOWED_TABLES="orders, customers,,", LOG_LEVEL="debug")
+    settings = env(SQL_MAX_ROWS="250", DATASETS="restaurant, ecommerce,,", LOG_LEVEL="debug")
     assert settings.sql_max_rows == 250
-    assert settings.data_source.allowed_tables == ["orders", "customers"]
+    assert settings.datasets == ["restaurant", "ecommerce"]
     assert settings.log_level == "DEBUG"
+
+
+def test_each_dataset_gets_its_own_schema(env):
+    settings = env(SQL_MAX_ROWS="250")
+    source = settings.data_source_settings("ecommerce")
+    assert (source.schema, source.max_rows) == ("analytics", 250)
+    assert source.url == URLS["ANALYTICS_DATABASE_URL"]
 
 
 def test_empty_value_means_not_set(env):

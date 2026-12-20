@@ -1,0 +1,124 @@
+# Datasets and templates (M1)
+
+A run analyses one **dataset**. A dataset is a schema of approved views in the
+analytics database plus a **template**: a TOML file with the business knowledge
+the agents need about that data. The server offers two datasets:
+
+| Id | Name | Schema | Template |
+|---|---|---|---|
+| `restaurant` (default) | Restaurant demo | `restaurant_analytics` | [restaurant.toml](../backend/app/datasets/templates/restaurant.toml) |
+| `ecommerce` | Olist e-commerce | `analytics` | [ecommerce.toml](../backend/app/datasets/templates/ecommerce.toml) |
+
+The user picks the dataset under **Data sources** in the sidebar. The run
+records it (`app.runs.dataset`, migration 009), and every agent of the run works
+on that dataset only.
+
+## Why templates
+
+The views and their comments tell the agents what columns exist. They do not
+tell them what the business means: that sales count only completed checks, that
+service charge is not revenue, how food cost % is computed. Without that, two
+runs can compute "revenue" in two different ways.
+
+Analytics platforms solve this with a semantic layer, and we follow the same
+idea in a small form:
+
+| Our template | Snowflake Cortex Analyst | Databricks Genie | OSI (Open Semantic Interchange) |
+|---|---|---|---|
+| `instructions` | custom instructions | instructions | AI context |
+| `metrics` | metrics | measures / SQL expressions | metrics |
+| `dimensions` (values, synonyms) | dimensions with synonyms, sample values | column synonyms, value sampling | dimensions |
+| `relationships` | relationships | join relationships | relationships |
+| `verified_queries` | verified query repository | example SQL queries / trusted assets | - |
+| `sample_questions` | - | sample questions | - |
+
+Because the concepts match, a template can later be exported to or imported
+from those formats.
+
+## What a template holds
+
+```toml
+id = "restaurant"                 # must match the file name
+name = "Restaurant demo"
+description = "..."
+domain = "restaurant"
+schema = "restaurant_analytics"   # the views the agents may read
+currency = "AZN"
+# allowed_views = ["orders", ...] # optional: narrow the allowlist (default: every readable view)
+instructions = ["Sales count only completed checks ...", ...]
+sample_questions = ["Why did Khatai branch sales drop in October 2026?", ...]
+
+[coverage]                        # where the data period is read: min/max of one date column
+view = "orders"
+column = "order_date"
+
+[[metrics]]
+name = "net_sales"
+description = "Revenue after discounts, from completed checks."
+view = "orders"
+expression = "sum(net_sales)"
+filter = "status = 'completed'"
+unit = "AZN"
+synonyms = ["revenue", "sales", "satış"]
+
+[[dimensions]]  # name, view, column, description, values, synonyms
+[[relationships]]  # from_view, from_column, to_view, to_column, cardinality, description
+[[verified_queries]]  # question, sql
+```
+
+The model is in [app/datasets/model.py](../backend/app/datasets/model.py). A
+template holds no code and no credentials. Unknown keys are refused, so a typo
+fails loudly at startup instead of being ignored.
+
+## How the agents use it
+
+| Agent | Gets |
+|---|---|
+| Orchestrator | approved views, business rules, metric definitions, dimensions, joins, and the **data period** read from the database at the start of the run |
+| SQL & Data Analysis | the same plus the verified example queries |
+| Insight | the dataset's name, description and currency |
+
+The data period comes from code, not from the LLM: the Orchestrator runs the
+template's coverage query (through the SQL guard) and gets a sentence such as
+"The data covers 2025-12-01 to 2026-12-19. December 2026 is incomplete: it has
+data only up to day 19." That matters for the restaurant demo, which grows every
+day: "the last three months" always means the last three complete months of the
+data.
+
+Everything else stays as before: the SQL is still checked by the guard and
+approved by a person, and the numbers are still computed by code.
+
+## Isolation
+
+Each dataset has its own `DataSource` (same read-only role, its own schema). The
+SQL guard of a restaurant run refuses `analytics.*` views and the guard of an
+e-commerce run refuses `restaurant_analytics.*`. A future multi-company version
+gives each dataset its own stored connection; the agents do not change.
+
+## Settings
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `DATASETS` | every template | Comma-separated dataset ids this server offers, in this order. |
+| `DEFAULT_DATASET` | `restaurant` | Dataset of a run that names none (`POST /runs` without `dataset`). |
+
+`ANALYTICS_SCHEMA` and `ANALYTICS_ALLOWED_TABLES` are gone: the schema and the
+optional allowlist are now part of each template.
+
+## Adding a dataset
+
+1. Create the schema with approved views and grant `SELECT` to `analytics_reader`
+   (as in migrations 002 and 008).
+2. Write `backend/app/datasets/templates/<id>.toml`.
+3. Run `python -m pytest tests/test_datasets.py`. The tests check that every view
+   and column the template names exists, that every dimension's `values` are the
+   values in the data, and that every metric, coverage and verified query passes
+   the SQL guard and returns data.
+
+## API
+
+- `GET /datasets`: the datasets with name, description, currency and sample
+  questions, and the default. Read from the templates only, no database call.
+- `POST /runs` takes an optional `dataset`; an unknown one is a 422.
+- Runs carry `dataset` in `GET /runs` and `GET /runs/{id}`.
+- `GET /health` checks each dataset (`dataset_<id>`) and the run history.

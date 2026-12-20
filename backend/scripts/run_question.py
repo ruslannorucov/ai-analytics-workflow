@@ -1,7 +1,8 @@
 """Phase 4 demo: ask the agents a question from the terminal.
 
 Usage (from the backend/ folder):
-    python scripts/run_question.py "Analyze why customer delivery delays increased during the last three months."
+    python scripts/run_question.py "Why did Khatai branch sales drop in October 2026?"
+    python scripts/run_question.py --dataset ecommerce "Analyze why customer delivery delays increased during the last three months."
     python scripts/run_question.py --auto-approve "..."   # approve the SQL without asking
 
 What happens:
@@ -25,7 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.agents import ApprovalDecision  # noqa: E402
 from app.config import ConfigError, get_settings  # noqa: E402
-from app.datasource import create_data_source  # noqa: E402
+from app.datasets import DatasetCatalog  # noqa: E402
 from app.history import RunRepository  # noqa: E402
 from app.logging_config import configure_logging  # noqa: E402
 from app.models.enums import RunStatus  # noqa: E402
@@ -77,6 +78,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Ask the analytics agents a question.")
     parser.add_argument("question")
     parser.add_argument("--model", help="LLM model (default: LLM_MODEL)")
+    parser.add_argument("--dataset", help="dataset to analyse, e.g. restaurant or ecommerce (default: DEFAULT_DATASET)")
     parser.add_argument("--auto-approve", action="store_true", help="approve generated SQL without asking")
     args = parser.parse_args()
 
@@ -88,11 +90,11 @@ def main() -> int:
     configure_logging(settings.log_level)
     logging.getLogger("app.datasource").setLevel(logging.WARNING)
 
-    data_source = create_data_source(settings.data_source)
+    datasets = DatasetCatalog.from_settings(settings)
     repository = RunRepository(settings.app_database_url.get_secret_value())
     try:
-        runner = WorkflowRunner(settings, data_source, repository)
-        outcome = runner.submit(args.question, model=args.model)
+        runner = WorkflowRunner(settings, datasets, repository)
+        outcome = runner.submit(args.question, model=args.model, dataset=args.dataset)
         while outcome.status is RunStatus.AWAITING_APPROVAL:
             outcome = runner.resume(outcome.run_id, ask(outcome.approval_request, args.auto_approve))
         show(outcome)
@@ -102,7 +104,7 @@ def main() -> int:
         return 0 if outcome.status in (RunStatus.COMPLETED, RunStatus.NEEDS_REVIEW) else 2
     finally:
         repository.close()
-        data_source.close()
+        datasets.close()
 
 
 if __name__ == "__main__":

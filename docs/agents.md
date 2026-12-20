@@ -29,6 +29,7 @@ Orchestrator Agent ------------> SQL & Data Analysis Agent ---------------> Insi
 | `app/agents/analysis.py` | Pandas metrics computed from query results |
 | `app/agents/insight.py` | Insight Agent and the evidence check |
 | `app/llm/` | Provider-independent LLM layer and the budget guard |
+| `app/datasets/` | Dataset templates (business rules, metrics, examples) and one Data Source per dataset. See [datasets.md](datasets.md) |
 | `scripts/run_question.py` | Ask a question from the terminal |
 
 ## Language of the answer
@@ -40,9 +41,12 @@ Azerbaijani. View names, column names, SQL and metric names stay in English.
 
 ## How a run works
 
-1. `WorkflowRunner.submit(question)` records the run (`app.runs`) and starts the graph
-   with `thread_id = run id`.
-2. **Orchestrator** reads the approved schema and returns `OrchestratorDecision`
+1. `WorkflowRunner.submit(question, dataset=...)` records the run (`app.runs`, with its
+   dataset) and starts the graph with `thread_id = run id`. The run's context holds
+   the dataset's template and its Data Source, so every agent sees only that data.
+2. **Orchestrator** reads the approved schema, the template's business context
+   (rules, metric definitions, dimensions) and the data period (read from the
+   database by code), and returns `OrchestratorDecision`
    (structured output): can the data answer the question, and the `AnalysisPlan`.
    Unanswerable questions end the run as `failed` with the reason.
 3. **SQL & Data Analysis** (subgraph):

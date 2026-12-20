@@ -1,7 +1,7 @@
 """WorkflowRunner: starts runs, pauses them for SQL approval and resumes them.
 
-    runner = WorkflowRunner(settings, data_source, repository)
-    outcome = runner.submit("Why did delivery delays increase?")
+    runner = WorkflowRunner(settings, catalog, repository)
+    outcome = runner.submit("Why did Khatai sales drop in October?", dataset="restaurant")
     if outcome.status is RunStatus.AWAITING_APPROVAL:
         print(outcome.approval_request["queries"])
         outcome = runner.resume(outcome.run_id, ApprovalDecision(approved=True))
@@ -36,7 +36,7 @@ from langgraph.types import Command
 
 from app.agents import ApprovalDecision, WorkflowState
 from app.config import Settings
-from app.datasource import DataSource
+from app.datasets import DatasetCatalog, DatasetError
 from app.history import Run, RunRepository, RunStep
 from app.llm import LlmCall, LlmClient, LlmError, StructuredLlm, TokenBudget, TokenUsage, create_chat_model
 from app.models.agent_outputs import AgentStatus, InsightOutput
@@ -86,14 +86,14 @@ class WorkflowRunner:
     def __init__(
         self,
         settings: Settings,
-        data_source: DataSource,
+        datasets: DatasetCatalog,
         repository: RunRepository,
         *,
         checkpointer: BaseCheckpointSaver | None = None,
         llm_factory: LlmFactory | None = None,
     ):
         self.settings = settings
-        self.data_source = data_source
+        self.datasets = datasets
         self.repository = repository
         self.checkpointer = checkpointer or create_memory_checkpointer()
         self.graph = build_workflow_graph(self.checkpointer, WORKFLOW)
@@ -104,9 +104,10 @@ class WorkflowRunner:
 
     # -- public --------------------------------------------------------------------------
 
-    def submit(self, question: str, model: str | None = None) -> RunOutcome:
-        """Record a new run and start it (the terminal script uses this)."""
-        run = self.repository.create_run(question=question, model=model or self.settings.llm_model)
+    def submit(self, question: str, model: str | None = None, dataset: str | None = None) -> RunOutcome:
+        """Record a new run and start it (the terminal script uses this). Raises UnknownDatasetError."""
+        dataset = self.datasets.get(dataset or self.datasets.default_id).id
+        run = self.repository.create_run(question=question, model=model or self.settings.llm_model, dataset=dataset)
         return self.start(run.id)
 
     @_logs_tagged_with_run_id
@@ -123,7 +124,7 @@ class WorkflowRunner:
         try:
             ctx = self._context(run, recorder)
         except Exception as exc:  # e.g. no API key: the run fails visibly instead of staying "running"
-            if isinstance(exc, LlmError):  # written for users, e.g. "GEMINI_API_KEY is not set."
+            if isinstance(exc, (LlmError, DatasetError)):  # written for users, e.g. "GEMINI_API_KEY is not set."
                 logger.error("Run %s could not start: %s", run_id, exc)
                 error = f"The run could not start: {exc}"[:500]
             else:
@@ -131,7 +132,7 @@ class WorkflowRunner:
                                        log_message=f"Run {run_id} could not start")
             recorder.run_finished(RunStatus.FAILED, error=error)
             return RunOutcome(run_id, RunStatus.FAILED, error=error)
-        return self._drive(ctx, {"question": run.question})
+        return self._drive(ctx, {"question": run.question, "dataset": run.dataset})
 
     def resume(self, run_id: UUID, decision: ApprovalDecision) -> RunOutcome:
         """Continue a paused run with the reviewer's decision (both halves in this thread)."""
@@ -240,10 +241,12 @@ class WorkflowRunner:
         )
         for step in steps or []:  # tokens this run used before the restart still count
             budget.record(step.node_id, TokenUsage(step.prompt_tokens, step.completion_tokens))
+        template = self.datasets.get(run.dataset)  # UnknownDatasetError when its template was removed
         return WorkflowContext(
             run_id=run.id,
             llm=self._llm_factory(run.model, budget, recorder.llm_call),
-            data_source=self.data_source,
+            data_source=self.datasets.data_source(template.id),
+            dataset=template,
             activity=recorder,
             recorder=recorder,
             sql_approval_mode=self.settings.sql_approval_mode,
@@ -260,7 +263,7 @@ class WorkflowRunner:
                                        price=self.settings.model_price(run.model))
         try:
             ctx = self._context(run, recorder, steps)
-        except LlmError as exc:  # e.g. the API key was removed; the run keeps waiting
+        except (LlmError, DatasetError) as exc:  # e.g. the API key was removed; the run keeps waiting
             raise RunNotResumableError(f"Run {run_id} cannot continue now: {exc}") from None
         logger.info("Run %s restored from its checkpoint to continue after approval", run_id)
         return ctx

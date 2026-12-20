@@ -11,9 +11,27 @@ class RunCreate(BaseModel):
     question: str = Field(
         min_length=3,
         description="The analytical question in natural language.",
-        examples=["Analyze why customer delivery delays increased during the last three months."],
+        examples=["Why did Khatai branch sales drop in October 2026?"],
     )
     model: str | None = Field(default=None, description="LLM model for this run. Empty = the default model.")
+    dataset: str | None = Field(
+        default=None, description="Dataset to analyse (GET /datasets). Empty = the default dataset.",
+        examples=["restaurant"],
+    )
+
+
+class DatasetSummary(BaseModel):
+    id: str
+    name: str
+    description: str
+    domain: str
+    currency: str | None
+    sample_questions: list[str]
+
+
+class DatasetList(BaseModel):
+    default: str
+    items: list[DatasetSummary]
 
 
 class RunDetail(Run):

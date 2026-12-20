@@ -75,7 +75,10 @@ def run(state: WorkflowState, ctx: AgentContext, config: RunnableConfig) -> dict
         "metrics": [m.model_dump(exclude_none=True) for m in analysis.metrics],
         "notes": analysis.notes,
     }
+    dataset = ctx.dataset
     user = "\n\n".join([
+        *([f"Data: {dataset.name}. {dataset.description}"
+           + (f" Money amounts are in {dataset.currency}." if dataset.currency else "")] if dataset else []),
         f"Question: {state['question']}",
         f"Objective: {plan.objective}",
         "Assumptions:\n" + "\n".join(f"- {a}" for a in plan.assumptions) if plan.assumptions else "Assumptions: none",

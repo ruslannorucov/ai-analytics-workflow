@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 from uuid import UUID
 
+from app.datasets import DatasetTemplate
 from app.datasource import DataSource
 from app.llm import StructuredLlm
 
@@ -30,8 +31,10 @@ class _NoLog:
 class AgentContext:
     run_id: UUID
     llm: StructuredLlm
-    data_source: DataSource
+    data_source: DataSource  # the run's dataset: read-only, its own schema and allowlist
     activity: ActivityLog = _NoLog()
+    #: Business knowledge about the run's dataset (rules, metrics, examples). None = the views only.
+    dataset: DatasetTemplate | None = None
     sql_approval_mode: Literal["always"] = "always"
     sql_max_attempts: int = 3
 

@@ -12,12 +12,13 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from app.agents import ApprovalDecision
+from app.datasets import UnknownDatasetError
 from app.history import Run, RunStillActiveError
 from app.models.enums import RunStatus
 from app.reports import ReportNotAvailableError, build_report_content, render_report_pdf, report_filename
 from app.workflow.runner import RunNotResumableError
 
-from .deps import RunExecutorDep, RunRepositoryDep, SettingsDep, require_access_code
+from .deps import DatasetsDep, RunExecutorDep, RunRepositoryDep, SettingsDep, require_access_code
 from .schemas import RunCreate, RunDetail, RunList
 
 router = APIRouter(prefix="/runs", tags=["runs"])
@@ -31,7 +32,8 @@ router = APIRouter(prefix="/runs", tags=["runs"])
     responses={401: {"description": "This demo needs an access code (DEMO_ACCESS_CODE is set)."}},
 )
 def create_run(
-    body: RunCreate, response: Response, settings: SettingsDep, runs: RunRepositoryDep, executor: RunExecutorDep
+    body: RunCreate, response: Response, settings: SettingsDep, datasets: DatasetsDep, runs: RunRepositoryDep,
+    executor: RunExecutorDep,
 ) -> Run:
     """Record the run and start it in the background. Follow it at /runs/{id}/events."""
     question = body.question.strip()
@@ -47,7 +49,11 @@ def create_run(
             status_code=422,
             detail=f"Model {model!r} is not available. Available: {', '.join(settings.available_models)}.",
         )
-    run = runs.create_run(question=question, model=model)
+    try:
+        dataset = datasets.get(body.dataset or datasets.default_id).id
+    except UnknownDatasetError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    run = runs.create_run(question=question, model=model, dataset=dataset)
     executor.start(run.id)
     response.headers["Location"] = f"/runs/{run.id}"
     return run

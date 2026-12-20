@@ -59,14 +59,17 @@ guard and approved by a human before they run.
 
 Rules:
 - PostgreSQL. Only SELECT (WITH ... SELECT is fine). One statement per query.
-- Read only the approved views listed below, always schema-qualified
-  (e.g. analytics.order_delivery). Use only the columns listed.
+- Read only the approved views listed below, always schema-qualified as listed
+  (schema.view). Use only the columns listed.
+- Follow the business rules below. When it defines a metric you compute, use its
+  expression and filter exactly. The verified example queries show correct SQL for
+  this data: reuse their patterns.
 - Write 1 to 4 queries. Aggregate in SQL (GROUP BY) so each query returns at most
   a few dozen rows; never select raw order rows.
 - Next to every rate or average also return the number of rows behind it
   (e.g. orders), so small samples are visible.
-- For trends group by a period column (e.g. purchase_month) and ORDER BY it
-  ascending. Name result columns in snake_case.
+- For trends group by a period (e.g. date_trunc('month', <date column>)) and
+  ORDER BY it ascending. Name result columns in snake_case.
 - Rates in percent: round(100.0 * count(*) FILTER (WHERE ...) / count(*), 2).
 - Use exactly the periods given in the assumptions; compare them with the periods
   before them so a change is visible.
@@ -92,8 +95,10 @@ def write_sql(
     plan = state["orchestrator"].payload
     schema = ctx.data_source.get_schema()
     tasks = "\n".join(f"- {step.task}" for step in plan.steps if step.agent == NodeId.SQL_ANALYSIS)
-    prompt = [
-        f"Approved data:\n{schema.to_prompt()}",
+    prompt = [f"Approved data:\n{schema.to_prompt()}"]
+    if ctx.dataset:
+        prompt.append(f"Business context:\n{ctx.dataset.to_prompt()}")
+    prompt += [
         f"Question: {state['question']}",
         f"Objective: {plan.objective}",
         f"Your tasks:\n{tasks}",

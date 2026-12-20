@@ -1,0 +1,286 @@
+# Dataset template: the business knowledge the agents get about the restaurant demo.
+# Format: see app/datasets/model.py. Every SQL text here is run by tests/test_datasets.py.
+
+id = "restaurant"
+name = "Restaurant demo"
+description = "A restaurant chain with three branches in Baku: checks, menu, staff, reservations and loyalty members. Generated demo data, updated daily."
+domain = "restaurant"
+schema = "restaurant_analytics"
+currency = "AZN"
+
+instructions = [
+    "Sales count only completed checks: filter status = 'completed' in orders (order_status = 'completed' in order_lines). Cancelled checks were not paid; refunded checks were paid and then refunded.",
+    "Revenue means net_sales (after discounts). Service charge and tips are not revenue.",
+    "Average check = net sales / number of completed checks. Per guest (cover) only for dine_in, using guests.",
+    "Food cost % = food cost / net sales * 100. Items without a costed recipe have NULL cost: say how many sales are not costed instead of treating them as zero.",
+    "For daily totals by branch prefer daily_branch_sales; it already counts only completed checks. A day missing there means no checks were recorded (closed or a POS outage).",
+    "Dates are Baku local time. Weeks start on Monday (date_trunc('week', ...)).",
+    "Item sales come from order_lines: exclude voided lines (voided = false). Negative quantities are returns the POS did not mark as voids, a data quality issue.",
+    "Compare a period with the same period before it, and name both periods with dates.",
+]
+
+sample_questions = [
+    "Why did Khatai branch sales drop in October 2026?",
+    "Which menu items have the highest food cost %, and how did it change after September 2026?",
+    "How does the average check differ by channel and daypart in the last three months?",
+    "Which weekday and hour have the most reservation no-shows?",
+]
+
+[coverage]
+view = "orders"
+column = "order_date"
+
+[[metrics]]
+name = "net_sales"
+description = "Revenue after discounts, from completed checks."
+view = "orders"
+expression = "sum(net_sales)"
+filter = "status = 'completed'"
+unit = "AZN"
+synonyms = ["revenue", "sales", "turnover", "satış", "dövriyyə"]
+
+[[metrics]]
+name = "completed_checks"
+description = "Number of completed (paid) checks."
+view = "orders"
+expression = "count(*)"
+filter = "status = 'completed'"
+synonyms = ["orders", "checks", "transactions", "sifariş", "çek"]
+
+[[metrics]]
+name = "avg_check"
+description = "Average net sales per completed check."
+view = "orders"
+expression = "round(avg(net_sales), 2)"
+filter = "status = 'completed'"
+unit = "AZN"
+synonyms = ["average check", "average order value", "AOV", "orta çek"]
+
+[[metrics]]
+name = "spend_per_guest"
+description = "Average dine-in net sales per guest (cover)."
+view = "orders"
+expression = "round(sum(net_sales) / nullif(sum(guests), 0), 2)"
+filter = "status = 'completed' AND channel = 'dine_in'"
+unit = "AZN"
+synonyms = ["spend per cover", "per head"]
+
+[[metrics]]
+name = "food_cost_pct"
+description = "Ingredient cost as a share of net sales, for checks whose items are all costed."
+view = "orders"
+expression = "round(100.0 * sum(food_cost) / nullif(sum(net_sales) FILTER (WHERE food_cost IS NOT NULL), 0), 1)"
+filter = "status = 'completed'"
+unit = "%"
+synonyms = ["food cost", "COGS %", "ərzaq maya dəyəri"]
+
+[[metrics]]
+name = "discount_rate_pct"
+description = "Discounts as a share of gross sales."
+view = "orders"
+expression = "round(100.0 * sum(discount_amount) / nullif(sum(gross_sales), 0), 2)"
+filter = "status = 'completed'"
+unit = "%"
+synonyms = ["discount share", "endirim"]
+
+[[metrics]]
+name = "cancellation_rate_pct"
+description = "Cancelled checks as a share of all checks."
+view = "orders"
+expression = "round(100.0 * count(*) FILTER (WHERE status = 'cancelled') / count(*), 2)"
+unit = "%"
+synonyms = ["cancel rate", "ləğv"]
+
+[[metrics]]
+name = "table_turn_minutes"
+description = "Average minutes a dine-in table stays occupied (check open to close)."
+view = "orders"
+expression = "round(avg(duration_minutes), 1)"
+filter = "status = 'completed' AND channel = 'dine_in'"
+unit = "minutes"
+synonyms = ["table time", "dwell time", "service time"]
+
+[[metrics]]
+name = "no_show_rate_pct"
+description = "Reservations where the guests did not come, as a share of reservations that were not cancelled."
+view = "reservations"
+expression = "round(100.0 * count(*) FILTER (WHERE is_no_show) / nullif(count(*) FILTER (WHERE status <> 'cancelled'), 0), 2)"
+unit = "%"
+synonyms = ["no-show"]
+
+[[metrics]]
+name = "labor_cost"
+description = "Wages of the staff on shift. For labor cost % of sales, sum labor_daily and daily_branch_sales separately per branch and period, then divide (see the verified query)."
+view = "labor_daily"
+expression = "sum(labor_cost)"
+unit = "AZN"
+synonyms = ["labor cost", "staff cost", "əmək haqqı xərci"]
+
+[[dimensions]]
+name = "branch"
+view = "orders"
+column = "branch"
+description = "Restaurant branch."
+values = ["Sabail", "Yasamal", "Khatai"]
+synonyms = ["location", "store", "restaurant", "filial"]
+
+[[dimensions]]
+name = "channel"
+view = "orders"
+column = "channel"
+description = "How the order was placed."
+values = ["dine_in", "takeaway", "delivery"]
+synonyms = ["sales channel", "order type", "kanal", "çatdırılma (delivery)", "zal (dine_in)"]
+
+[[dimensions]]
+name = "daypart"
+view = "orders"
+column = "daypart"
+description = "Part of the day the check was opened."
+values = ["lunch", "afternoon", "dinner"]
+synonyms = ["meal period", "shift"]
+
+[[dimensions]]
+name = "order_date"
+view = "orders"
+column = "order_date"
+description = "Business date of the check; date_trunc('month', order_date) for months."
+synonyms = ["day", "date", "tarix"]
+
+[[dimensions]]
+name = "weekday"
+view = "orders"
+column = "weekday"
+description = "Weekday name; is_weekend is true on Saturday and Sunday."
+values = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+
+[[dimensions]]
+name = "category"
+view = "order_lines"
+column = "category"
+description = "Menu category of the item sold."
+values = ["Starters", "Soups", "Salads", "Mains", "Kebabs", "Desserts", "Hot drinks", "Cold drinks"]
+synonyms = ["menu category", "kateqoriya"]
+
+[[dimensions]]
+name = "item_name"
+view = "order_lines"
+column = "item_name"
+description = "Menu item (dish or drink)."
+synonyms = ["dish", "product", "menu item", "yemək"]
+
+[[dimensions]]
+name = "table_area"
+view = "orders"
+column = "table_area"
+description = "Where dine-in guests sat; NULL for takeaway and delivery."
+values = ["hall", "terrace"]
+
+[[dimensions]]
+name = "customer_segment"
+view = "customers"
+column = "segment"
+description = "Loyalty member segment."
+values = ["regular", "family", "business", "student"]
+
+[[dimensions]]
+name = "payment_method"
+view = "payments"
+column = "method"
+description = "How a check was paid."
+values = ["cash", "card", "online"]
+
+[[dimensions]]
+name = "reservation_source"
+view = "reservations"
+column = "source"
+description = "Where the reservation was made."
+values = ["phone", "website", "app", "walk_in"]
+
+[[relationships]]
+from_view = "order_lines"
+from_column = "order_id"
+to_view = "orders"
+to_column = "order_id"
+cardinality = "many_to_one"
+description = "a check has many lines"
+
+[[relationships]]
+from_view = "payments"
+from_column = "order_id"
+to_view = "orders"
+to_column = "order_id"
+cardinality = "many_to_one"
+description = "split bills have several payments"
+
+[[relationships]]
+from_view = "orders"
+from_column = "customer_id"
+to_view = "customers"
+to_column = "customer_id"
+cardinality = "many_to_one"
+description = "only for loyalty members"
+
+[[relationships]]
+from_view = "order_lines"
+from_column = "item_id"
+to_view = "menu_items"
+to_column = "item_id"
+cardinality = "many_to_one"
+
+[[relationships]]
+from_view = "orders"
+from_column = "waiter_code"
+to_view = "staff"
+to_column = "staff_code"
+cardinality = "many_to_one"
+
+[[relationships]]
+from_view = "labor_daily"
+from_column = "work_date"
+to_view = "daily_branch_sales"
+to_column = "sales_date"
+cardinality = "many_to_one"
+description = "also join on branch; labor_daily has one row per role"
+
+[[verified_queries]]
+question = "Monthly net sales and average check by branch"
+sql = """
+SELECT date_trunc('month', order_date)::date AS month, branch,
+       count(*) AS completed_checks,
+       sum(net_sales) AS net_sales,
+       round(avg(net_sales), 2) AS avg_check
+FROM restaurant_analytics.orders
+WHERE status = 'completed'
+GROUP BY 1, 2
+ORDER BY 1, 2
+"""
+
+[[verified_queries]]
+question = "Food cost % by menu category, month by month"
+sql = """
+SELECT date_trunc('month', order_date)::date AS month, category,
+       sum(line_sales) AS sales,
+       round(100.0 * sum(line_food_cost) / nullif(sum(line_sales) FILTER (WHERE line_food_cost IS NOT NULL), 0), 1) AS food_cost_pct,
+       count(*) FILTER (WHERE unit_cost IS NULL) AS uncosted_lines
+FROM restaurant_analytics.order_lines
+WHERE order_status = 'completed' AND NOT voided
+GROUP BY 1, 2
+ORDER BY 1, 2
+"""
+
+[[verified_queries]]
+question = "Labor cost as a share of sales per branch and month"
+sql = """
+WITH sales AS (
+    SELECT date_trunc('month', sales_date)::date AS month, branch, sum(net_sales) AS net_sales
+    FROM restaurant_analytics.daily_branch_sales GROUP BY 1, 2
+), labor AS (
+    SELECT date_trunc('month', work_date)::date AS month, branch, sum(labor_cost) AS labor_cost
+    FROM restaurant_analytics.labor_daily GROUP BY 1, 2
+)
+SELECT s.month, s.branch, s.net_sales, l.labor_cost,
+       round(100.0 * l.labor_cost / nullif(s.net_sales, 0), 1) AS labor_cost_pct
+FROM sales s JOIN labor l ON l.month = s.month AND l.branch = s.branch
+ORDER BY 1, 2
+"""
