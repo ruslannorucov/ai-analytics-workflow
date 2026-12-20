@@ -53,11 +53,11 @@ Azerbaijani. View names, column names, SQL and metric names stay in English.
    - Resume with `ApprovalDecision`: approved, rejected with feedback (new SQL), or
      rejected without feedback (run ends as `rejected`).
    - `run_sql`: runs exactly the approved SQL, then `analysis.profile()` computes
-     named metrics (`q1_late_rate_pct_latest`, ...) with Pandas, including the
-     Pearson correlation of every pair of numeric columns when the result has at
-     least 10 rows (`q1_corr_avg_review_score_vs_late_delivery_rate`). A claim that
-     two measures are related is verified only with such a metric; a grouping
-     column against its own row count (a distribution) is never reported as one.
+     named metrics (`q1_late_rate_pct_latest`, ...) with Pandas, and a Pearson
+     correlation only for the column pairs the query names in `correlate`
+     (`q1_corr_late_rate_pct_vs_avg_review_score`), from at least 10 rows. A claim
+     that two measures are related is verified only with such a metric. See
+     [Relationship checks](#relationship-checks).
    - At most `SQL_MAX_ATTEMPTS` SQL generations per run.
 4. **Insight** turns the results into an `InsightReport`. Every verified finding
    must cite metric names or query purposes that exist; otherwise the run ends as
@@ -76,6 +76,22 @@ nodes: resuming never calls the LLM again.
 | `awaiting_approval` | Paused before SQL runs |
 | `rejected` | The reviewer rejected the SQL without feedback |
 | `failed` | An agent failed (LLM error, budget, no valid SQL, unanswerable question) |
+
+## Relationship checks
+
+Whether a correlation is needed depends on the question, so the agents decide it
+and the code computes it:
+
+| Who | What |
+|---|---|
+| Orchestrator | Fills `AnalysisPlan.relationship_checks` only when the question asks whether two measures are related ("does late delivery affect reviews?"), in plain words: the two measures and what they are compared across. A distribution, total, ranking or trend gets none. |
+| SQL & Data Analysis | Returns both measures as columns of one query (one row per item compared) and names the pair in that query's `correlate`. The reviewer sees it in the approval request. |
+| Pandas (`analysis.py`) | Computes the Pearson correlation of exactly those pairs, from at least 10 rows; otherwise a note says why there is none. |
+| Insight | Calls a relationship verified only with such a metric; a check without one goes into limitations. |
+
+Before this, every pair of numeric columns was correlated. A real run then
+reported "review score is negatively correlated with review count (r = -0.604)":
+5 rows of a 1-5 score against its own count, a distribution, not a relationship.
 
 ## Events (stored in `app.run_events`)
 

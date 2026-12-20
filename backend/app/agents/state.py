@@ -14,6 +14,15 @@ from app.models.agent_outputs import InsightOutput, OrchestratorOutput, SqlAnaly
 from app.models.enums import NodeId
 
 
+class ColumnPair(BaseModel):
+    """Two numeric result columns whose correlation the plan asks for."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    first: str = Field(min_length=1, description="A numeric column of this query's result.")
+    second: str = Field(min_length=1, description="Another numeric column of this query's result.")
+
+
 class ProposedQuery(BaseModel):
     """One query written by the LLM (before the SQL guard)."""
 
@@ -21,6 +30,11 @@ class ProposedQuery(BaseModel):
 
     purpose: str = Field(min_length=1, max_length=200, description="What this query answers, in one short sentence.")
     sql: str = Field(min_length=1, description="One PostgreSQL SELECT statement over the approved views.")
+    correlate: list[ColumnPair] = Field(
+        default_factory=list,
+        description="Result column pairs that answer a relationship check of the plan. Empty when the plan "
+                    "has none or this query does not answer one.",
+    )
 
 
 class SqlProposal(BaseModel):
@@ -40,6 +54,7 @@ class CheckedQuery(BaseModel):
     sql: str  # the guarded SQL (re-printed, LIMIT added): exactly what runs after approval
     tables: list[str]
     row_limit: int
+    correlate: list[ColumnPair] = Field(default_factory=list)  # pairs Pandas correlates after the run
 
 
 class ApprovalDecision(BaseModel):
@@ -78,9 +93,10 @@ CHECKPOINT_TYPES: list[tuple[str, str]] = [
         NodeId,
         agent_outputs.AgentStatus, agent_outputs.NextAction, agent_outputs.Confidence,
         OrchestratorOutput, agent_outputs.AnalysisPlan, agent_outputs.PlanStep,
+        agent_outputs.RelationshipCheck,
         SqlAnalysisOutput, agent_outputs.SqlAnalysisResult, agent_outputs.QueryOutput, agent_outputs.Metric,
         InsightOutput, agent_outputs.InsightReport, agent_outputs.VerifiedFinding, agent_outputs.Hypothesis,
-        CheckedQuery,
+        CheckedQuery, ColumnPair,
     )
 ]
 
