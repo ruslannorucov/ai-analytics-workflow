@@ -12,14 +12,17 @@ What is computed depends on the shape of the result:
 - grouped by a category (e.g. customer_state):
                            highest and lowest group, overall average
 - time and category mixed: highest and lowest row (the Insight Agent reads the rows)
-- any result with 2+ numeric columns and at least 10 rows: the Pearson correlation of
-  every pair of them (e.g. review score vs late delivery rate across categories), so
-  a claim that two measures are related rests on a computed number. Below 10 rows a
-  correlation says little (a 1-5 review score against its own count of reviews gave
-  r = -0.6 from 5 rows), so none is computed.
+- correlations: only for the column pairs the agents asked for. The Orchestrator
+  decides from the question whether a relationship must be checked (e.g. "is late
+  delivery related to review scores?"), the SQL Agent names the two result columns,
+  and the Pearson correlation is computed here from at least 10 rows, so a claim
+  that two measures are related rests on a computed number. Nothing is correlated
+  by default: computing every pair produced numbers nobody asked for (a 1-5 review
+  score against its own count of reviews gave r = -0.6 from 5 rows).
 """
 
 import re
+from collections.abc import Iterable
 from decimal import Decimal
 
 import pandas as pd
@@ -43,16 +46,25 @@ def to_dataframe(result: QueryResult) -> pd.DataFrame:
     return frame
 
 
-def profile(prefix: str, frame: pd.DataFrame) -> tuple[list[Metric], list[str]]:
-    """Metrics and notes for one query result. `prefix` (e.g. "q1") keeps names unique."""
+def profile(
+    prefix: str, frame: pd.DataFrame, correlate: Iterable[tuple[str, str]] = ()
+) -> tuple[list[Metric], list[str]]:
+    """Metrics and notes for one query result. `prefix` (e.g. "q1") keeps names unique.
+
+    `correlate`: column pairs whose correlation was asked for; no other pair is correlated.
+    """
+    metrics, notes = _profile(prefix, frame)
+    correlations, correlation_notes = _correlations(prefix, frame, list(correlate))
+    return metrics + correlations, notes + correlation_notes
+
+
+def _profile(prefix: str, frame: pd.DataFrame) -> tuple[list[Metric], list[str]]:
     notes: list[str] = []
     if frame.empty:
         return [], [f"{prefix}: the query returned no rows."]
 
     numeric = [
-        c for c in frame.columns
-        if pd.api.types.is_numeric_dtype(frame[c]) and not pd.api.types.is_bool_dtype(frame[c])
-        and not _ID_NAME.search(str(c))
+        c for c in frame.columns if _is_measure(frame[c]) and not _ID_NAME.search(str(c))
     ][:MAX_NUMERIC_COLUMNS]
     if not numeric:
         return [], [f"{prefix}: no numeric columns to measure; see the sample rows."]
@@ -71,7 +83,7 @@ def profile(prefix: str, frame: pd.DataFrame) -> tuple[list[Metric], list[str]]:
             notes.append(f"{prefix}: rows mix {time_column} with {mixed}; compare groups in the sample rows.")
         label = time_column or (labels[0] if labels else None)
         metrics = _groups(prefix, frame, label, numeric)
-    return metrics + _correlations(prefix, frame, numeric), notes
+    return metrics, notes
 
 
 def _time_column(frame: pd.DataFrame, numeric: list[str]) -> str | None:
@@ -134,25 +146,38 @@ def _groups(prefix: str, frame: pd.DataFrame, label: str | None, numeric: list[s
     return metrics
 
 
-def _correlations(prefix: str, frame: pd.DataFrame, numeric: list[str]) -> list[Metric]:
-    """Pearson correlation of every pair of numeric columns across the rows."""
-    metrics = []
-    for i, first in enumerate(numeric):
-        for second in numeric[i + 1:]:
-            pair = frame[[first, second]].dropna()
-            if len(pair) < MIN_ROWS_FOR_CORRELATION or pair[first].nunique() < 2 or pair[second].nunique() < 2:
-                continue
-            r = float(pair[first].corr(pair[second]))
-            strength = "strong" if abs(r) >= 0.7 else "moderate" if abs(r) >= 0.3 else "weak or none"
-            direction = "" if abs(r) < 0.3 else (" positive" if r > 0 else " negative")
-            metrics.append(Metric(
-                name=f"{prefix}_corr_{first}_vs_{second}",
-                value=round(r, 3),
-                unit="r",
-                description=f"Pearson correlation of {first} and {second} across {len(pair)} rows: "
-                            f"{strength}{direction} (-1 to 1; |r| < 0.3 weak, 0.3-0.7 moderate, >= 0.7 strong)",
-            ))
-    return metrics
+def _correlations(prefix: str, frame: pd.DataFrame, pairs: list[tuple[str, str]]) -> tuple[list[Metric], list[str]]:
+    """Pearson correlation of each requested pair of numeric columns across the rows."""
+    metrics, notes = [], []
+    for first, second in pairs:
+        missing = [c for c in (first, second) if c not in frame.columns or not _is_measure(frame[c])]
+        if missing:
+            notes.append(f"{prefix}: no correlation of {first} and {second}: "
+                         f"{', '.join(missing)} is not a numeric column of the result.")
+            continue
+        pair = frame[[first, second]].dropna()
+        if len(pair) < MIN_ROWS_FOR_CORRELATION:
+            notes.append(f"{prefix}: no correlation of {first} and {second}: only {len(pair)} rows, "
+                         f"at least {MIN_ROWS_FOR_CORRELATION} are needed.")
+            continue
+        if pair[first].nunique() < 2 or pair[second].nunique() < 2:
+            notes.append(f"{prefix}: no correlation of {first} and {second}: one of them does not vary.")
+            continue
+        r = float(pair[first].corr(pair[second]))
+        strength = "strong" if abs(r) >= 0.7 else "moderate" if abs(r) >= 0.3 else "weak or none"
+        direction = "" if abs(r) < 0.3 else (" positive" if r > 0 else " negative")
+        metrics.append(Metric(
+            name=f"{prefix}_corr_{first}_vs_{second}",
+            value=round(r, 3),
+            unit="r",
+            description=f"Pearson correlation of {first} and {second} across {len(pair)} rows: "
+                        f"{strength}{direction} (-1 to 1; |r| < 0.3 weak, 0.3-0.7 moderate, >= 0.7 strong)",
+        ))
+    return metrics, notes
+
+
+def _is_measure(series: pd.Series) -> bool:
+    return pd.api.types.is_numeric_dtype(series) and not pd.api.types.is_bool_dtype(series)
 
 
 def _scalar(value):

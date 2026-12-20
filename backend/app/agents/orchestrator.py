@@ -55,6 +55,10 @@ Rules for the plan:
   months are incomplete. Never count an incomplete month: if the data ends with
   incomplete months, "the last three months" are the three complete months before
   them. Write the exact months you chose in assumptions.
+- relationship_checks: fill only when the question asks whether two measures are
+  related ("is X related to Y", "does X affect Y", "why do some categories get worse
+  reviews"). Name both measures and what they are compared across. Leave it empty
+  for a distribution, a total, a ranking or a trend: then no correlation is computed.
 - If the approved views cannot answer the question, set answerable to false,
   explain why in reason and leave plan empty.
 """ + ANSWER_IN_QUESTION_LANGUAGE

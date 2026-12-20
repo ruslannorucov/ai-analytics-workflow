@@ -26,6 +26,7 @@ PLAN = AnalysisPlan(
     objective="Find why late deliveries rose.",
     steps=[{"step_id": 1, "agent": "sql_analysis", "task": "Monthly late delivery rate."}],
     assumptions=["The last three complete months are June to August 2018."],
+    relationship_checks=[{"first_measure": "late rate", "second_measure": "review score", "across": "states"}],
 )
 QUERY = QueryOutput(
     purpose="Monthly late delivery rate",

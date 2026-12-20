@@ -37,9 +37,8 @@ Rules:
 - A relationship between two measures ("X is related to Y", "X drives Y") is a
   verified finding only when a *_corr_* metric backs it; quote its r value.
   Correlation is not causation: a cause is always a hypothesis.
-  A correlation between the column the rows are grouped by (e.g. review_score 1-5)
-  and the count of rows per group only describes a distribution, not a relationship
-  between two measures: never report it as a finding.
+  Correlations exist only for the relationship checks of the plan; when a check has
+  no *_corr_* metric (too few rows, see the notes), say so in limitations.
 - hypotheses: possible causes the data does not prove. Say why each is plausible,
   how to verify it, and your confidence.
 - Mention data limits, e.g. incomplete months at the edge of the data or small
@@ -67,6 +66,9 @@ def run(state: WorkflowState, ctx: AgentContext, config: RunnableConfig) -> dict
         f"Question: {state['question']}",
         f"Objective: {plan.objective}",
         "Assumptions:\n" + "\n".join(f"- {a}" for a in plan.assumptions) if plan.assumptions else "Assumptions: none",
+        "Relationship checks:\n" + "\n".join(
+            f"- {c.first_measure} vs {c.second_measure}, across {c.across}" for c in plan.relationship_checks
+        ) if plan.relationship_checks else "Relationship checks: none (no correlation was computed)",
         f"Analysis results (JSON):\n{json.dumps(results, ensure_ascii=False, default=str)}",
     ])
     ctx.log(NODE, f"Interpreting {len(analysis.queries)} results and {len(analysis.metrics)} metrics")
