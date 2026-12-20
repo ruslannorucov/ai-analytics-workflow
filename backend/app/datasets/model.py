@@ -9,6 +9,9 @@ and no credentials, only what a data analyst would tell a new colleague:
 - relationships: how the views join
 - verified_queries: questions with SQL that a person checked
 - sample_questions: shown in the interface to get started
+- quality_checks: known data problems to look for, as SQL that counts the
+  rows with the problem (like dbt tests or Soda checks); the Data Quality Agent
+  runs those that concern the views a question reads
 
 The concepts follow the Open Semantic Interchange (OSI) semantic model and the
 semantic models of Snowflake Cortex Analyst and Databricks Genie, so a template
@@ -20,6 +23,7 @@ tests (tests/test_datasets.py): a template cannot teach the agents a wrong query
 
 import datetime as dt
 import re
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -74,6 +78,19 @@ class VerifiedQuery(_Strict):
     sql: str = Field(min_length=10)
 
 
+class QualityCheckSpec(_Strict):
+    """A dataset-level data quality check: `sql` returns one row whose first column
+    counts the rows with the problem (0 = pass)."""
+
+    name: str = Field(pattern=IDENTIFIER)
+    description: str = Field(min_length=1)  # what the counted rows are, e.g. "payments recorded twice"
+    dimension: Literal["completeness", "uniqueness", "validity", "consistency", "timeliness"]
+    views: list[str] = Field(min_length=1)  # the check runs when a question reads one of these views
+    sql: str = Field(min_length=10)
+    severity: Literal["info", "warning", "fail"] = "warning"  # the status when rows are found
+    recommendation: str | None = None
+
+
 class DatasetTemplate(_Strict):
     id: str = Field(pattern=IDENTIFIER, max_length=40)
     name: str = Field(min_length=1, max_length=60)
@@ -83,11 +100,13 @@ class DatasetTemplate(_Strict):
     currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
     allowed_views: list[str] | None = None  # None = every view the read-only role can read in the schema
     coverage: Coverage | None = None
+    freshness_days: int | None = Field(default=None, ge=1)  # the latest data should be at most this old
     instructions: list[str] = []
     dimensions: list[Dimension] = []
     metrics: list[Metric] = []
     relationships: list[Relationship] = []
     verified_queries: list[VerifiedQuery] = []
+    quality_checks: list[QualityCheckSpec] = []
     sample_questions: list[str] = Field(default=[], max_length=6)
 
     model_config = ConfigDict(extra="forbid", frozen=True, populate_by_name=True)
@@ -103,7 +122,8 @@ class DatasetTemplate(_Strict):
     @model_validator(mode="after")
     def _unique_names(self):
         for kind, names in (("dimension", [d.name for d in self.dimensions]),
-                            ("metric", [m.name for m in self.metrics])):
+                            ("metric", [m.name for m in self.metrics]),
+                            ("quality check", [q.name for q in self.quality_checks])):
             duplicates = sorted({n for n in names if names.count(n) > 1})
             if duplicates:
                 raise ValueError(f"duplicate {kind} names: {', '.join(duplicates)}")
@@ -128,6 +148,8 @@ class DatasetTemplate(_Strict):
         views |= {r.from_view for r in self.relationships} | {r.to_view for r in self.relationships}
         if self.coverage:
             views.add(self.coverage.view)
+        for check in self.quality_checks:
+            views |= set(check.views)
         return views
 
     # -- prompt text -------------------------------------------------------------------

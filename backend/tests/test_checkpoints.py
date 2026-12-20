@@ -74,13 +74,15 @@ def test_paused_run_continues_after_a_restart(start_process, repository, db_sett
     assert [call["schema"] for call in llm.calls] == ["InsightReport"]
     steps = repository.list_steps(paused.run_id)
     assert [(s.node_id, s.status) for s in steps] == [
-        ("orchestrator", StepStatus.COMPLETED), ("sql_analysis", StepStatus.COMPLETED), ("insight", StepStatus.COMPLETED),
+        ("orchestrator", StepStatus.COMPLETED), ("sql_analysis", StepStatus.COMPLETED),
+        ("data_quality", StepStatus.COMPLETED), ("insight", StepStatus.COMPLETED),
     ]
     events = [e.event_type for e in repository.list_events(paused.run_id) if e.event_type != "log"]
     assert events == [
         "run_started", "node_started", "node_completed", "data_passed",
         "node_started", "awaiting_approval",  # first process
-        "approval_received", "node_completed", "data_passed", "node_started", "node_completed",
+        "approval_received", "node_completed", "data_passed",
+        "node_started", "node_completed", "data_passed", "node_started", "node_completed",
         "run_completed",  # second process
     ]
     assert _checkpoint_rows(db_settings, paused.run_id) == 0  # deleted when the run ended

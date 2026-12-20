@@ -660,6 +660,11 @@ body.is-resizing {
   background: var(--sf2);
   color: var(--mu);
 }
+.mini-tile.s-skipped {
+  background: var(--sf2);
+  color: var(--mu);
+  opacity: 0.55;
+}
 .mini-tile.s-running {
   box-shadow: 0 0 0 2px var(--run);
 }
@@ -1166,6 +1171,15 @@ body.is-resizing {
   background: var(--sf2);
   color: var(--mu);
 }
+.s-skipped .tile {
+  background: var(--sf2);
+  color: var(--mu);
+  border-style: dashed;
+}
+.s-skipped .flow-node-name,
+.s-skipped .flow-node-line {
+  opacity: 0.6;
+}
 .s-running .tile {
   border-color: var(--run);
   box-shadow: 0 0 0 4px var(--runs);
@@ -1401,6 +1415,33 @@ body.is-resizing {
   font-size: 12.5px;
   color: var(--mu);
   word-break: break-word;
+}
+.quality-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 11px 13px;
+  border-radius: 12px;
+  background: var(--sf2);
+}
+.quality-item.q-fail {
+  background: var(--bads);
+}
+.quality-item.q-warning {
+  background: var(--waits);
+}
+.quality-status {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--mu);
+}
+.q-fail .quality-status {
+  color: var(--bad);
+}
+.q-warning .quality-status {
+  color: var(--wait);
 }
 .hypothesis {
   display: flex;

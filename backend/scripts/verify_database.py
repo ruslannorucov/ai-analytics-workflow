@@ -11,7 +11,8 @@ Checks, as analytics_reader (the role AI agents will use):
 - raw tables and run history are NOT readable
 - writing, creating tables, and switching off read-only are all refused
 Checks, as app_writer:
-- run history and workflow checkpoints can be written (inside a transaction that is rolled back)
+- run history (steps, events, the capability gaps log) and workflow checkpoints can be written
+  (inside a transaction that is rolled back); the capability gaps log cannot be deleted
 - company data is NOT readable
 
 Prints one line per check. Exit code 0 only if every check passes.
@@ -128,8 +129,11 @@ def check_writer() -> None:
             ).fetchone()[0]
             conn.execute("INSERT INTO app.run_steps (run_id, node_id, status) VALUES (%s, 'orchestrator', 'running')", [run_id])
             conn.execute("INSERT INTO app.run_events (run_id, seq, event_type, node_id) VALUES (%s, 1, 'run_started', NULL)", [run_id])
+            conn.execute("INSERT INTO app.run_steps (run_id, node_id, status) VALUES (%s, 'insight', 'skipped')", [run_id])
+            conn.execute("INSERT INTO app.capability_gaps (run_id, node_id, kind, request, reason) "
+                         "VALUES (%s, 'orchestrator', 'capability', 'verify', 'verify')", [run_id])
             conn.execute("UPDATE app.runs SET status = 'completed', finished_at = now() WHERE id = %s", [run_id])
-            report(True, "write run, step and event (rolled back)")
+            report(True, "write run, steps, event and capability gap (rolled back)")
         except psycopg.Error as exc:
             report(False, "write run history", str(exc).splitlines()[0])
         finally:
@@ -146,6 +150,7 @@ def check_writer() -> None:
             conn.rollback()
         conn.autocommit = True
         expect_denied(conn, "delete run history", "DELETE FROM app.runs")
+        expect_denied(conn, "change the capability gaps log", "DELETE FROM app.capability_gaps")
         expect_denied(conn, "read company data analytics.orders", "SELECT * FROM analytics.orders LIMIT 1")
         expect_denied(conn, "read raw table olist.orders", "SELECT * FROM olist.orders LIMIT 1")
 

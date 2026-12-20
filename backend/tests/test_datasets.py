@@ -137,6 +137,10 @@ def test_every_template_query_runs(datasets, dataset_id):
         assert source.execute_query(query.sql).row_count > 0, query.question
     first, last = source.execute_query(template.coverage_sql()).rows[0]
     assert first is not None and first <= last
+    for check in template.quality_checks:  # one number: how many rows have the problem
+        result = source.execute_query(check.sql)
+        assert result.columns and len(result.columns) == 1 and result.row_count == 1, check.name
+        assert isinstance(result.rows[0][0], int) and result.rows[0][0] >= 0, check.name
 
 
 def test_dimension_values_are_the_values_in_the_data(datasets):

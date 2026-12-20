@@ -128,6 +128,7 @@ def test_approved_run_completes_and_records_everything(make_runner, repository):
     assert [(s.node_id, s.status, s.attempt) for s in steps] == [
         ("orchestrator", StepStatus.COMPLETED, 1),
         ("sql_analysis", StepStatus.COMPLETED, 1),
+        ("data_quality", StepStatus.COMPLETED, 1),
         ("insight", StepStatus.COMPLETED, 1),
     ]
     analysis = steps[1].output["payload"]
@@ -142,6 +143,7 @@ def test_approved_run_completes_and_records_everything(make_runner, repository):
         ("node_started", "sql_analysis"), ("awaiting_approval", "sql_analysis"),
         ("approval_received", "sql_analysis"),
         ("node_completed", "sql_analysis"), ("data_passed", "sql_analysis"),
+        ("node_started", "data_quality"), ("node_completed", "data_quality"), ("data_passed", "data_quality"),
         ("node_started", "insight"), ("node_completed", "insight"),
         ("run_completed", None),
     ]
@@ -229,7 +231,8 @@ def test_rejection_with_feedback_writes_new_sql(make_runner, repository):
 
     outcome = runner.resume(outcome.run_id, ApprovalDecision(approved=True))
     assert outcome.status is RunStatus.COMPLETED
-    assert [s.node_id for s in repository.list_steps(outcome.run_id)] == ["orchestrator", "sql_analysis", "insight"]
+    assert [s.node_id for s in repository.list_steps(outcome.run_id)] == [
+        "orchestrator", "sql_analysis", "data_quality", "insight"]
 
 
 def test_rejection_without_feedback_ends_the_run(make_runner, repository):
@@ -241,6 +244,7 @@ def test_rejection_without_feedback_ends_the_run(make_runner, repository):
     steps = repository.list_steps(outcome.run_id)
     assert [(s.node_id, s.status) for s in steps] == [
         ("orchestrator", StepStatus.COMPLETED), ("sql_analysis", StepStatus.REJECTED),
+        ("data_quality", StepStatus.SKIPPED), ("insight", StepStatus.SKIPPED),  # the run ended before them
     ]
     assert llm.calls_for("InsightReport") == []
     assert ("node_failed", "sql_analysis") in _events(repository, outcome.run_id)
@@ -277,7 +281,8 @@ def test_too_many_attempts_fail_the_run(make_runner, repository):
 
     assert outcome.status is RunStatus.FAILED and "No valid SQL after 2 attempts" in outcome.error
     assert len(llm.calls_for("SqlProposal")) == 2
-    assert repository.list_steps(outcome.run_id)[-1].status is StepStatus.FAILED
+    statuses = {s.node_id: s.status for s in repository.list_steps(outcome.run_id)}
+    assert statuses["sql_analysis"] is StepStatus.FAILED and statuses["insight"] is StepStatus.SKIPPED
 
 
 def test_unanswerable_question_stops_at_the_orchestrator(make_runner, repository):
@@ -286,7 +291,10 @@ def test_unanswerable_question_stops_at_the_orchestrator(make_runner, repository
     outcome = runner.submit("[test] What will the weather be tomorrow?")
 
     assert outcome.status is RunStatus.FAILED and outcome.error == "There is no weather data."
-    assert [s.node_id for s in repository.list_steps(outcome.run_id)] == ["orchestrator"]
+    assert [(s.node_id, s.status) for s in repository.list_steps(outcome.run_id)] == [
+        ("orchestrator", StepStatus.FAILED), ("sql_analysis", StepStatus.SKIPPED),
+        ("data_quality", StepStatus.SKIPPED), ("insight", StepStatus.SKIPPED),
+    ]
 
 
 def test_agent_crash_becomes_a_failed_step(make_runner, repository, caplog):
@@ -359,7 +367,7 @@ def test_public_errors_keep_user_messages_and_hide_internals():
 def _report_quoting_the_peak(offset: float):
     """An InsightReport whose finding quotes the real peak late rate (+ offset), read from the prompt."""
     def answer(prompt: str) -> InsightReport:
-        results = json.loads(prompt.split("Analysis results (JSON):\n", 1)[1])
+        results = json.loads(prompt.split("Analysis results (JSON):\n", 1)[1].split("\n\nData quality", 1)[0])
         peak = next(m["value"] for m in results["metrics"] if m["name"] == "q1_late_rate_pct_peak")
         return InsightReport.model_validate({**REPORT.model_dump(), "verified_findings": [{
             "statement": f"The late delivery rate peaked at {peak + offset:.1f}%.",
@@ -388,3 +396,84 @@ def test_a_number_not_in_the_evidence_needs_review(make_runner, repository):
     warnings = [e.payload for e in repository.list_events(outcome.run_id)
                 if e.event_type == "log" and e.payload["level"] == "warning"]
     assert any("not in the analysis results" in w["message"] for w in warnings)
+
+
+# -- M1: route, Data Quality Agent, "I can't do this" log ----------------------------------
+
+
+def test_plan_decides_the_route_and_data_quality_runs_after_the_data():
+    from app.agents.orchestrator import route_for
+    from app.models.agent_outputs import AnalysisPlan
+    from app.models.enums import NodeId
+
+    assert route_for(AnalysisPlan.model_validate(PLAN.plan.model_dump())) == [
+        NodeId.ORCHESTRATOR, NodeId.SQL_ANALYSIS, NodeId.DATA_QUALITY, NodeId.INSIGHT]
+
+
+def test_a_route_must_follow_the_edges():
+    from app.workflow.definition import WORKFLOW
+    from app.workflow.graph import check_route
+
+    check_route(["orchestrator", "sql_analysis", "data_quality", "insight"], WORKFLOW)
+    with pytest.raises(ValueError, match="does not start at orchestrator"):
+        check_route(["sql_analysis", "insight"], WORKFLOW)
+    with pytest.raises(ValueError, match="no edge from orchestrator to insight"):
+        check_route(["orchestrator", "insight"], WORKFLOW)
+
+
+def test_quality_report_reaches_the_insight_agent(make_runner, repository):
+    runner, llm = make_runner(_answers())
+    outcome = runner.resume(runner.submit(QUESTION).run_id, ApprovalDecision(approved=True))
+
+    assert outcome.status is RunStatus.COMPLETED, outcome.error
+    quality = next(s for s in repository.list_steps(outcome.run_id) if s.node_id == "data_quality")
+    checks = {c["name"]: c for c in quality.output["payload"]["checks"]}
+    assert checks["row_limit"]["status"] == "pass"
+    assert checks["delivered_without_delivery_date"]["status"] == "warning"  # e-commerce template check
+    assert quality.input["views_read"] == ["order_delivery"]
+    prompt = llm.calls_for("InsightReport")[0]["user"]
+    assert "Data quality (" in prompt and "delivered without a delivery date" in prompt
+
+
+def test_a_failed_quality_check_needs_review(make_runner, repository):
+    empty = "SELECT customer_state, count(*) AS orders FROM analytics.order_delivery " \
+            "WHERE customer_state = 'XX' GROUP BY customer_state"
+    sql = SqlProposal(approach="One query.", queries=[{"purpose": "Nothing", "sql": empty}])
+    runner, _ = make_runner(_answers(sql=[sql]))
+    outcome = runner.resume(runner.submit(QUESTION).run_id, ApprovalDecision(approved=True))
+
+    assert outcome.status is RunStatus.NEEDS_REVIEW
+    assert "1 data quality checks failed" in outcome.error
+    statuses = {s.node_id: s.status for s in repository.list_steps(outcome.run_id)}
+    assert statuses["data_quality"] is StepStatus.NEEDS_REVIEW  # reported, and the answer still came
+
+
+def test_what_cannot_be_done_is_logged_and_told(make_runner, repository):
+    from app.models.agent_outputs import CapabilityGap
+
+    partial = PLAN.model_copy(update={"cannot_do": [CapabilityGap(
+        request="Forecast next month's late rate", kind="capability", reason="No forecasting tool yet.")]})
+    runner, llm = make_runner(_answers(plan=partial))
+    outcome = runner.resume(runner.submit(QUESTION).run_id, ApprovalDecision(approved=True))
+
+    assert outcome.status is RunStatus.COMPLETED, outcome.error
+    gaps = [g for g in repository.list_capability_gaps(limit=200) if g.run_id == outcome.run_id]
+    assert [(g.node_id, g.kind, g.request) for g in gaps] == [
+        ("orchestrator", "capability", "Forecast next month's late rate")]
+    assert gaps[0].question == QUESTION and gaps[0].dataset == "ecommerce"
+    prompt = llm.calls_for("InsightReport")[0]["user"]
+    assert "Not possible in this run:\n- Forecast next month's late rate: No forecasting tool yet." in prompt
+
+
+def test_a_refused_question_is_in_the_log(make_runner, repository):
+    no = OrchestratorDecision(answerable=False, reason="There is no weather data.")
+    runner, _ = make_runner(_answers(plan=no))
+    outcome = runner.submit("[test] What will the weather be tomorrow?")
+
+    [gap] = [g for g in repository.list_capability_gaps(limit=200) if g.run_id == outcome.run_id]
+    assert gap.kind == "data" and gap.request == "[test] What will the weather be tomorrow?"
+    assert gap.reason == "There is no weather data."
+    skipped = [e for e in repository.list_events(outcome.run_id) if e.event_type == "node_skipped"]
+    assert [e.node_id for e in skipped] == ["sql_analysis", "data_quality", "insight"]
+    assert skipped[0].payload == {"label": "SQL & Data Analysis Agent", "status": "skipped",
+                                  "summary": "The run ended before this step."}

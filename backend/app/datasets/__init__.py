@@ -17,7 +17,16 @@ from .catalog import (
     load_template,
     load_templates,
 )
-from .model import Coverage, DatasetTemplate, Dimension, Metric, Relationship, VerifiedQuery, describe_coverage
+from .model import (
+    Coverage,
+    DatasetTemplate,
+    Dimension,
+    Metric,
+    QualityCheckSpec,
+    Relationship,
+    VerifiedQuery,
+    describe_coverage,
+)
 
 __all__ = [
     "TEMPLATES_DIR",
@@ -27,6 +36,7 @@ __all__ = [
     "DatasetTemplate",
     "Dimension",
     "Metric",
+    "QualityCheckSpec",
     "Relationship",
     "UnknownDatasetError",
     "VerifiedQuery",

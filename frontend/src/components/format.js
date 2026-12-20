@@ -19,6 +19,7 @@ export const SHORT_NAMES = {
   orchestrator: 'Orchestrator',
   sql_analysis: 'SQL Agent',
   sql_review: 'Your review',
+  data_quality: 'Data Quality',
   insight: 'Insight',
 };
 export const shortName = (id, fallback) => SHORT_NAMES[id] ?? fallback ?? id;

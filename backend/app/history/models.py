@@ -52,6 +52,20 @@ class RunStep(_Record):
     error: str | None
 
 
+class CapabilityGapRecord(_Record):
+    """A part of a request the platform could not do (app.capability_gaps), with its run."""
+
+    id: int
+    run_id: UUID
+    node_id: str
+    kind: str
+    request: str
+    reason: str
+    created_at: dt.datetime
+    question: str
+    dataset: str
+
+
 class RunEvent(_Record):
     id: int
     run_id: UUID

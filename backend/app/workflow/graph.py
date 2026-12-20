@@ -8,8 +8,14 @@ Every agent is wrapped in the same way (_agent_node):
     record node_started -> run the agent -> record node_completed / node_failed
     -> record data_passed when the output moves on to the next node
 An agent that raises becomes a failed AgentResult, so one broken agent ends the
-run cleanly instead of crashing it. After each node a router reads the agent's
-next_action: "continue" follows the edge, anything else ends the run.
+run cleanly instead of crashing it.
+
+Routing (M1): the Orchestrator's result carries a route, the agents of this run
+in order, computed by code from the plan. After each node a router reads the
+agent's next_action: "continue" follows the edge to the next node of the route,
+anything else ends the run. Nodes outside the route are recorded as skipped as
+soon as the route is known; nodes the run never reached are recorded as skipped
+when it ends (recorder.run_finished). No LLM call decides a step: the plan does.
 """
 
 import logging
@@ -35,6 +41,8 @@ from .recorder import RunRecorder
 
 logger = logging.getLogger(__name__)
 
+SKIPPED_BY_PLAN = "Not needed for this question: the plan does not use this agent."
+
 
 @dataclass(kw_only=True)
 class WorkflowContext(AgentContext):
@@ -55,19 +63,40 @@ def build_workflow_graph(
     builder = StateGraph(WorkflowState, context_schema=WorkflowContext)
     for node in definition.nodes:
         outgoing = [edge for edge in definition.edges if edge.source == node.id]
-        if len(outgoing) > 1:
-            raise NotImplementedError(f"{node.id} has several outgoing edges; branching is not supported yet")
-        edge = outgoing[0] if outgoing else None
-        builder.add_node(node.id.value, _agent_node(agents[node.id], edge))
-        targets = [edge.target.value, END] if edge else [END]
-        builder.add_conditional_edges(node.id.value, _router(node.id.value, edge), targets)
+        builder.add_node(node.id.value, _agent_node(agents[node.id], outgoing, definition))
+        targets = [edge.target.value for edge in outgoing] + [END]
+        builder.add_conditional_edges(node.id.value, _router(node.id.value, outgoing), targets)
     builder.add_edge(START, definition.entry_node.value)
     # The checkpointer saves the state after every node: it is what lets a run
     # pause at interrupt() and continue later with Command(resume=...).
     return builder.compile(checkpointer=checkpointer)
 
 
-def _agent_node(agent: Agent, edge: WorkflowEdge | None):
+def next_edge(node_id: str, outgoing: list[WorkflowEdge], state: dict) -> WorkflowEdge | None:
+    """The edge a run follows after `node_id`, or None when the run ends there."""
+    result = state.get(node_id)
+    if result is None or result.next_action is not NextAction.CONTINUE:
+        return None
+    route = state.get("route")
+    if not route:  # a run planned before routes existed (its checkpoint has none)
+        return outgoing[0] if len(outgoing) == 1 else None
+    if node_id not in route or route.index(node_id) == len(route) - 1:
+        return None
+    target = route[route.index(node_id) + 1]
+    return next((edge for edge in outgoing if edge.target.value == target), None)
+
+
+def check_route(route: list[str], definition: WorkflowDefinition) -> None:
+    """A route must start at the entry node and follow edges of the definition."""
+    if not route or route[0] != definition.entry_node.value:
+        raise ValueError(f"route {route} does not start at {definition.entry_node.value}")
+    edges = {(edge.source.value, edge.target.value) for edge in definition.edges}
+    for source, target in zip(route, route[1:]):
+        if (source, target) not in edges:
+            raise ValueError(f"route {route}: there is no edge from {source} to {target}")
+
+
+def _agent_node(agent: Agent, outgoing: list[WorkflowEdge], definition: WorkflowDefinition):
     node_id = agent.node_id.value
 
     def node(state: WorkflowState, runtime: Runtime[WorkflowContext], config: RunnableConfig) -> dict:
@@ -87,9 +116,24 @@ def _agent_node(agent: Agent, edge: WorkflowEdge | None):
             )
             update = {node_id: result}
 
+        if update.get("route"):
+            try:
+                check_route(update["route"], definition)
+            except ValueError as exc:
+                result = agent.output_model(status=AgentStatus.FAILED, summary=f"{node_id} failed.",
+                                            error=public_error(node_id, exc), next_action=NextAction.STOP)
+                update = {node_id: result}
+
         status = StepStatus.REJECTED if update.get("sql_rejected") else StepStatus(result.status.value)
         ctx.recorder.node_finished(node_id, result, status, ctx.llm.usage_for(node_id))
-        if edge is not None and result.next_action is NextAction.CONTINUE:
+        if getattr(result, "capability_gaps", None):
+            ctx.recorder.capability_gaps(node_id, result.capability_gaps)
+        if update.get("route"):
+            for skipped in definition.nodes:
+                if skipped.id.value not in update["route"]:
+                    ctx.recorder.node_skipped(skipped.id.value, SKIPPED_BY_PLAN)
+        edge = next_edge(node_id, outgoing, {**state, **update})
+        if edge is not None:
             ctx.recorder.data_passed(edge, result)
         return update
 
@@ -97,12 +141,10 @@ def _agent_node(agent: Agent, edge: WorkflowEdge | None):
     return node
 
 
-def _router(node_id: str, edge: WorkflowEdge | None):
+def _router(node_id: str, outgoing: list[WorkflowEdge]):
     def route(state: WorkflowState) -> str:
-        result = state.get(node_id)
-        if edge is not None and result is not None and result.next_action is NextAction.CONTINUE:
-            return edge.target.value
-        return END
+        edge = next_edge(node_id, outgoing, state)
+        return edge.target.value if edge else END
 
     return route
 

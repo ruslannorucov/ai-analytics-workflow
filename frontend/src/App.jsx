@@ -244,6 +244,7 @@ export default function App() {
           onClose={() => setPanelOpen(false)}
           state={state}
           workflow={workflow}
+          dataset={dataset}
           replaying={replay.replaying}
           width={panelWidth}
           onResize={setPanelWidth}

@@ -1,18 +1,26 @@
 # AI agents (Phase 4)
 
-Three agents answer a question together. LangGraph runs them as a graph, keeps the
+Four agents answer a question together. LangGraph runs them as a graph, keeps the
 run's state between steps, and pauses the run while a human approves the SQL.
 
 ```
 question
    |
    v
-Orchestrator Agent ------------> SQL & Data Analysis Agent ---------------> Insight Agent ---> answer
- AnalysisPlan        "Analysis plan"   write_sql -> review_sql -> run_sql   "Query results    InsightReport
-                                          ^   (interrupt:     |              and metrics"
-                                          |    human approval)|
-                                          +-- guard error / rejection with feedback / database error
+Orchestrator Agent -------> SQL & Data Analysis Agent ----------> Data Quality Agent ---------> Insight Agent ---> answer
+ AnalysisPlan + route        write_sql -> review_sql -> run_sql    QualityReport                 InsightReport
+ + cannot_do                    ^   (interrupt:     |              (code only, no LLM)
+                                |    human approval)|
+                                +-- guard error / rejection with feedback / database error
 ```
+
+M1: the plan decides the route. Code (`route_for` in `orchestrator.py`) turns the
+agents named in the plan's steps into the order the run follows: the data agents
+first, the Data Quality Agent whenever data was read, the Insight Agent last. The
+graph has one conditional edge per node (`next_edge` in `graph.py`); agents the
+route leaves out, and agents a run never reached, are recorded as `skipped`
+(a step with that status and a `node_skipped` event). No LLM call decides a step.
+New agents (Excel, dashboards, reports) join the route the same way.
 
 ## Code map
 
@@ -27,6 +35,7 @@ Orchestrator Agent ------------> SQL & Data Analysis Agent ---------------> Insi
 | `app/agents/orchestrator.py` | Orchestrator Agent |
 | `app/agents/sql_analysis.py` | SQL & Data Analysis Agent (a subgraph with the approval pause) |
 | `app/agents/analysis.py` | Pandas metrics computed from query results |
+| `app/agents/data_quality.py` | Data Quality Agent: result, dataset and freshness checks (code only) |
 | `app/agents/insight.py` | Insight Agent and the evidence check |
 | `app/llm/` | Provider-independent LLM layer and the budget guard |
 | `app/datasets/` | Dataset templates (business rules, metrics, examples) and one Data Source per dataset. See [datasets.md](datasets.md) |
@@ -48,7 +57,10 @@ Azerbaijani. View names, column names, SQL and metric names stay in English.
    (rules, metric definitions, dimensions) and the data period (read from the
    database by code), and returns `OrchestratorDecision`
    (structured output): can the data answer the question, and the `AnalysisPlan`.
-   Unanswerable questions end the run as `failed` with the reason.
+   Unanswerable questions end the run as `failed` with the reason. Parts of the
+   question the platform cannot do yet (a forecast, an Excel file, an email, data
+   it does not have) go into `cannot_do`: the rest is answered, and every such
+   part is stored in the ["I can't do this" log](#i-cant-do-this-log).
 3. **SQL & Data Analysis** (subgraph):
    - `write_sql`: the LLM proposes 1-4 queries (`SqlProposal`). Each one passes the
      SQL guard (`DataSource.validate_query`) first; guard errors go back to the LLM.
@@ -63,7 +75,11 @@ Azerbaijani. View names, column names, SQL and metric names stay in English.
      that two measures are related is verified only with such a metric. See
      [Relationship checks](#relationship-checks).
    - At most `SQL_MAX_ATTEMPTS` SQL generations per run.
-4. **Insight** turns the results into an `InsightReport`. Every verified finding
+4. **Data Quality** checks the data behind the answer. See
+   [Data Quality Agent](#data-quality-agent).
+5. **Insight** turns the results into an `InsightReport`, with the data quality
+   problems and the parts that were not possible in its prompt: it must mention
+   them and not draw conclusions a failed check makes unreliable. Every verified finding
    must cite metric names or query purposes that exist; otherwise the run ends as
    `needs_review`.
    - Number check (M0, `app/agents/number_check.py`): every number in a verified
@@ -86,10 +102,47 @@ nodes: resuming never calls the LLM again.
 | Run status | When |
 |---|---|
 | `completed` | Insight Agent finished and every finding has valid evidence |
-| `needs_review` | Finished, but evidence is missing or the data hit a row limit |
+| `needs_review` | Finished, but evidence is missing, the data hit a row limit, or a data quality check failed |
 | `awaiting_approval` | Paused before SQL runs |
 | `rejected` | The reviewer rejected the SQL without feedback |
 | `failed` | An agent failed (LLM error, budget, no valid SQL, unanswerable question) |
+
+## Data Quality Agent
+
+Code only: the same data always gives the same checks, and no LLM can talk a
+problem away. It follows the usual data quality dimensions (completeness,
+uniqueness, validity, consistency, timeliness), like dbt tests or Soda checks.
+
+| Check | Dimension | Status when it finds something |
+|---|---|---|
+| A query returned no rows | completeness | fail |
+| A query was cut at the row limit | completeness | fail |
+| Empty values in numeric columns | completeness | warning |
+| Negative amounts or counts (`sales`, `qty`, ...; not `change`, `margin`, ...) | validity | warning |
+| Duplicate rows, or the same group twice | uniqueness | warning |
+| Missing days, weeks or months in a time series (per group) | completeness | warning |
+| Unusual values in a time series: robust z-score (median and MAD), \|z\| > 3.5 | consistency | info |
+| Dataset checks from the template (`[[quality_checks]]`, e.g. duplicate payments), only for the views the run read | as the template says | the template's severity |
+| Freshness: the latest day of data against the template's `freshness_days` | timeliness | warning |
+
+The checks read every row the queries returned (`state["query_rows"]`, kept in the
+workflow state only, not in the step output). `pass` is fine, `info` is worth
+knowing, `warning` may affect the answer, `fail` means the answer is not reliable
+and makes the run `needs_review`. A check that cannot run is reported as `info`
+and never stops the run. The Report tab lists the problems with a recommendation
+each; the chat answer says how many there are.
+
+## "I can't do this" log
+
+When a question asks for something the platform cannot do, the Orchestrator
+returns it in `cannot_do` with a kind: `capability` (no agent or tool for it yet),
+`data` (the data is not there) or `not_allowed` (writes, personal data). The run
+answers the rest, the chat answer starts with "Not possible yet: ...", and each
+part is stored in `app.capability_gaps` with its run. A refused question is stored
+too (kind `data` unless the agent named another). `GET /capability-gaps` lists
+them, most recent first: the backlog that real questions write, which tells which
+agent to build next. The list of what the platform can and cannot do is
+`CAPABILITIES` in `orchestrator.py`; update it when an agent or tool is added.
 
 ## Relationship checks
 
@@ -109,8 +162,8 @@ reported "review score is negatively correlated with review count (r = -0.604)":
 
 ## Events (stored in `app.run_events`)
 
-`run_started`, `node_started`, `log`, `node_completed` / `node_failed`, `data_passed`,
-`awaiting_approval`, `approval_received`, `run_completed`. Every LLM call is a `log`
+`run_started`, `node_started`, `log`, `node_completed` / `node_failed`, `node_skipped`,
+`data_passed`, `awaiting_approval`, `approval_received`, `run_completed`. Every LLM call is a `log`
 event with its model, tokens and duration. Phase 5 streams these events over SSE
 ([live-events.md](live-events.md)); the UI changes node states only from them.
 

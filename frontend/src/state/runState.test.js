@@ -4,11 +4,13 @@ import recorded from '../test/completed-run.json';
 import {
   applyEvent,
   buildRunState,
+  capabilityGaps,
   edgeStatus,
   findingCheck,
   initialRunState,
   keyMetrics,
   openApproval,
+  qualityReport,
   reviewStatus,
 } from './runState';
 
@@ -110,5 +112,39 @@ describe('run state from real events', () => {
     });
     expect(reviewStatus(started, 'sql_analysis')).toBe('pending');
     expect(reviewStatus(failed, 'sql_analysis')).toBe('skipped');
+  });
+
+  it('marks a node skipped, and the edge into it never carries data', () => {
+    const failed = buildRunState(RUN, upTo('node_started'));
+    const seq = failed.lastSeq;
+    const skipped = applyEvent(failed, {
+      seq: seq + 1, event_type: 'node_skipped', node_id: 'sql_analysis',
+      payload: { label: 'SQL & Data Analysis Agent', status: 'skipped', summary: 'The run ended before this step.' },
+      created_at: 't',
+    });
+    expect(skipped.nodes.sql_analysis.status).toBe('skipped');
+    expect(skipped.nodes.sql_analysis.summary).toBe('The run ended before this step.');
+    expect(edgeStatus(skipped, EDGE_PLAN)).toBe('idle');
+    expect(reviewStatus(skipped, 'sql_analysis')).toBe('skipped');
+  });
+
+  it('reads the quality report and what could not be done, and nothing for older runs', () => {
+    const old = buildRunState(RUN, recorded);
+    expect(qualityReport(old)).toBeNull();
+    expect(capabilityGaps(old)).toEqual([]);
+
+    const gap = { request: 'Forecast next month', kind: 'capability', reason: 'No forecasting tool yet.' };
+    const report = { checks: [{ name: 'row_limit', dimension: 'completeness', status: 'pass', scope: 'q1', detail: '' }] };
+    let state = initialRunState(RUN);
+    state = applyEvent(state, {
+      seq: 1, event_type: 'node_completed', node_id: 'orchestrator',
+      payload: { status: 'completed', output: { capability_gaps: [gap] } }, created_at: 't',
+    });
+    state = applyEvent(state, {
+      seq: 2, event_type: 'node_completed', node_id: 'data_quality',
+      payload: { status: 'completed', output: { payload: report } }, created_at: 't',
+    });
+    expect(capabilityGaps(state)).toEqual([gap]);
+    expect(qualityReport(state)).toEqual(report);
   });
 });

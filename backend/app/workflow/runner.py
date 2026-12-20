@@ -313,6 +313,6 @@ def _final_status(state: WorkflowState) -> tuple[RunStatus, str | None]:
         if insight.status is AgentStatus.NEEDS_REVIEW:
             return RunStatus.NEEDS_REVIEW, insight.error
         return RunStatus.FAILED, insight.error
-    errors = [state[node].error for node in ("orchestrator", "sql_analysis") if node in state and state[node].error]
+    errors = [state[node].error for node in ("orchestrator", "sql_analysis", "data_quality") if node in state and state[node].error]
     error = errors[-1] if errors else "The run ended without an answer."
     return (RunStatus.REJECTED if state.get("sql_rejected") else RunStatus.FAILED), error

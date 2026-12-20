@@ -6,6 +6,11 @@ so the picture in the browser and the graph that really runs cannot drift apart.
 
 This module describes only the structure. Node states (running, completed, ...)
 never come from here: they come from real execution events (Phase 5).
+
+M1: the edges are the paths a run may take. Which path a run really takes is
+decided by its plan (the Orchestrator's route, computed by code from the plan):
+after each node the graph follows the edge to the next node of the route, and
+the nodes outside the route are reported as skipped.
 """
 
 from typing import Literal
@@ -59,7 +64,7 @@ class WorkflowDefinition(BaseModel):
 WORKFLOW = WorkflowDefinition(
     id="analytics",
     name="Analytical question workflow",
-    version=1,
+    version=2,
     entry_node=NodeId.ORCHESTRATOR,
     nodes=[
         WorkflowNode(
@@ -82,6 +87,14 @@ WORKFLOW = WorkflowDefinition(
             ),
         ),
         WorkflowNode(
+            id=NodeId.DATA_QUALITY,
+            label="Data Quality Agent",
+            kind="agent",
+            description="Checks the data behind the answer: completeness, duplicates, invalid values, gaps, "
+                        "freshness. Code only, no LLM.",
+            output_model="QualityReport",
+        ),
+        WorkflowNode(
             id=NodeId.INSIGHT,
             label="Insight Agent",
             kind="agent",
@@ -97,10 +110,16 @@ WORKFLOW = WorkflowDefinition(
             label="Analysis plan",
         ),
         WorkflowEdge(
-            id="sql_analysis-insight",
+            id="sql_analysis-data_quality",
             source=NodeId.SQL_ANALYSIS,
+            target=NodeId.DATA_QUALITY,
+            label="Query results",
+        ),
+        WorkflowEdge(
+            id="data_quality-insight",
+            source=NodeId.DATA_QUALITY,
             target=NodeId.INSIGHT,
-            label="Query results and metrics",
+            label="Results and quality report",
         ),
     ],
 )

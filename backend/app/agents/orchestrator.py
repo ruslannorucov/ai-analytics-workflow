@@ -7,9 +7,15 @@ Output: OrchestratorOutput with an AnalysisPlan, or a failed result when the
         question cannot be answered with the available data.
 
 The plan tells the other agents what to do: the SQL & Data Analysis Agent gets the
-sql_analysis steps, the Insight Agent the objective and assumptions. In this first
-version the order of the agents is fixed by the workflow definition; the plan
-decides the content of their work, not the route.
+sql_analysis steps, the Insight Agent the objective and assumptions.
+
+M1: the plan also decides the route. Code (route_for) turns the agents named in
+the plan steps into the ordered list of agents of this run: the data agents, then
+the Data Quality Agent (always after data), then the Insight Agent. The graph
+follows that route and reports the other agents as skipped.
+
+What the platform cannot do (cannot_do) is returned separately; the graph stores
+it in app.capability_gaps ("I can't do this" log) and the Insight Agent mentions it.
 """
 
 from langchain_core.runnables import RunnableConfig
@@ -17,7 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.datasets import describe_coverage
 from app.datasource import DataSourceError
-from app.models.agent_outputs import AgentStatus, AnalysisPlan, NextAction, OrchestratorOutput
+from app.models.agent_outputs import AgentStatus, AnalysisPlan, CapabilityGap, NextAction, OrchestratorOutput
 from app.models.enums import NodeId
 
 from .base import Agent
@@ -36,7 +42,31 @@ class OrchestratorDecision(BaseModel):
     answerable: bool = Field(description="True when the approved views contain the data needed to answer.")
     reason: str = Field(min_length=1, max_length=400, description="One sentence: why it is (not) answerable.")
     plan: AnalysisPlan | None = Field(default=None, description="The analysis plan. Required when answerable.")
+    cannot_do: list[CapabilityGap] = Field(
+        default_factory=list, max_length=5,
+        description="Parts of the request the platform cannot do (see 'What the platform cannot do'). "
+                    "Empty when everything asked can be done.",
+    )
 
+
+#: What the platform can and cannot do today. Update it when an agent or tool is added.
+CAPABILITIES = """What the platform can do:
+- Read the approved views with read-only SQL: counts, sums, averages, rates,
+  shares, rankings, trends by period, comparisons of groups and periods, and the
+  correlation of two measures.
+- Check the quality of the data it reads.
+- Explain the results: verified findings, hypotheses about causes, recommendations.
+- A PDF of the report (every answer has a download button).
+
+What the platform cannot do yet (put each one the question asks for in cannot_do):
+- Forecasts or predictions of future values (kind capability).
+- Excel, PowerPoint or CSV files, dashboards or charts (kind capability).
+- Reading uploaded files (kind capability).
+- Sending emails or messages, or scheduling reports (kind capability).
+- Data that is not in the approved views, e.g. weather, competitors, the internet (kind data).
+- Changing, deleting or writing data, or showing personal data such as names and
+  phone numbers (kind not_allowed).
+"""
 
 SYSTEM_PROMPT = """\
 You are the Orchestrator Agent of an AI analytics platform. You turn a business
@@ -46,6 +76,11 @@ question into a short analysis plan for two other agents:
   and computes metrics with Pandas. It can only read these views.
 - insight: interprets the results, separates verified findings from hypotheses and
   writes the business answer. It cannot query data.
+
+A Data Quality Agent checks the data after sql_analysis by itself: never plan a
+step for it.
+
+""" + CAPABILITIES + """
 
 Rules for the plan:
 - 2 to 4 steps. First the sql_analysis steps, then exactly one insight step that
@@ -64,8 +99,10 @@ Rules for the plan:
   related ("is X related to Y", "does X affect Y", "why do some categories get worse
   reviews"). Name both measures and what they are compared across. Leave it empty
   for a distribution, a total, a ranking or a trend: then no correlation is computed.
-- If the approved views cannot answer the question, set answerable to false,
-  explain why in reason and leave plan empty.
+- If part of the request cannot be done, plan the part that can and list the rest
+  in cannot_do. If nothing can be answered with the approved views, set answerable
+  to false, explain why in reason, leave plan empty and list what was asked in
+  cannot_do.
 """ + ANSWER_IN_QUESTION_LANGUAGE
 
 
@@ -82,14 +119,21 @@ def run(state: WorkflowState, ctx: AgentContext, config: RunnableConfig) -> dict
     prompt.append(f"Question: {state['question']}")
     decision = ctx.llm.structured(NODE, OrchestratorDecision, system=SYSTEM_PROMPT, user="\n\n".join(prompt))
 
+    gaps = list(decision.cannot_do)
+    for gap in gaps:
+        ctx.log(NODE, f"Cannot do: {gap.request}. {gap.reason}", level="warning", kind=gap.kind)
+
     if not decision.answerable or decision.plan is None:
         reason = decision.reason or "The question cannot be answered with the approved data."
         ctx.log(NODE, f"Question cannot be answered: {reason}", level="warning")
+        if not gaps:  # every refused question is in the "I can't do this" log
+            gaps = [CapabilityGap(request=_clip(state["question"], 300), kind="data", reason=_clip(reason, 400))]
         return {NODE: OrchestratorOutput(
             status=AgentStatus.FAILED,
             summary="The question cannot be answered with the approved data.",
             error=reason,
             next_action=NextAction.STOP,
+            capability_gaps=gaps,
         )}
 
     plan = decision.plan
@@ -100,13 +144,35 @@ def run(state: WorkflowState, ctx: AgentContext, config: RunnableConfig) -> dict
         ctx.log(NODE, f"Ignoring unknown views in the plan: {', '.join(unknown)}", level="warning")
         plan = plan.model_copy(update={"required_views": [v for v in plan.required_views if v in known]})
 
-    ctx.log(NODE, f"Plan ready: {len(plan.steps)} steps", steps=[step.task for step in plan.steps])
-    return {NODE: OrchestratorOutput(
-        status=AgentStatus.COMPLETED,
-        summary=_clip(f"Plan with {len(plan.steps)} steps: {plan.objective}"),
-        next_action=NextAction.CONTINUE,
-        payload=plan,
-    )}
+    route = route_for(plan)
+    ctx.log(NODE, f"Plan ready: {len(plan.steps)} steps. Agents: {', '.join(route[1:])}",
+            steps=[step.task for step in plan.steps])
+    return {
+        NODE: OrchestratorOutput(
+            status=AgentStatus.COMPLETED,
+            summary=_clip(f"Plan with {len(plan.steps)} steps: {plan.objective}"),
+            next_action=NextAction.CONTINUE,
+            payload=plan,
+            route=route,
+            capability_gaps=gaps,
+        ),
+        "route": [node.value for node in route],
+    }
+
+
+#: Agents that read data, in the order they run when a plan uses several.
+DATA_AGENTS = (NodeId.SQL_ANALYSIS,)
+
+
+def route_for(plan: AnalysisPlan) -> list[NodeId]:
+    """The agents of a run, in order, from the agents its plan steps name.
+
+    Code, not the LLM, decides the order: data agents first, then the Data
+    Quality Agent whenever data was read, then the Insight Agent.
+    """
+    used = {step.agent for step in plan.steps}
+    data = [agent for agent in DATA_AGENTS if agent in used]
+    return [NodeId.ORCHESTRATOR, *data, *([NodeId.DATA_QUALITY] if data else []), NodeId.INSIGHT]
 
 
 def _data_period(ctx: AgentContext) -> str | None:

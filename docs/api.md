@@ -50,6 +50,7 @@ from the code, where every endpoint can be tried from the browser.
 | `GET /runs/{id}` | One run with its steps (`steps` fills as agents run). | 200, 404, 422 not a UUID |
 | `GET /runs/{id}/events` | Live events of the run over SSE, from the start (or after `Last-Event-ID` / `?after=`) to `run_completed`. A finished run is replayed. See [live-events.md](live-events.md). | 200 `text/event-stream`, 404 |
 | `GET /runs/{id}/report.pdf` | The run's report as a PDF download. See "Report PDF" below. | 200 `application/pdf`, 404, 409 no report |
+| `GET /capability-gaps?limit=50&offset=0` | The "I can't do this" log: parts of questions the platform could not do (`kind`: `capability`, `data` or `not_allowed`), with the run's question and dataset, most recent first (limit 1 to 200). Runs removed from the history are left out. See [agents.md](agents.md#i-cant-do-this-log). | 200 |
 | `POST /runs/{id}/approval` | Answers the SQL approval. Body: `{"approved": true}` or `{"approved": false, "feedback": "..."}` (no feedback = reject and stop). The run continues in the background. | 202, 404, 409 not awaiting approval, 422 |
 
 Errors always have the shape `{"detail": "..."}` and never contain SQL,

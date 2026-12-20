@@ -16,6 +16,7 @@ export const EVENT_TYPES = [
   'approval_received',
   'node_completed',
   'node_failed',
+  'node_skipped',
   'data_passed',
   'run_completed',
 ];
@@ -120,6 +121,10 @@ export function applyEvent(state, event) {
       });
       break;
 
+    case 'node_skipped': // not in this run's plan, or the run ended before it
+      updateNode({ status: 'skipped', label: payload.label, summary: payload.summary, finishedAt: at });
+      break;
+
     case 'data_passed':
       next.passed = { ...state.passed, [payload.edge_id]: { label: payload.label, summary: payload.summary, at } };
       break;
@@ -190,6 +195,10 @@ export function openApproval(state) {
 
 export const insightReport = (state) => state.nodes.insight?.output?.payload ?? null;
 export const analysisResult = (state) => state.nodes.sql_analysis?.output?.payload ?? null;
+/** The Data Quality Agent's report, or null (runs from before the agent, or it did not run). */
+export const qualityReport = (state) => state.nodes.data_quality?.output?.payload ?? null;
+/** What the Orchestrator said the platform cannot do for this question (the "I can't do this" log). */
+export const capabilityGaps = (state) => state.nodes.orchestrator?.output?.capability_gaps ?? [];
 
 /** Our code's check of the numbers in verified finding `index` (null for runs from before the check). */
 export const findingCheck = (state, index) =>

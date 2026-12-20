@@ -12,6 +12,7 @@ class NodeId(StrEnum):
 
     ORCHESTRATOR = "orchestrator"
     SQL_ANALYSIS = "sql_analysis"
+    DATA_QUALITY = "data_quality"
     INSIGHT = "insight"
 
 

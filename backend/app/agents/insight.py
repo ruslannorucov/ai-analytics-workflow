@@ -60,6 +60,12 @@ Rules:
   in plain business language. recommendations: concrete actions.
 - follow_up_questions: up to 3 short questions (under 80 characters) a business
   user could ask next to go deeper, answerable from the same approved data.
+- Data quality: our code checked the data (list below). Put every warning or fail
+  that affects the answer in limitations, in plain words, and lower your
+  confidence where it matters. Notes (info) are only worth mentioning when they
+  concern the numbers you use, e.g. an unusual value in the period you discuss.
+- Not possible: when the list below names parts of the request the platform
+  cannot do yet, say so briefly in limitations instead of attempting them.
 """ + ANSWER_IN_QUESTION_LANGUAGE
 
 
@@ -86,6 +92,8 @@ def run(state: WorkflowState, ctx: AgentContext, config: RunnableConfig) -> dict
             f"- {c.first_measure} vs {c.second_measure}, across {c.across}" for c in plan.relationship_checks
         ) if plan.relationship_checks else "Relationship checks: none (no correlation was computed)",
         f"Analysis results (JSON):\n{json.dumps(results, ensure_ascii=False, default=str)}",
+        _quality_text(state),
+        *_not_possible_text(state),
     ])
     ctx.log(NODE, f"Interpreting {len(analysis.queries)} results and {len(analysis.metrics)} metrics")
     report = ctx.llm.structured(NODE, InsightReport, system=SYSTEM_PROMPT, user=user)
@@ -119,6 +127,9 @@ def run(state: WorkflowState, ctx: AgentContext, config: RunnableConfig) -> dict
         reasons.append("no verified findings")
     if state["sql_analysis"].status is AgentStatus.NEEDS_REVIEW:
         reasons.append("the data analysis itself needs review")
+    quality = state.get("data_quality")
+    if quality is not None and quality.payload is not None and quality.payload.count("fail"):
+        reasons.append(f"{quality.payload.count('fail')} data quality checks failed")
 
     ctx.log(NODE, f"{len(report.verified_findings)} verified findings, {len(report.hypotheses)} hypotheses")
     summary = report.headline if len(report.headline) <= 500 else report.headline[:497] + "..."
@@ -130,6 +141,25 @@ def run(state: WorkflowState, ctx: AgentContext, config: RunnableConfig) -> dict
         payload=report,
         finding_checks=checks,
     )}
+
+
+def _quality_text(state: WorkflowState) -> str:
+    quality = state.get("data_quality")
+    report = quality.payload if quality is not None else None
+    if report is None:
+        return "Data quality: not checked."
+    problems = report.problems
+    if not problems:
+        return f"Data quality: all {len(report.checks)} checks passed."
+    lines = [f"- {c.status}: {c.detail}" + (f" ({c.scope})" if c.scope != "dataset" else "") for c in problems]
+    return f"Data quality ({len(report.checks)} checks, problems only):\n" + "\n".join(lines)
+
+
+def _not_possible_text(state: WorkflowState) -> list[str]:
+    gaps = state["orchestrator"].capability_gaps
+    if not gaps:
+        return []
+    return ["Not possible in this run:\n" + "\n".join(f"- {g.request}: {g.reason}" for g in gaps)]
 
 
 INSIGHT_AGENT = Agent(

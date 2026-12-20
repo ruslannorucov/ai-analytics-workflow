@@ -23,7 +23,7 @@ from app.workflow.checkpoints import close_checkpointer, create_postgres_checkpo
 from app.workflow.executor import RunExecutor
 from app.workflow.runner import WorkflowRunner
 
-from .api import datasets, events, health, runs, workflow
+from .api import capability_gaps, datasets, events, health, runs, workflow
 from .api.errors import register_error_handlers
 from .web import ApiPrefixMiddleware, mount_frontend
 
@@ -73,6 +73,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(datasets.router)
     app.include_router(runs.router)
     app.include_router(events.router)
+    app.include_router(capability_gaps.router)
     # One address for everything (Phase 7): /api/... reaches the routes above,
     # every other path is the built web interface, when there is one.
     app.add_middleware(ApiPrefixMiddleware)
