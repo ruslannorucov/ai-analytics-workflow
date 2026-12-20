@@ -12,9 +12,11 @@ What is computed depends on the shape of the result:
 - grouped by a category (e.g. customer_state):
                            highest and lowest group, overall average
 - time and category mixed: highest and lowest row (the Insight Agent reads the rows)
-- any result with 2+ numeric columns and at least 5 rows: the Pearson correlation of
+- any result with 2+ numeric columns and at least 10 rows: the Pearson correlation of
   every pair of them (e.g. review score vs late delivery rate across categories), so
-  a claim that two measures are related rests on a computed number
+  a claim that two measures are related rests on a computed number. Below 10 rows a
+  correlation says little (a 1-5 review score against its own count of reviews gave
+  r = -0.6 from 5 rows), so none is computed.
 """
 
 import re
@@ -27,7 +29,7 @@ from app.models.agent_outputs import Metric, to_json_scalar
 
 MAX_NUMERIC_COLUMNS = 5
 TREND_WINDOW = 3
-MIN_ROWS_FOR_CORRELATION = 5
+MIN_ROWS_FOR_CORRELATION = 10
 _TIME_NAME = re.compile(r"(month|date|day|week|year|quarter|period|time)", re.IGNORECASE)
 _ID_NAME = re.compile(r"(^id$|_id$|_prefix$)", re.IGNORECASE)
 
