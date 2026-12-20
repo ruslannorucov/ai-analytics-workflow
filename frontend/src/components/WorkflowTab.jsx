@@ -56,6 +56,7 @@ export default function WorkflowTab({ state, workflow, replaying }) {
           zoomOnScroll={false}
           panOnScroll={false}
           preventScrolling={false}
+          proOptions={{ hideAttribution: true }}
           minZoom={0.5}
           maxZoom={1.5}
         >
