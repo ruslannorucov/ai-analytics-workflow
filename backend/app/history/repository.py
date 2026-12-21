@@ -29,7 +29,7 @@ from sqlalchemy.exc import ArgumentError, DBAPIError, OperationalError, SQLAlche
 from app.llm.pricing import ModelPrice
 from app.models.enums import FINAL_RUN_STATUSES, FINAL_STEP_STATUSES, RunStatus, StepStatus
 
-from .models import Analysis, AnalysisSummary, CapabilityGapRecord, Run, RunEvent, RunStep
+from .models import Analysis, AnalysisMessage, AnalysisSummary, CapabilityGapRecord, Run, RunEvent, RunStep
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +40,7 @@ _RUN_COLUMNS = """id, analysis_id, seq, trigger, question, model, dataset, statu
 _STEP_COLUMNS = """id, run_id, node_id, attempt, status, started_at, finished_at, duration_ms,
     prompt_tokens, completion_tokens, input, output, error"""
 _ANALYSIS_COLUMNS = "id, title, brief, dataset, kind, created_at"
+_MESSAGE_COLUMNS = "id, analysis_id, seq, role, kind, content, run_id, details, model, total_tokens, created_at"
 TITLE_LENGTH = 120
 _EVENT_COLUMNS = "id, run_id, seq, event_type, node_id, payload, created_at"
 # Milliseconds from started_at to now, for duration_ms.
@@ -154,6 +155,46 @@ class RunRepository:
                          {"id": analysis_id})
             conn.execute(text("UPDATE app.analyses SET hidden_at = now() WHERE id = :id"), {"id": analysis_id})
 
+    # -- analysis chat -------------------------------------------------------------
+
+    def add_message(
+        self, analysis_id: UUID, role: str, kind: str, content: str, *, run_id: UUID | None = None,
+        details: JsonInput = None, model: str | None = None, tokens: tuple[int, int] = (0, 0),
+    ) -> AnalysisMessage:
+        """Append a message to the chat of an analysis (the next seq)."""
+        with self._transaction() as conn:
+            exists = conn.execute(  # the lock makes seq unique when two messages arrive at once
+                text("SELECT 1 FROM app.analyses WHERE id = :id AND hidden_at IS NULL FOR UPDATE"),
+                {"id": analysis_id},
+            ).one_or_none()
+            if exists is None:
+                raise RunNotFoundError(f"Analysis {analysis_id} not found.")
+            row = conn.execute(
+                text(
+                    "INSERT INTO app.analysis_messages "
+                    "(analysis_id, seq, role, kind, content, run_id, details, model, prompt_tokens, completion_tokens) "
+                    "SELECT :analysis_id, COALESCE(max(seq), 0) + 1, :role, :kind, :content, :run_id, "
+                    "CAST(:details AS jsonb), :model, :prompt_tokens, :completion_tokens "
+                    f"FROM app.analysis_messages WHERE analysis_id = :analysis_id RETURNING {_MESSAGE_COLUMNS}"
+                ),
+                {"analysis_id": analysis_id, "role": role, "kind": kind, "content": content, "run_id": run_id,
+                 "details": _json(details), "model": model, "prompt_tokens": tokens[0], "completion_tokens": tokens[1]},
+            ).one()
+        return AnalysisMessage.model_validate(row)
+
+    def list_messages(self, analysis_id: UUID, limit: int = 200) -> list[AnalysisMessage]:
+        """The chat of an analysis, oldest first (at most the last `limit` messages)."""
+        with self._transaction() as conn:
+            rows = conn.execute(
+                text(
+                    f"SELECT {_MESSAGE_COLUMNS} FROM ("
+                    f"SELECT {_MESSAGE_COLUMNS} FROM app.analysis_messages WHERE analysis_id = :id "
+                    "ORDER BY seq DESC LIMIT :limit) last ORDER BY seq"
+                ),
+                {"id": analysis_id, "limit": limit},
+            ).all()
+        return [AnalysisMessage.model_validate(row) for row in rows]
+
     # -- runs ----------------------------------------------------------------------
 
     def create_run(
@@ -236,16 +277,18 @@ class RunRepository:
         raise RunStillActiveError(f"Run {run_id} has not finished yet.")
 
     def tokens_used_today(self, exclude_run: UUID | None = None) -> int:
-        """Tokens used by all runs created since midnight UTC (for the daily budget).
+        """Tokens used since midnight UTC by all runs and chat answers (for the daily budget).
 
         exclude_run: leave out a run whose own tokens the caller counts separately.
         """
+        today = "date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'"
         with self._transaction() as conn:
             return conn.execute(
                 text(
-                    "SELECT COALESCE(sum(total_tokens), 0) FROM app.runs "
-                    "WHERE created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' "
-                    "AND id IS DISTINCT FROM :exclude"
+                    "SELECT (SELECT COALESCE(sum(total_tokens), 0) FROM app.runs "
+                    f"        WHERE created_at >= {today} AND id IS DISTINCT FROM :exclude)"
+                    " + (SELECT COALESCE(sum(total_tokens), 0) FROM app.analysis_messages "
+                    f"   WHERE created_at >= {today})"
                 ),
                 {"exclude": exclude_run},
             ).scalar_one()

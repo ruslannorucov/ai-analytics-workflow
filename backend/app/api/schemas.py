@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from app.history import Analysis, AnalysisSummary, CapabilityGapRecord, Run, RunStep
+from app.history import Analysis, AnalysisMessage, AnalysisSummary, CapabilityGapRecord, Run, RunStep
 
 
 class RunCreate(BaseModel):
@@ -45,6 +45,18 @@ class AnalysisList(BaseModel):
     items: list[AnalysisSummary]
     limit: int
     offset: int
+
+
+class MessageCreate(BaseModel):
+    text: str = Field(
+        min_length=1,
+        description="A question about the analysis, in any language.",
+        examples=["How did you calculate the average check?"],
+    )
+
+
+class MessageList(BaseModel):
+    items: list[AnalysisMessage]  # oldest first
 
 
 class DatasetSummary(BaseModel):

@@ -6,7 +6,7 @@
 |---|---|---|---|
 | `olist` | Raw tables, one per source CSV, same column names as the files | admin only | admin (loader) |
 | `analytics` | Approved, documented views over `olist` | `analytics_reader` (AI agents) | nobody |
-| `app` | Workflow history: `analyses` (M1), `runs`, `run_steps`, `run_events`, `capability_gaps` | `app_writer` (backend) | `app_writer` (insert/update only) |
+| `app` | Workflow history: `analyses` (M1), `analysis_messages` (the chat of an analysis, M1), `runs`, `run_steps`, `run_events`, `capability_gaps` | `app_writer` (backend) | `app_writer` (insert/update only) |
 | `restaurant` | Raw restaurant demo tables (M1, synthetic POS data) | admin only | admin (loader) |
 | `restaurant_analytics` | Approved, documented views over `restaurant` | `analytics_reader` (AI agents) | nobody |
 

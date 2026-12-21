@@ -37,6 +37,22 @@ class AnalysisSummary(Analysis):
     updated_at: dt.datetime  # when its latest run was created
 
 
+class AnalysisMessage(_Record):
+    """One message of an analysis chat (app.analysis_messages)."""
+
+    id: int
+    analysis_id: UUID
+    seq: int
+    role: str  # user | assistant
+    kind: str  # question | answer | clarification | calculation | new_analysis | error
+    content: str
+    run_id: UUID | None  # the calculation this message started
+    details: dict[str, Any] | None
+    model: str | None
+    total_tokens: int
+    created_at: dt.datetime
+
+
 class Run(_Record):
     id: UUID
     analysis_id: UUID

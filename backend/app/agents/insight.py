@@ -60,6 +60,8 @@ Rules:
   in plain business language. recommendations: concrete actions.
 - follow_up_questions: up to 3 short questions (under 80 characters) a business
   user could ask next to go deeper, answerable from the same approved data.
+- chat_invitation: one short, friendly sentence (under 120 characters) that invites
+  the user to ask you follow-up questions about this result in the chat.
 - Data quality: our code checked the data (list below). Put every warning or fail
   that affects the answer in limitations, in plain words, and lower your
   confidence where it matters. Notes (info) are only worth mentioning when they

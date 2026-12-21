@@ -13,6 +13,8 @@ from langchain_core.language_models import BaseChatModel
 
 from app.config import Settings
 
+from .budget import TokenBudget
+from .client import LlmCall, LlmClient, LlmFallback
 from .errors import LlmConfigError
 
 
@@ -48,3 +50,18 @@ def create_chat_model(settings: Settings, model: str | None = None, max_retries:
         raise LlmConfigError(f"LLM provider {settings.llm_provider!r} is not supported. Supported: {supported}.")
     retries = settings.llm_max_retries if max_retries is None else max_retries
     return builder(settings, model or settings.llm_model, retries)
+
+
+def create_llm_client(
+    settings: Settings, model: str, budget: TokenBudget,
+    observer: Callable[[LlmCall | LlmFallback], None] | None = None,
+) -> LlmClient:
+    """An LlmClient for `model`, then its fallbacks (LLM_FALLBACK_MODELS) for when a model is busy.
+
+    Every model but the last retries only LLM_RETRIES_BEFORE_FALLBACK times: moving
+    to a free model is faster than waiting for a busy one.
+    """
+    names = [model, *settings.fallback_models(model)]
+    quick = min(settings.llm_retries_before_fallback, settings.llm_max_retries)
+    chain = [(name, create_chat_model(settings, name, None if name == names[-1] else quick)) for name in names]
+    return LlmClient(chain[0][1], budget, model_name=model, observer=observer, fallbacks=chain[1:])

@@ -5,20 +5,22 @@ POST /analyses records the analysis with its first run and starts that run at on
 the run first shows its plan for approval (awaiting_approval, kind plan_approval),
 answered like the SQL approval with POST /runs/{run_id}/approval.
 
-Later runs of the same analysis (the per-analysis chat, M1 PR 5) add calculations
-to it; GET /analyses/{id} returns them all in order.
+Every analysis has a chat (M1 PR 5): POST /analyses/{id}/messages asks the Analyst
+Chat Agent. When new numbers are needed it starts a calculation, a new run of the
+same analysis; GET /analyses/{id} returns every run in order.
 """
 
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
+from app.chat import AnalysisBusyError
 from app.config import Settings
 from app.datasets import DatasetCatalog, UnknownDatasetError
 from app.history import RunNotFoundError, RunStillActiveError
 
-from .deps import DatasetsDep, RunExecutorDep, RunRepositoryDep, SettingsDep, require_access_code
-from .schemas import AnalysisCreate, AnalysisCreated, AnalysisDetail, AnalysisList
+from .deps import AnalystChatDep, DatasetsDep, RunExecutorDep, RunRepositoryDep, SettingsDep, require_access_code
+from .schemas import AnalysisCreate, AnalysisCreated, AnalysisDetail, AnalysisList, MessageCreate, MessageList
 
 router = APIRouter(prefix="/analyses", tags=["analyses"])
 
@@ -103,3 +105,45 @@ def delete_analysis(analysis_id: UUID, runs: RunRepositoryDep) -> Response:
     except RunStillActiveError:
         raise HTTPException(status_code=409, detail="This analysis is still working. Wait until it ends.") from None
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/{analysis_id}/messages", response_model=MessageList)
+def list_messages(analysis_id: UUID, runs: RunRepositoryDep) -> MessageList:
+    """The chat of the analysis, oldest first."""
+    if runs.get_analysis(analysis_id) is None:
+        raise HTTPException(status_code=404, detail=f"Analysis {analysis_id} not found.")
+    return MessageList(items=runs.list_messages(analysis_id))
+
+
+@router.post(
+    "/{analysis_id}/messages",
+    response_model=MessageList,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_access_code)],
+    responses={
+        401: {"description": "This demo needs an access code (DEMO_ACCESS_CODE is set)."},
+        404: {"description": "No such analysis."},
+        409: {"description": "A run of the analysis is still working."},
+    },
+)
+def post_message(analysis_id: UUID, body: MessageCreate, settings: SettingsDep, chat: AnalystChatDep) -> MessageList:
+    """Ask the analyst. Returns your message and the answer (both recorded).
+
+    The answer's kind says what happened: answer, clarification, calculation (a new
+    run started: follow it at /runs/{run_id}/events and approve its SQL), new_analysis
+    (a new analysis is suggested, with a ready brief in details) or error.
+    Takes a few seconds: one LLM call.
+    """
+    text = body.text.strip()
+    if not text:
+        raise HTTPException(status_code=422, detail="The message is empty.")
+    if len(text) > settings.max_question_length:
+        raise HTTPException(
+            status_code=422, detail=f"The message is longer than {settings.max_question_length} characters."
+        )
+    try:
+        return MessageList(items=chat.reply(analysis_id, text))
+    except RunNotFoundError:
+        raise HTTPException(status_code=404, detail=f"Analysis {analysis_id} not found.") from None
+    except AnalysisBusyError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
