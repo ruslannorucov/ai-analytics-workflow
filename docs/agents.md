@@ -61,6 +61,14 @@ Azerbaijani. View names, column names, SQL and metric names stay in English.
    question the platform cannot do yet (a forecast, an Excel file, an email, data
    it does not have) go into `cannot_do`: the rest is answered, and every such
    part is stored in the ["I can't do this" log](#i-cant-do-this-log).
+   - **Plan approval (M1).** The Orchestrator is a small subgraph:
+     `make_plan` (the LLM call) and `review_plan` (`interrupt()`, kind
+     `plan_approval`: objective, steps with their agents, views, assumptions,
+     `cannot_do`). The reviewer starts the analysis, asks for changes (the
+     Orchestrator plans again with the previous plan and the feedback, at most
+     `PLAN_MAX_ATTEMPTS` plans) or rejects it (run `rejected`). No SQL is written
+     before the plan is approved. Only the first run of an analysis asks
+     (`trigger = initial`); chat runs and `PLAN_APPROVAL=false` go straight on.
 3. **SQL & Data Analysis** (subgraph):
    - `write_sql`: the LLM proposes 1-4 queries (`SqlProposal`). Each one passes the
      SQL guard (`DataSource.validate_query`) first; guard errors go back to the LLM.
@@ -94,8 +102,8 @@ Azerbaijani. View names, column names, SQL and metric names stay in English.
      shown in the Report tab.
 
 Resuming after `interrupt()` runs the interrupted node again from its first line.
-That is why the LLM call (`write_sql`) and the pause (`review_sql`) are separate
-nodes: resuming never calls the LLM again.
+That is why the LLM call (`write_sql`, `make_plan`) and the pause (`review_sql`,
+`review_plan`) are separate nodes: resuming never calls the LLM again.
 
 ## Run statuses
 
@@ -103,8 +111,8 @@ nodes: resuming never calls the LLM again.
 |---|---|
 | `completed` | Insight Agent finished and every finding has valid evidence |
 | `needs_review` | Finished, but evidence is missing, the data hit a row limit, or a data quality check failed |
-| `awaiting_approval` | Paused before SQL runs |
-| `rejected` | The reviewer rejected the SQL without feedback |
+| `awaiting_approval` | Paused for the plan review or before SQL runs |
+| `rejected` | The reviewer rejected the plan or the SQL without feedback |
 | `failed` | An agent failed (LLM error, budget, no valid SQL, unanswerable question) |
 
 ## Data Quality Agent

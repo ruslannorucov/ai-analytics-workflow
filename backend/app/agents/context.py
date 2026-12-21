@@ -35,6 +35,9 @@ class AgentContext:
     activity: ActivityLog = _NoLog()
     #: Business knowledge about the run's dataset (rules, metrics, examples). None = the views only.
     dataset: DatasetTemplate | None = None
+    #: Pause for a person to approve the plan before any SQL is written (the run's brief).
+    plan_approval: bool = False
+    plan_max_attempts: int = 3
     sql_approval_mode: Literal["always"] = "always"
     sql_max_attempts: int = 3
 

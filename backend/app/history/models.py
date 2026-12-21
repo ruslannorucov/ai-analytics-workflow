@@ -18,8 +18,30 @@ class _Record(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class Analysis(_Record):
+    """What a user asked for (app.analyses): a brief about one dataset. Its runs are its calculations."""
+
+    id: UUID
+    title: str
+    brief: str
+    dataset: str
+    kind: str  # analysis | dashboard
+    created_at: dt.datetime
+
+
+class AnalysisSummary(Analysis):
+    """An analysis in the history list, with the state of its latest run."""
+
+    run_count: int
+    status: RunStatus  # of the latest run
+    updated_at: dt.datetime  # when its latest run was created
+
+
 class Run(_Record):
     id: UUID
+    analysis_id: UUID
+    seq: int  # order within the analysis; 1 = the run started from the brief
+    trigger: str  # initial | chat | refresh
     question: str
     model: str
     dataset: str  # id of the dataset template the run analysed

@@ -50,6 +50,9 @@ class Settings(BaseSettings):
     # -- SQL safety --
     sql_max_rows: PositiveInt = 1000
     sql_timeout_seconds: PositiveInt = 30
+    # A person approves the plan of a new analysis before any SQL is written (Orchestrator).
+    plan_approval: bool = True
+    plan_max_attempts: PositiveInt = 3  # plans per run (each "change it" from the reviewer is one more)
     sql_approval_mode: Literal["always"] = "always"
     sql_max_attempts: PositiveInt = 3  # SQL generations per run (guard errors, rejections, failed queries)
 

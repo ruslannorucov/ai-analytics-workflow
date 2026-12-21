@@ -1,9 +1,9 @@
-"""Runs: submit an analytical question, answer the SQL approval, read run history.
+"""Runs: submit an analytical question, answer an approval, read run history.
 
 POST /runs records the run and hands it to the RunExecutor, which executes it in
 a background thread; the response comes back at once with status "pending".
 The browser then follows the run live with GET /runs/{id}/events (events.py)
-and answers the SQL approval with POST /runs/{id}/approval. A finished run's
+and answers the plan and SQL approvals with POST /runs/{id}/approval. A finished run's
 report downloads as a PDF from GET /runs/{id}/report.pdf.
 """
 
@@ -12,12 +12,12 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from app.agents import ApprovalDecision
-from app.datasets import UnknownDatasetError
 from app.history import Run, RunStillActiveError
 from app.models.enums import RunStatus
 from app.reports import ReportNotAvailableError, build_report_content, render_report_pdf, report_filename
 from app.workflow.runner import RunNotResumableError
 
+from .analyses import check_request
 from .deps import DatasetsDep, RunExecutorDep, RunRepositoryDep, SettingsDep, require_access_code
 from .schemas import RunCreate, RunDetail, RunList
 
@@ -35,24 +35,11 @@ def create_run(
     body: RunCreate, response: Response, settings: SettingsDep, datasets: DatasetsDep, runs: RunRepositoryDep,
     executor: RunExecutorDep,
 ) -> Run:
-    """Record the run and start it in the background. Follow it at /runs/{id}/events."""
-    question = body.question.strip()
-    if len(question) < 3:
-        raise HTTPException(status_code=422, detail="The question is empty.")
-    if len(question) > settings.max_question_length:
-        raise HTTPException(
-            status_code=422, detail=f"The question is longer than {settings.max_question_length} characters."
-        )
-    model = body.model or settings.available_models[0]
-    if model not in settings.available_models:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Model {model!r} is not available. Available: {', '.join(settings.available_models)}.",
-        )
-    try:
-        dataset = datasets.get(body.dataset or datasets.default_id).id
-    except UnknownDatasetError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from None
+    """Record the run and start it in the background. Follow it at /runs/{id}/events.
+
+    The run gets an analysis of its own, with the question as the brief (same as POST /analyses).
+    """
+    question, model, dataset = check_request(body.question, body.model, body.dataset, settings, datasets)
     run = runs.create_run(question=question, model=model, dataset=dataset)
     executor.start(run.id)
     response.headers["Location"] = f"/runs/{run.id}"
@@ -118,10 +105,11 @@ def download_report_pdf(run_id: UUID, runs: RunRepositoryDep) -> Response:
     },
 )
 def submit_approval(run_id: UUID, decision: ApprovalDecision, runs: RunRepositoryDep, executor: RunExecutorDep) -> Run:
-    """Answer the SQL approval request of a paused run.
+    """Answer the approval request of a paused run: its plan, or its SQL.
 
-    - approved=true: the SQL runs and the workflow continues.
-    - approved=false with feedback: the agent writes new SQL using the feedback.
+    - approved=true: the plan starts, or the SQL runs, and the workflow continues.
+    - approved=false with feedback: the Orchestrator plans again, or the SQL Agent
+      writes new SQL, using the feedback.
     - approved=false without feedback: the run ends as rejected.
 
     202 Accepted: the decision is recorded and the run continues in the background;

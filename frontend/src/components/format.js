@@ -18,7 +18,8 @@ export const statusInfo = (status) => STATUS[status] ?? { label: status, tone: '
 export const SHORT_NAMES = {
   orchestrator: 'Orchestrator',
   sql_analysis: 'SQL Agent',
-  sql_review: 'Your review',
+  plan_review: 'Plan review',
+  sql_review: 'SQL review',
   data_quality: 'Data Quality',
   insight: 'Insight',
 };

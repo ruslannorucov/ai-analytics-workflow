@@ -165,6 +165,94 @@ GROUP BY d.customer_state ORDER BY d.customer_state
 """
 
 
+def test_plan_approval_comes_before_any_sql(make_runner, repository):
+    runner, llm = make_runner(_answers(), plan_approval=True)
+    outcome = runner.submit(QUESTION)
+
+    assert outcome.status is RunStatus.AWAITING_APPROVAL
+    request = outcome.approval_request
+    assert request["kind"] == "plan_approval" and request["node_id"] == "orchestrator"
+    assert request["attempt"] == 1 and request["max_attempts"] == 3
+    assert [s["task"] for s in request["plan"]["steps"]][0] == "Monthly late delivery rate."
+    assert request["route"] == ["orchestrator", "sql_analysis", "data_quality", "insight"]
+    assert llm.calls_for("SqlProposal") == []  # no SQL before the plan is approved
+    assert [(s.node_id, s.status) for s in repository.list_steps(outcome.run_id)] == [
+        ("orchestrator", StepStatus.AWAITING_APPROVAL)]
+
+    outcome = runner.resume(outcome.run_id, ApprovalDecision(approved=True))
+    assert outcome.status is RunStatus.AWAITING_APPROVAL and outcome.approval_request["kind"] == "sql_approval"
+    assert len(llm.calls_for("OrchestratorDecision")) == 1  # resuming did not plan again
+    outcome = runner.resume(outcome.run_id, ApprovalDecision(approved=True))
+    assert outcome.status is RunStatus.COMPLETED, outcome.error
+
+    events = _events(repository, outcome.run_id)
+    assert events[:6] == [
+        ("run_started", None), ("node_started", "orchestrator"), ("awaiting_approval", "orchestrator"),
+        ("approval_received", "orchestrator"), ("node_completed", "orchestrator"), ("data_passed", "orchestrator"),
+    ]
+    assert [s.node_id for s in repository.list_steps(outcome.run_id)] == [
+        "orchestrator", "sql_analysis", "data_quality", "insight"]
+
+
+def test_plan_feedback_plans_again(make_runner):
+    shorter = PLAN.model_copy(deep=True)
+    shorter.plan.steps = [shorter.plan.steps[0], shorter.plan.steps[2]]
+    shorter.plan.steps[1].depends_on = [1]
+    runner, llm = make_runner(
+        {**_answers(), "OrchestratorDecision": [PLAN, shorter]}, plan_approval=True)
+    outcome = runner.submit(QUESTION)
+    outcome = runner.resume(outcome.run_id, ApprovalDecision(approved=False, feedback="Skip the states."))
+
+    assert outcome.status is RunStatus.AWAITING_APPROVAL
+    request = outcome.approval_request
+    assert request["kind"] == "plan_approval" and request["attempt"] == 2 and len(request["plan"]["steps"]) == 2
+    second_prompt = llm.calls_for("OrchestratorDecision")[1]["user"]
+    assert "Write a new plan that does this: Skip the states." in second_prompt
+    assert "Late orders by customer state." in second_prompt  # the previous plan is shown to the LLM
+
+    outcome = runner.resume(outcome.run_id, ApprovalDecision(approved=True))
+    assert outcome.approval_request["kind"] == "sql_approval"
+
+
+def test_rejected_plan_ends_the_run(make_runner, repository):
+    runner, llm = make_runner(_answers(), plan_approval=True)
+    outcome = runner.submit(QUESTION)
+    outcome = runner.resume(outcome.run_id, ApprovalDecision(approved=False))
+
+    assert outcome.status is RunStatus.REJECTED and outcome.error == "The reviewer rejected the plan."
+    assert [(s.node_id, s.status) for s in repository.list_steps(outcome.run_id)] == [
+        ("orchestrator", StepStatus.REJECTED), ("sql_analysis", StepStatus.SKIPPED),
+        ("data_quality", StepStatus.SKIPPED), ("insight", StepStatus.SKIPPED),
+    ]
+    assert llm.calls_for("SqlProposal") == []
+
+
+def test_too_many_plan_changes_fail_the_run(make_runner):
+    runner, llm = make_runner({**_answers(), "OrchestratorDecision": [PLAN, PLAN]}, plan_approval=True,
+                              plan_max_attempts=2)
+    outcome = runner.submit(QUESTION)
+    outcome = runner.resume(outcome.run_id, ApprovalDecision(approved=False, feedback="Again."))
+    outcome = runner.resume(outcome.run_id, ApprovalDecision(approved=False, feedback="And again."))
+
+    assert outcome.status is RunStatus.FAILED and outcome.error == "No approved plan after 2 attempts."
+    assert len(llm.calls_for("OrchestratorDecision")) == 2
+
+
+def test_unanswerable_question_needs_no_plan_approval(make_runner):
+    no = OrchestratorDecision(answerable=False, reason="There is no weather data.")
+    runner, _ = make_runner(_answers(plan=no), plan_approval=True)
+    outcome = runner.submit("[test] What will the weather be tomorrow?")
+    assert outcome.status is RunStatus.FAILED and outcome.error == "There is no weather data."
+
+
+def test_chat_runs_skip_plan_approval(make_runner, repository):
+    analysis, _ = repository.create_analysis(QUESTION, "test-model")
+    run = repository.create_run("[test] Only the last month?", "test-model", analysis_id=analysis.id, trigger="chat")
+    runner, _ = make_runner(_answers(), plan_approval=True)
+    outcome = runner.start(run.id)
+    assert outcome.approval_request["kind"] == "sql_approval"  # the chat question goes straight to the SQL
+
+
 def test_relationship_check_of_the_plan_is_the_only_correlation(make_runner, repository):
     plan = OrchestratorDecision(
         answerable=True,

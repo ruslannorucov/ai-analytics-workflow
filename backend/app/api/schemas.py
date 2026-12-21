@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from app.history import CapabilityGapRecord, Run, RunStep
+from app.history import Analysis, AnalysisSummary, CapabilityGapRecord, Run, RunStep
 
 
 class RunCreate(BaseModel):
@@ -18,6 +18,33 @@ class RunCreate(BaseModel):
         default=None, description="Dataset to analyse (GET /datasets). Empty = the default dataset.",
         examples=["restaurant"],
     )
+
+
+class AnalysisCreate(BaseModel):
+    brief: str = Field(
+        min_length=3,
+        description="What to analyse: a question, or a few sentences of requirements.",
+        examples=["Why did Khatai branch sales drop in October 2026? Compare with the other branches."],
+    )
+    model: str | None = Field(default=None, description="LLM model for its runs. Empty = the default model.")
+    dataset: str | None = Field(
+        default=None, description="Dataset to analyse (GET /datasets). Empty = the default dataset.",
+        examples=["restaurant"],
+    )
+
+
+class AnalysisCreated(Analysis):
+    run: Run  # the first run, already started
+
+
+class AnalysisDetail(Analysis):
+    runs: list[Run]  # oldest first
+
+
+class AnalysisList(BaseModel):
+    items: list[AnalysisSummary]
+    limit: int
+    offset: int
 
 
 class DatasetSummary(BaseModel):

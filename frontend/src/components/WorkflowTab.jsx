@@ -136,7 +136,8 @@ function buildGraph(workflow, state, selectedId) {
         selected: cp.id === selectedId,
         data: { name: cp.label, status: cpStatus, line: checkpointLine(state, node.id, cpStatus), checkpoint: true },
       });
-      edges.push(edge(`${node.id}-${cp.id}`, node.id, cp.id, 'right', 'left', 'SQL', reviewEdgeStatus(state, node.id)));
+      const what = node.id === 'orchestrator' ? 'Plan' : 'SQL';
+      edges.push(edge(`${node.id}-${cp.id}`, node.id, cp.id, 'right', 'left', what, reviewEdgeStatus(state, node.id)));
     }
   });
   for (const e of workflow.edges) {
@@ -175,7 +176,7 @@ function checkpointLine(state, nodeId, status) {
   if (status === 'completed') return decided.length > 1 ? `Approved after ${decided.length - 1} rejection(s)` : 'Approved';
   if (status === 'rejected') return 'Rejected';
   if (status === 'skipped') return 'Not needed';
-  return 'Waits for the SQL';
+  return nodeId === 'orchestrator' ? 'Waits for the plan' : 'Waits for the SQL';
 }
 
 const lastTouched = (state) => Object.keys(state.nodes).at(-1);
@@ -230,11 +231,14 @@ function NodeDetails({ id, state, workflow }) {
           <StatusPill status={reviewStatus(state, checkpointOf.id)} />
         </div>
         <p className="muted">{checkpointOf.checkpoint.description}</p>
-        {approvals.length === 0 && <p className="small">No SQL to review yet.</p>}
+        {approvals.length === 0 && <p className="small">Nothing to review yet.</p>}
         <ol className="plain-list">
           {approvals.map((a) => (
             <li key={a.seq}>
-              Attempt {a.attempt}: {a.queries.length} {a.queries.length === 1 ? 'query' : 'queries'}
+              Attempt {a.attempt}:{' '}
+              {a.kind === 'plan_approval'
+                ? `plan with ${a.plan?.steps?.length ?? 0} steps`
+                : `${a.queries.length} ${a.queries.length === 1 ? 'query' : 'queries'}`}
               {' · '}
               {a.decision ? (a.decision.approved ? 'approved' : `rejected${a.decision.feedback ? `: “${a.decision.feedback}”` : ''}`) : 'waiting for you'}
             </li>

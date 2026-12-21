@@ -137,3 +137,47 @@ def test_hidden_run_leaves_the_history_but_still_counts(repository, run):
         repository.hide_run(run.id)  # already gone
     with pytest.raises(RunNotFoundError):
         repository.hide_run(uuid.uuid4())
+
+
+def test_analysis_with_runs_in_order(repository):
+    analysis, first = repository.create_analysis("  [test] Why did   Khatai sales drop?", "test-model", dataset="restaurant")
+    assert analysis.title == "[test] Why did Khatai sales drop?"  # whitespace folded for the list
+    assert analysis.kind == "analysis" and analysis.dataset == "restaurant"
+    assert (first.analysis_id, first.seq, first.trigger, first.dataset) == (analysis.id, 1, "initial", "restaurant")
+    assert first.question == analysis.brief
+
+    second = repository.create_run("[test] And in Azerbaijani?", "test-model", analysis_id=analysis.id, trigger="chat")
+    assert (second.seq, second.trigger, second.dataset) == (2, "chat", "restaurant")  # dataset of the analysis
+    assert [r.id for r in repository.list_analysis_runs(analysis.id)] == [first.id, second.id]
+    assert repository.get_analysis(analysis.id) == analysis
+
+    [summary] = [a for a in repository.list_analyses(limit=100) if a.id == analysis.id]
+    assert summary.run_count == 2 and summary.status is RunStatus.PENDING
+    assert summary.updated_at == second.created_at
+
+    with pytest.raises(RunNotFoundError):
+        repository.create_run("[test] Orphan", "test-model", analysis_id=uuid.uuid4())
+
+
+def test_run_without_analysis_gets_one(repository, run):
+    analysis = repository.get_analysis(run.analysis_id)
+    assert analysis is not None and analysis.brief == run.question and run.seq == 1
+
+
+def test_hidden_analysis_hides_its_runs(repository):
+    analysis, first = repository.create_analysis("[test] Monthly sales", "test-model")
+    with pytest.raises(RunStillActiveError):
+        repository.hide_analysis(analysis.id)
+    repository.finish_run(first.id, RunStatus.FAILED, error="stopped in test")
+
+    repository.hide_analysis(analysis.id)
+    assert repository.get_analysis(analysis.id) is None and repository.get_run(first.id) is None
+    assert analysis.id not in [a.id for a in repository.list_analyses(limit=100)]
+    with pytest.raises(RunNotFoundError):
+        repository.hide_analysis(analysis.id)
+
+
+def test_hiding_the_last_run_hides_the_analysis(repository, run):
+    repository.finish_run(run.id, RunStatus.FAILED, error="stopped in test")
+    repository.hide_run(run.id)
+    assert repository.get_analysis(run.analysis_id) is None

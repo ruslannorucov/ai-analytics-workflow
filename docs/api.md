@@ -13,6 +13,7 @@ backend/app/
     health.py        GET /health
     datasets.py      GET /datasets
     workflow.py      GET /workflow
+    analyses.py      POST /analyses, GET /analyses, GET /analyses/{id}, DELETE /analyses/{id} (M1)
     runs.py          POST /runs, GET /runs, GET /runs/{id}, POST /runs/{id}/approval,
                      GET /runs/{id}/report.pdf
     events.py        GET /runs/{id}/events (SSE, Phase 5)
@@ -44,14 +45,18 @@ from the code, where every endpoint can be tried from the browser.
 |---|---|---|
 | `GET /health` | Checks every dataset (`dataset_<id>`: a real guarded query as `analytics_reader` in its schema) and the run history (a read of `app.runs` as `app_writer`). | 200 ok, 503 degraded |
 | `GET /datasets` | The datasets a question can be asked about, with sample questions, and the default. From the templates only. See [datasets.md](datasets.md). | 200 |
-| `GET /workflow` | The workflow graph: nodes (agents), edges (what travels between them), entry node, and human checkpoints inside a node (the SQL review). No states. | 200 |
-| `POST /runs` | Records a new run and starts it in the background. Body: `{"question": "...", "model": null, "dataset": null}` (empty = the default). An unknown model or dataset is a 422. Returns the run with status `pending` and a `Location` header at once. | 201, 422 invalid input, 503 database down |
+| `GET /workflow` | The workflow graph: nodes (agents), edges (what travels between them), entry node, and human checkpoints inside a node (the plan review and the SQL review). No states. | 200 |
+| `POST /analyses` | Starts an analysis (M1): records it with its first run and starts the run in the background. Body: `{"brief": "...", "model": null, "dataset": null}`; the brief is a question or a few sentences of requirements. Returns the analysis with `run` (status `pending`) and a `Location` header. The run first shows its plan for approval. | 201, 422 invalid input, 503 database down |
+| `GET /analyses?limit=20&offset=0` | Most recently active analyses first, each with `run_count` and the `status` of its latest run. | 200 |
+| `GET /analyses/{id}` | One analysis with all its runs (`runs`, oldest first). | 200, 404 |
+| `DELETE /analyses/{id}` | Removes the analysis and its runs from the history (hidden, like `DELETE /runs/{id}`). | 204, 404, 409 a run still working |
+| `POST /runs` | Records a new run and starts it in the background. The run gets an analysis of its own, with the question as the brief (same as `POST /analyses`). Body: `{"question": "...", "model": null, "dataset": null}` (empty = the default). An unknown model or dataset is a 422. Returns the run with status `pending` and a `Location` header at once. | 201, 422 invalid input, 503 database down |
 | `GET /runs?limit=20&offset=0` | Most recent runs first (limit 1 to 100). | 200 |
 | `GET /runs/{id}` | One run with its steps (`steps` fills as agents run). | 200, 404, 422 not a UUID |
 | `GET /runs/{id}/events` | Live events of the run over SSE, from the start (or after `Last-Event-ID` / `?after=`) to `run_completed`. A finished run is replayed. See [live-events.md](live-events.md). | 200 `text/event-stream`, 404 |
 | `GET /runs/{id}/report.pdf` | The run's report as a PDF download. See "Report PDF" below. | 200 `application/pdf`, 404, 409 no report |
 | `GET /capability-gaps?limit=50&offset=0` | The "I can't do this" log: parts of questions the platform could not do (`kind`: `capability`, `data` or `not_allowed`), with the run's question and dataset, most recent first (limit 1 to 200). Runs removed from the history are left out. See [agents.md](agents.md#i-cant-do-this-log). | 200 |
-| `POST /runs/{id}/approval` | Answers the SQL approval. Body: `{"approved": true}` or `{"approved": false, "feedback": "..."}` (no feedback = reject and stop). The run continues in the background. | 202, 404, 409 not awaiting approval, 422 |
+| `POST /runs/{id}/approval` | Answers the approval the run waits for: its plan (`kind: plan_approval`) or its SQL (`sql_approval`). Body: `{"approved": true}` or `{"approved": false, "feedback": "..."}` (feedback = plan again / write new SQL with it; no feedback = reject and stop). The run continues in the background. | 202, 404, 409 not awaiting approval, 422 |
 
 Errors always have the shape `{"detail": "..."}` and never contain SQL,
 connection URLs or stack traces; those go to the server log only.
@@ -75,6 +80,8 @@ without showing any secret.
 | `APP_DATABASE_URL` | required | Writer role for run history (schema `app`). |
 | `DATASETS`, `DEFAULT_DATASET` | every template, `restaurant` | Datasets the server offers. See [datasets.md](datasets.md). |
 | `SQL_MAX_ROWS`, `SQL_TIMEOUT_SECONDS` | `1000`, `30` | Query limits. |
+| `PLAN_APPROVAL` | `true` | A new analysis shows its plan and waits for approval before any SQL is written (M1). Runs started from the analysis chat skip it. |
+| `PLAN_MAX_ATTEMPTS` | `3` | Plans per analysis (each change request writes one more). |
 | `SQL_APPROVAL_MODE` | `always` | Human approval of generated SQL (Phase 4). |
 | `SQL_MAX_ATTEMPTS` | `3` | SQL generations per run (guard errors, rejections with feedback, failed queries). |
 | `LLM_PROVIDER`, `LLM_MODEL` | `google_genai`, `gemini-flash-latest` | Default model of a run. |
@@ -131,10 +138,16 @@ a malformed LLM answer fails loudly instead of losing data.
 cannot delete history (tests prove both).
 
 ```
+create_analysis (= analysis + run 1) | create_run(analysis_id=...) (run 2, 3, ...)
 create_run -> start_run -> [start_step -> (set_step_status) -> finish_step]* -> finish_run
 append_event at every step (numbered 1, 2, 3, ... per run, for replay)
 ```
 
+- An analysis (`app.analyses`, M1) is what the user asked for; its runs are the
+  calculations made for it, numbered by `seq` (1 = from the brief). `trigger`
+  says why a run started: `initial`, `chat` (a question in the analysis chat that
+  needs new numbers, PR 5) or `refresh` (dashboards, later). A run created without
+  an analysis gets one of its own.
 - A node that runs again (e.g. SQL regenerated after a rejection) gets the next
   `attempt` number.
 - `finish_step` adds the step's tokens to the run totals in the same transaction.

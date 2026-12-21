@@ -175,6 +175,7 @@ export const QualityIcon = (p) => (
 export const NODE_ICONS = {
   orchestrator: OrchestratorIcon,
   sql_analysis: SqlIcon,
+  plan_review: ReviewIcon,
   sql_review: ReviewIcon,
   data_quality: QualityIcon,
   insight: InsightIcon,

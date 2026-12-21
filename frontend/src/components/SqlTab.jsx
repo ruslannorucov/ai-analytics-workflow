@@ -1,12 +1,12 @@
 import { useState } from 'react';
 
-import { analysisResult } from '../state/runState';
+import { analysisResult, sqlApprovals } from '../state/runState';
 import { formatNumber } from './format';
 import StatusPill from './StatusPill';
 
 /** The SQL tab: what the SQL guard checked, every attempt and the SQL that really ran. */
 export default function SqlTab({ state }) {
-  const approvals = state.approvals;
+  const approvals = sqlApprovals(state);
   const analysis = analysisResult(state);
   const [picked, setPicked] = useState(null);
   const current = approvals.find((a) => a.seq === picked) ?? approvals.at(-1);

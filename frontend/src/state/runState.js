@@ -37,7 +37,7 @@ export function initialRunState(run) {
     nodes: {}, // node id -> { status, attempt, input, output, summary, error, tokens, activity, startedAt, finishedAt }
     reviews: {}, // node id -> 'awaiting' | 'approved' | 'rejected' (the node's human checkpoint)
     passed: {}, // edge id -> { label, summary, at }
-    approvals: [], // every SQL approval request, with the decision once it arrives
+    approvals: [], // every approval request (plan, SQL), with the decision once it arrives
     logs: [],
     result: null, // payload of run_completed
   };
@@ -86,8 +86,11 @@ export function applyEvent(state, event) {
           seq: event.seq,
           at,
           nodeId,
+          kind: payload.kind ?? 'sql_approval', // plan_approval | sql_approval
           attempt: payload.attempt,
           maxAttempts: payload.max_attempts,
+          plan: payload.plan ?? null,
+          cannotDo: payload.cannot_do ?? [],
           approach: payload.approach,
           validation: payload.validation,
           queries: payload.queries ?? [],
@@ -192,6 +195,9 @@ export function openApproval(state) {
   const last = state.approvals[state.approvals.length - 1];
   return last && !last.decision ? last : null;
 }
+
+/** The SQL approval requests only (the SQL tab and the SQL review checkpoint). */
+export const sqlApprovals = (state) => state.approvals.filter((a) => a.kind !== 'plan_approval');
 
 export const insightReport = (state) => state.nodes.insight?.output?.payload ?? null;
 export const analysisResult = (state) => state.nodes.sql_analysis?.output?.payload ?? null;
