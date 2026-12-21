@@ -11,7 +11,7 @@ Checks, as analytics_reader (the role AI agents will use):
 - raw tables and run history are NOT readable
 - writing, creating tables, and switching off read-only are all refused
 Checks, as app_writer:
-- run history (steps, events, the capability gaps log) and workflow checkpoints can be written
+- run history (analyses, runs, steps, events, the capability gaps log) and workflow checkpoints can be written
   (inside a transaction that is rolled back); the capability gaps log cannot be deleted
 - company data is NOT readable
 
@@ -110,6 +110,7 @@ def check_reader() -> None:
 
         expect_denied(conn, "read raw table olist.orders", "SELECT * FROM olist.orders LIMIT 1")
         expect_denied(conn, "read run history app.runs", "SELECT * FROM app.runs LIMIT 1")
+        expect_denied(conn, "read analyses app.analyses", "SELECT * FROM app.analyses LIMIT 1")
         expect_denied(conn, "create table", "CREATE TABLE analytics.hack (id int)")
         expect_denied(conn, "create temp table", "CREATE TEMP TABLE hack (id int)")
         expect_denied(conn, "delete through a view", "DELETE FROM analytics.orders")
@@ -124,8 +125,12 @@ def check_writer() -> None:
     print(f"\n-- app_writer ({describe('APP_DATABASE_URL')})")
     with connect("APP_DATABASE_URL") as conn:
         try:
+            analysis_id = conn.execute(
+                "INSERT INTO app.analyses (title, brief, dataset) VALUES ('verify', 'verify', 'ecommerce') RETURNING id"
+            ).fetchone()[0]
             run_id = conn.execute(
-                "INSERT INTO app.runs (question, model, status) VALUES ('verify', 'test-model', 'running') RETURNING id"
+                "INSERT INTO app.runs (analysis_id, seq, question, model, dataset, status) "
+                "VALUES (%s, 1, 'verify', 'test-model', 'ecommerce', 'running') RETURNING id", [analysis_id]
             ).fetchone()[0]
             conn.execute("INSERT INTO app.run_steps (run_id, node_id, status) VALUES (%s, 'orchestrator', 'running')", [run_id])
             conn.execute("INSERT INTO app.run_events (run_id, seq, event_type, node_id) VALUES (%s, 1, 'run_started', NULL)", [run_id])
@@ -133,7 +138,8 @@ def check_writer() -> None:
             conn.execute("INSERT INTO app.capability_gaps (run_id, node_id, kind, request, reason) "
                          "VALUES (%s, 'orchestrator', 'capability', 'verify', 'verify')", [run_id])
             conn.execute("UPDATE app.runs SET status = 'completed', finished_at = now() WHERE id = %s", [run_id])
-            report(True, "write run, steps, event and capability gap (rolled back)")
+            conn.execute("UPDATE app.analyses SET hidden_at = now() WHERE id = %s", [analysis_id])
+            report(True, "write analysis, run, steps, event and capability gap (rolled back)")
         except psycopg.Error as exc:
             report(False, "write run history", str(exc).splitlines()[0])
         finally:
@@ -150,6 +156,7 @@ def check_writer() -> None:
             conn.rollback()
         conn.autocommit = True
         expect_denied(conn, "delete run history", "DELETE FROM app.runs")
+        expect_denied(conn, "delete analyses", "DELETE FROM app.analyses")
         expect_denied(conn, "change the capability gaps log", "DELETE FROM app.capability_gaps")
         expect_denied(conn, "read company data analytics.orders", "SELECT * FROM analytics.orders LIMIT 1")
         expect_denied(conn, "read raw table olist.orders", "SELECT * FROM olist.orders LIMIT 1")

@@ -159,7 +159,8 @@ class RunRecorder:
         )
         self.repository.set_run_status(self.run_id, RunStatus.AWAITING_APPROVAL)
         self._event(EventType.AWAITING_APPROVAL, node_id, request)
-        logger.info("[%s] waiting for SQL approval (%d queries)", node_id, len(request.get("queries", [])))
+        what = {"sql_approval": "SQL approval", "plan_approval": "plan approval"}.get(request.get("kind"), "approval")
+        logger.info("[%s] waiting for %s", node_id, what)
 
     def approval_received(self, node_id: str, approved: bool, feedback: str | None) -> None:
         self.repository.set_run_status(self.run_id, RunStatus.RUNNING)

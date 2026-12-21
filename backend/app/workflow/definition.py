@@ -64,7 +64,7 @@ class WorkflowDefinition(BaseModel):
 WORKFLOW = WorkflowDefinition(
     id="analytics",
     name="Analytical question workflow",
-    version=2,
+    version=3,
     entry_node=NodeId.ORCHESTRATOR,
     nodes=[
         WorkflowNode(
@@ -73,6 +73,11 @@ WORKFLOW = WorkflowDefinition(
             kind="agent",
             description="Understands the question and creates the analysis plan.",
             output_model="AnalysisPlan",
+            checkpoint=HumanCheckpoint(
+                id="plan_review",
+                label="Plan review",
+                description="You approve the plan before any SQL is written, or ask for changes.",
+            ),
         ),
         WorkflowNode(
             id=NodeId.SQL_ANALYSIS,
@@ -82,7 +87,7 @@ WORKFLOW = WorkflowDefinition(
             output_model="SqlAnalysisResult",
             checkpoint=HumanCheckpoint(
                 id="sql_review",
-                label="Your review",
+                label="SQL review",
                 description="You approve the SQL before it runs, or reject it with feedback.",
             ),
         ),

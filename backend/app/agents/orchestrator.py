@@ -16,9 +16,21 @@ follows that route and reports the other agents as skipped.
 
 What the platform cannot do (cannot_do) is returned separately; the graph stores
 it in app.capability_gaps ("I can't do this" log) and the Insight Agent mentions it.
+
+M1, plan approval: like the SQL agent, the Orchestrator is a small subgraph.
+    make_plan   -> the LLM call: the plan and the route
+    review_plan -> interrupt(): the run pauses until a person approves the plan,
+                   asks for changes (make_plan again, with the feedback) or rejects it
+A resumed run runs the interrupted node again from its first line, so the LLM call
+and the pause are separate nodes: resuming never asks the LLM again.
 """
 
+from typing import Literal
+
 from langchain_core.runnables import RunnableConfig
+from langgraph.graph import END, START, StateGraph
+from langgraph.runtime import Runtime
+from langgraph.types import Command, interrupt
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.datasets import describe_coverage
@@ -29,7 +41,7 @@ from app.models.enums import NodeId
 from .base import Agent
 from .context import AgentContext
 from .language import ANSWER_IN_QUESTION_LANGUAGE
-from .state import WorkflowState
+from .state import ApprovalDecision, WorkflowState
 
 NODE = NodeId.ORCHESTRATOR
 
@@ -106,7 +118,22 @@ Rules for the plan:
 """ + ANSWER_IN_QUESTION_LANGUAGE
 
 
-def run(state: WorkflowState, ctx: AgentContext, config: RunnableConfig) -> dict:
+# -- stage 1: make the plan ------------------------------------------------------------------
+
+
+def make_plan(state: WorkflowState, runtime: Runtime[AgentContext]) -> Command[Literal["review_plan", "__end__"]]:
+    ctx = runtime.context
+    attempt = state.get("plan_attempt", 0) + 1
+    if attempt > ctx.plan_max_attempts:
+        return _fail(f"No approved plan after {ctx.plan_max_attempts} attempts.")
+    update = _plan(state, ctx)
+    update["plan_attempt"] = attempt
+    if update[NODE].status is AgentStatus.FAILED:  # unanswerable: nothing to review
+        return Command(goto=END, update=update)
+    return Command(goto="review_plan", update={**update, "plan_feedback": None})
+
+
+def _plan(state: WorkflowState, ctx: AgentContext) -> dict:
     schema = ctx.data_source.get_schema()
     name = f" of {ctx.dataset.name}" if ctx.dataset else ""
     ctx.log(NODE, f"Planning with {len(schema.tables)} approved views{name}")
@@ -117,6 +144,11 @@ def run(state: WorkflowState, ctx: AgentContext, config: RunnableConfig) -> dict
     if period:
         prompt.append(f"Data period: {period}")
     prompt.append(f"Question: {state['question']}")
+    previous = state.get(NODE)
+    if state.get("plan_feedback") and previous is not None and previous.payload is not None:
+        prompt.append(f"Your previous plan (JSON):\n{previous.payload.model_dump_json()}")
+        prompt.append(f"The reviewer asked for changes. Write a new plan that does this: {state['plan_feedback']}")
+        ctx.log(NODE, "Planning again with the reviewer's feedback")
     decision = ctx.llm.structured(NODE, OrchestratorDecision, system=SYSTEM_PROMPT, user="\n\n".join(prompt))
 
     gaps = list(decision.cannot_do)
@@ -158,6 +190,64 @@ def run(state: WorkflowState, ctx: AgentContext, config: RunnableConfig) -> dict
         ),
         "route": [node.value for node in route],
     }
+
+
+# -- stage 2: human approval of the plan ---------------------------------------------------------
+
+
+def review_plan(state: WorkflowState, runtime: Runtime[AgentContext]) -> Command[Literal["make_plan", "__end__"]]:
+    ctx = runtime.context
+    if not ctx.plan_approval:
+        return Command(goto=END)
+    result = state[NODE]
+    # Pauses the run. The dict is what the reviewer sees; Command(resume=...) comes back here.
+    answer = interrupt({
+        "kind": "plan_approval",
+        "node_id": NODE.value,
+        "attempt": state["plan_attempt"],
+        "max_attempts": ctx.plan_max_attempts,
+        "plan": result.payload.model_dump(mode="json"),
+        "route": state.get("route", []),
+        "cannot_do": [gap.model_dump(mode="json") for gap in result.capability_gaps],
+    })
+    decision = ApprovalDecision.model_validate(answer)
+    if decision.approved:
+        ctx.log(NODE, "Plan approved by the reviewer")
+        return Command(goto=END)
+    if decision.feedback and decision.feedback.strip():
+        ctx.log(NODE, f"Plan returned with feedback: {decision.feedback}", level="warning")
+        return Command(goto="make_plan", update={"plan_feedback": decision.feedback.strip()})
+    ctx.log(NODE, "Plan rejected by the reviewer; the run stops", level="warning")
+    return _fail("The reviewer rejected the plan.", rejected=True)
+
+
+def _fail(error: str, rejected: bool = False) -> Command:
+    output = OrchestratorOutput(
+        status=AgentStatus.FAILED,
+        summary="The plan was rejected by the reviewer." if rejected else "Planning failed.",
+        error=error,
+        next_action=NextAction.STOP,
+    )
+    return Command(goto=END, update={NODE: output, "plan_rejected": rejected, "route": []})
+
+
+def build_graph():
+    builder = StateGraph(WorkflowState, context_schema=AgentContext)
+    builder.add_node(make_plan)
+    builder.add_node(review_plan)
+    builder.add_edge(START, "make_plan")
+    return builder.compile()  # the checkpointer of the parent workflow is used
+
+
+PLAN_GRAPH = build_graph()
+
+
+def run(state: WorkflowState, ctx: AgentContext, config: RunnableConfig) -> dict:
+    # The parent's config saves the subgraph's checkpoints inside the run, so a
+    # resume continues at review_plan instead of planning again.
+    final = PLAN_GRAPH.invoke(state, config, context=ctx)
+    return {key: final[key] for key in (NODE, "route", "plan_attempt", "plan_feedback", "plan_rejected")
+            if key in final}
 
 
 #: Agents that read data, in the order they run when a plan uses several.

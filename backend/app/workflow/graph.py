@@ -124,7 +124,8 @@ def _agent_node(agent: Agent, outgoing: list[WorkflowEdge], definition: Workflow
                                             error=public_error(node_id, exc), next_action=NextAction.STOP)
                 update = {node_id: result}
 
-        status = StepStatus.REJECTED if update.get("sql_rejected") else StepStatus(result.status.value)
+        rejected = update.get("sql_rejected") or update.get("plan_rejected")
+        status = StepStatus.REJECTED if rejected else StepStatus(result.status.value)
         ctx.recorder.node_finished(node_id, result, status, ctx.llm.usage_for(node_id))
         if getattr(result, "capability_gaps", None):
             ctx.recorder.capability_gaps(node_id, result.capability_gaps)

@@ -45,7 +45,7 @@ The rule of the project: the picture must reflect real execution. So:
 | A node's line ("Writing SQL (attempt 1 of 3)") | its latest `log` event |
 | Moving edge (blue dashes) | `data_passed` for that edge while the target node works |
 | Green edge | `data_passed` and the target node finished |
-| SQL approval card | the last `awaiting_approval` without an `approval_received` |
+| Plan or SQL approval card ("Start analysis" / "Approve and run") | the last `awaiting_approval` without an `approval_received`; its `kind` picks the card |
 | Answer, findings, hypotheses, key numbers | `node_completed` of the Insight and SQL agents |
 | Data quality section of the Report tab, "Data quality: N problems" in the answer | `node_completed` of the Data Quality Agent |
 | "Not possible yet: ..." above the answer and in the Report tab | `capability_gaps` in the Orchestrator's `node_completed` output |

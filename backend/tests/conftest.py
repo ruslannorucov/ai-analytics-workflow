@@ -13,7 +13,8 @@ def db_settings():
     """Settings from the environment or backend/.env; skips the test when not configured."""
     try:
         # The workflow tests use Olist SQL, so their runs analyse the e-commerce dataset by default.
-        return load_settings(default_dataset="ecommerce")
+        # Most tests follow the SQL approval only; the plan approval tests switch it on.
+        return load_settings(default_dataset="ecommerce", plan_approval=False)
     except ConfigError:
         pytest.skip("database URLs are not configured")
 

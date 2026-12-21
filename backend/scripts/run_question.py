@@ -34,16 +34,26 @@ from app.workflow.runner import WorkflowRunner  # noqa: E402
 
 
 def ask(request: dict, auto_approve: bool) -> ApprovalDecision:
-    print(f"\n=== SQL approval (attempt {request['attempt']} of {request['max_attempts']}) ===")
-    print(f"Approach: {request['approach']}")
-    print(f"Validation: {request['validation']}")
-    for number, query in enumerate(request["queries"], start=1):
-        print(f"\n-- Query {number}: {query['purpose']}  (views: {', '.join(query['tables'])})")
-        print(textwrap.indent(query["sql"], "   "))
+    is_plan = request.get("kind") == "plan_approval"
+    what = "Plan" if is_plan else "SQL"
+    print(f"\n=== {what} approval (attempt {request['attempt']} of {request['max_attempts']}) ===")
+    if is_plan:
+        plan = request["plan"]
+        print(f"Objective: {plan['objective']}")
+        for step in plan["steps"]:
+            print(f"  {step['step_id']}. [{step['agent']}] {step['task']}")
+        for gap in request.get("cannot_do", []):
+            print(f"Cannot do: {gap['request']}")
+    else:
+        print(f"Approach: {request['approach']}")
+        print(f"Validation: {request['validation']}")
+        for number, query in enumerate(request["queries"], start=1):
+            print(f"\n-- Query {number}: {query['purpose']}  (views: {', '.join(query['tables'])})")
+            print(textwrap.indent(query["sql"], "   "))
     if auto_approve:
         print("\n[auto-approve] approved")
         return ApprovalDecision(approved=True)
-    answer = input("\nApprove? y = yes, n = reject, or type feedback for new SQL: ").strip()
+    answer = input(f"\nApprove? y = yes, n = reject, or type feedback for a new {what}: ").strip()
     if answer.lower() in ("y", "yes"):
         return ApprovalDecision(approved=True)
     if answer.lower() in ("", "n", "no"):

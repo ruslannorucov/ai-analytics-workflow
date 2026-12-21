@@ -49,8 +49,9 @@ with the `Last-Event-ID` header or `?after=<seq>`.
 | `run_started` | none | `question`, `model` |
 | `node_started` | node | `label`, `attempt`, `input` |
 | `log` | node | `level`, `message`; LLM calls add `model`, `input_tokens`, `output_tokens`, `duration_ms` |
-| `awaiting_approval` | `sql_analysis` | `kind`, `attempt`, `max_attempts`, `approach`, `validation`, `queries` (guarded SQL) |
-| `approval_received` | `sql_analysis` | `approved`, `feedback` |
+| `awaiting_approval` | `orchestrator` | `kind` = `plan_approval`, `attempt`, `max_attempts`, `plan` (objective, steps, required_views, assumptions), `route`, `cannot_do` |
+| `awaiting_approval` | `sql_analysis` | `kind` = `sql_approval`, `attempt`, `max_attempts`, `approach`, `validation`, `queries` (guarded SQL) |
+| `approval_received` | `orchestrator` or `sql_analysis` | `approved`, `feedback` |
 | `node_completed` | node | `status` (`completed` or `needs_review`), `summary`, `tokens`, `output` |
 | `node_failed` | node | `status` (`failed` or `rejected`), `error`, `summary`, `tokens`, `output` |
 | `node_skipped` | node | `label`, `status` (`skipped`), `summary` (why: not in the plan's route, or the run ended before it) |

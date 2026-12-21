@@ -58,9 +58,9 @@ class CheckedQuery(BaseModel):
 
 
 class ApprovalDecision(BaseModel):
-    """A human's answer to the SQL approval request.
+    """A human's answer to an approval request: the plan (Orchestrator) or the SQL (SQL agent).
 
-    approved=False with feedback: the agent writes new SQL using the feedback.
+    approved=False with feedback: the agent writes a new plan or new SQL using the feedback.
     approved=False without feedback: the run ends as rejected.
     """
 
@@ -83,6 +83,10 @@ class WorkflowState(TypedDict, total=False):
     route: list[str]
     # every row of each SQL result, for the Data Quality Agent (checkpointed, not shown in events)
     query_rows: list[list[dict[str, Any]]]
+    # Orchestrator working memory (plan approval)
+    plan_attempt: int  # how many times the plan was written in this run
+    plan_feedback: str | None  # the reviewer's requested changes for the next plan
+    plan_rejected: bool  # a reviewer rejected the plan and the run ends
     # SQL agent working memory
     sql_attempt: int  # how many times SQL was written in this run
     sql_approach: str

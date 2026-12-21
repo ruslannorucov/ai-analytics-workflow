@@ -55,7 +55,7 @@ def test_workflow_structure(client):
         ("orchestrator", "sql_analysis"), ("sql_analysis", "data_quality"), ("data_quality", "insight"),
     ]
     assert "status" not in body["nodes"][0]  # states come only from real execution events
-    assert [n["checkpoint"] and n["checkpoint"]["id"] for n in body["nodes"]] == [None, "sql_review", None, None]
+    assert [n["checkpoint"] and n["checkpoint"]["id"] for n in body["nodes"]] == ["plan_review", "sql_review", None, None]
 
 
 def test_create_and_read_run(client, db_settings, executor):
@@ -74,6 +74,40 @@ def test_create_and_read_run(client, db_settings, executor):
     listed = client.get("/runs", params={"limit": 5}).json()
     assert listed["limit"] == 5 and run["id"] in [r["id"] for r in listed["items"]]
     assert run["dataset"] == "ecommerce"  # the default dataset of the test settings
+
+
+def test_create_and_read_analysis(client, executor):
+    response = client.post("/analyses", json={"brief": f"  {QUESTION}  ", "dataset": "restaurant"})
+    assert response.status_code == 201
+    analysis = response.json()
+    assert analysis["brief"] == QUESTION and analysis["dataset"] == "restaurant" and analysis["kind"] == "analysis"
+    run = analysis["run"]
+    assert (run["analysis_id"], run["seq"], run["trigger"], run["status"]) == (analysis["id"], 1, "initial", "pending")
+    assert str(executor.started[-1]) == run["id"]
+    assert response.headers["location"] == f"/analyses/{analysis['id']}"
+
+    detail = client.get(f"/analyses/{analysis['id']}").json()
+    assert [r["id"] for r in detail["runs"]] == [run["id"]]
+    listed = client.get("/analyses", params={"limit": 100}).json()["items"]
+    [summary] = [a for a in listed if a["id"] == analysis["id"]]
+    assert summary["run_count"] == 1 and summary["status"] == "pending"
+    assert client.get(f"/runs/{run['id']}").json()["analysis_id"] == analysis["id"]
+
+
+def test_create_analysis_rejects_bad_input(client):
+    assert client.post("/analyses", json={"brief": "   "}).status_code == 422
+    assert "Unknown dataset" in client.post("/analyses", json={"brief": QUESTION, "dataset": "x"}).json()["detail"]
+    assert client.get(f"/analyses/{uuid.uuid4()}").status_code == 404
+
+
+def test_delete_analysis(client, repository):
+    analysis, run = repository.create_analysis(QUESTION, "test-model")
+    assert client.delete(f"/analyses/{analysis.id}").status_code == 409  # its run is still pending
+    repository.finish_run(run.id, RunStatus.FAILED, error="stopped in test")
+    assert client.delete(f"/analyses/{analysis.id}").status_code == 204
+    assert client.get(f"/analyses/{analysis.id}").status_code == 404
+    assert client.get(f"/runs/{run.id}").status_code == 404
+    assert client.delete(f"/analyses/{analysis.id}").status_code == 404
 
 
 def test_run_records_its_dataset(client):
@@ -158,6 +192,7 @@ def test_access_code_guards_the_actions_that_spend_tokens(locked_client, executo
     started = len(executor.started)
     response = locked_client.post("/runs", json={"question": QUESTION}, headers=headers)
     assert response.status_code == 401
+    assert locked_client.post("/analyses", json={"brief": QUESTION}, headers=headers).status_code == 401
     assert response.json() == {"detail": "This demo needs an access code to ask questions."}
     approval = locked_client.post(f"/runs/{uuid.uuid4()}/approval", json={"approved": True}, headers=headers)
     assert approval.status_code == 401  # checked before the run is even looked up

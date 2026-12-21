@@ -53,7 +53,7 @@ export default function Conversation({
             {approval === open ? (
               <ApprovalCard runId={runId} approval={approval} replaying={replaying} />
             ) : (
-              approval.decision && <DecisionBubble decision={approval.decision} />
+              approval.decision && <DecisionBubble decision={approval.decision} plan={approval.kind === 'plan_approval'} />
             )}
           </div>
         ))}
@@ -150,14 +150,19 @@ function StatusCard({ state, workflow, onShowPanel }) {
   );
 }
 
-function DecisionBubble({ decision }) {
+function DecisionBubble({ decision, plan }) {
+  const what = plan ? 'the plan' : 'the SQL';
   return (
     <div className="bubble-user">
       {decision.approved ? (
-        <b>Approved the SQL</b>
+        <b>Approved {what}</b>
+      ) : decision.feedback && plan ? (
+        <>
+          <b>Change the plan:</b> {decision.feedback}
+        </>
       ) : (
         <>
-          <b>Rejected the SQL{decision.feedback ? ':' : ''}</b> {decision.feedback}
+          <b>Rejected {what}{decision.feedback ? ':' : ''}</b> {decision.feedback}
         </>
       )}
     </div>

@@ -107,10 +107,10 @@ def run_case(
     data_source: DataSource | None = None,
     *,
     model: str | None = None,
-    max_approvals: int = 3,
+    max_approvals: int = 4,
     hide: bool = True,
 ) -> CaseResult:
-    """Run one case through the real workflow, approving its SQL, and score it.
+    """Run one case through the real workflow, approving its plan and SQL, and score it.
 
     data_source runs the reference SQL; default: the Data Source of the case's dataset.
     """

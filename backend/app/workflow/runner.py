@@ -1,4 +1,4 @@
-"""WorkflowRunner: starts runs, pauses them for SQL approval and resumes them.
+"""WorkflowRunner: starts runs, pauses them for approval (plan, SQL) and resumes them.
 
     runner = WorkflowRunner(settings, catalog, repository)
     outcome = runner.submit("Why did Khatai sales drop in October?", dataset="restaurant")
@@ -197,7 +197,7 @@ class WorkflowRunner:
         if recovered:
             logger.warning("Marked %d interrupted run(s) as failed", len(recovered))
         if waiting:
-            logger.info("%d run(s) still wait for SQL approval and can continue", len(waiting))
+            logger.info("%d run(s) still wait for approval and can continue", len(waiting))
         return [run.id for run, _ in recovered]
 
     # -- internals -----------------------------------------------------------------------
@@ -250,6 +250,8 @@ class WorkflowRunner:
             dataset=template,
             activity=recorder,
             recorder=recorder,
+            plan_approval=self.settings.plan_approval and run.trigger == "initial",
+            plan_max_attempts=self.settings.plan_max_attempts,
             sql_approval_mode=self.settings.sql_approval_mode,
             sql_max_attempts=self.settings.sql_max_attempts,
         )
@@ -315,4 +317,5 @@ def _final_status(state: WorkflowState) -> tuple[RunStatus, str | None]:
         return RunStatus.FAILED, insight.error
     errors = [state[node].error for node in ("orchestrator", "sql_analysis", "data_quality") if node in state and state[node].error]
     error = errors[-1] if errors else "The run ended without an answer."
-    return (RunStatus.REJECTED if state.get("sql_rejected") else RunStatus.FAILED), error
+    rejected = state.get("sql_rejected") or state.get("plan_rejected")
+    return (RunStatus.REJECTED if rejected else RunStatus.FAILED), error

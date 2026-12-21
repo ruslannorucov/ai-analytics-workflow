@@ -12,6 +12,7 @@ import {
   openApproval,
   qualityReport,
   reviewStatus,
+  sqlApprovals,
 } from './runState';
 
 // completed-run.json: the events of a real run (gemini-flash-lite-latest, local
@@ -102,6 +103,28 @@ describe('run state from real events', () => {
     });
     expect(openApproval(again).attempt).toBe(2);
     expect(again.approvals[0].decision.feedback).toBe('Only categories with 100+ reviews');
+  });
+
+  it('pauses for the plan first, and keeps it apart from the SQL approvals', () => {
+    let state = buildRunState(RUN, upTo('node_started'));
+    const plan = { objective: 'Late deliveries', steps: [{ step_id: 1, agent: 'sql_analysis', task: 'Rate' }] };
+    state = applyEvent(state, {
+      seq: state.lastSeq + 1, event_type: 'awaiting_approval', node_id: 'orchestrator',
+      payload: { kind: 'plan_approval', attempt: 1, max_attempts: 3, plan, route: [], cannot_do: [] }, created_at: 't',
+    });
+    expect(state.status).toBe('awaiting_approval');
+    expect(reviewStatus(state, 'orchestrator')).toBe('awaiting_approval');
+    const approval = openApproval(state);
+    expect(approval.kind).toBe('plan_approval');
+    expect(approval.plan.steps[0].task).toBe('Rate');
+    expect(sqlApprovals(state)).toEqual([]);
+
+    state = applyEvent(state, {
+      seq: state.lastSeq + 1, event_type: 'approval_received', node_id: 'orchestrator',
+      payload: { approved: true, feedback: null }, created_at: 't',
+    });
+    expect(openApproval(state)).toBeNull();
+    expect(reviewStatus(state, 'orchestrator')).toBe('completed');
   });
 
   it('marks the review as skipped when the node ends without asking', () => {

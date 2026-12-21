@@ -3,8 +3,11 @@ import { useState } from 'react';
 import { sendApproval } from '../api/client';
 import { ReviewIcon } from './icons';
 
+const AGENT_NAMES = { sql_analysis: 'SQL Agent', insight: 'Insight Agent' };
+
 /**
- * The SQL approval request (awaiting_approval) as a chat card.
+ * An approval request (awaiting_approval) as a chat card: the plan of a new
+ * analysis, or the SQL before it runs.
  *
  * Sending a decision does not change the screen by itself: the card stays until
  * the approval_received event comes back over SSE. So what you see is always
@@ -15,6 +18,7 @@ export default function ApprovalCard({ runId, approval, replaying }) {
   const [sending, setSending] = useState(null); // 'approve' | 'reject' while the POST runs
   const [error, setError] = useState(null);
   const count = approval.queries.length;
+  const isPlan = approval.kind === 'plan_approval';
 
   const decide = async (approved) => {
     setSending(approved ? 'approve' : 'reject');
@@ -35,29 +39,38 @@ export default function ApprovalCard({ runId, approval, replaying }) {
       <div className="avatar is-wait" aria-hidden="true">
         <ReviewIcon size={17} />
       </div>
-      <section className="approval" aria-label="SQL review">
-        <h2 className="approval-title">
-          {approval.attempt > 1
-            ? 'I rewrote the SQL with your feedback. Shall I run it?'
-            : `I wrote ${count} ${count === 1 ? 'query' : 'queries'}. Please review before I run ${count === 1 ? 'it' : 'them'}.`}
-        </h2>
-        <p className="muted small">
-          Read-only and checked by the SQL guard. Attempt {approval.attempt} of {approval.maxAttempts}.
-        </p>
-        {approval.approach && <p className="approach">{approval.approach}</p>}
+      <section className="approval" aria-label={isPlan ? 'Plan review' : 'SQL review'}>
+        {isPlan ? (
+          <PlanBody approval={approval} />
+        ) : (
+          <>
+            <h2 className="approval-title">
+              {approval.attempt > 1
+                ? 'I rewrote the SQL with your feedback. Shall I run it?'
+                : `I wrote ${count} ${count === 1 ? 'query' : 'queries'}. Please review before I run ${count === 1 ? 'it' : 'them'}.`}
+            </h2>
+            <p className="muted small">
+              Read-only and checked by the SQL guard. Attempt {approval.attempt} of {approval.maxAttempts}.
+            </p>
+            {approval.approach && <p className="approach">{approval.approach}</p>}
 
-        {approval.queries.map((query, index) => (
-          <div key={index} className="query">
-            <div className="query-purpose">
-              {count > 1 && <span className="query-no">{index + 1}</span>}
-              {query.purpose}
-            </div>
-            <pre className="code">{query.sql}</pre>
-          </div>
-        ))}
+            {approval.queries.map((query, index) => (
+              <div key={index} className="query">
+                <div className="query-purpose">
+                  {count > 1 && <span className="query-no">{index + 1}</span>}
+                  {query.purpose}
+                </div>
+                <pre className="code">{query.sql}</pre>
+              </div>
+            ))}
+          </>
+        )}
 
         <label htmlFor={`feedback-${approval.seq}`} className="field-label">
-          Feedback <span className="muted">(if you reject, the agent rewrites the SQL with it)</span>
+          {isPlan ? 'Changes' : 'Feedback'}{' '}
+          <span className="muted">
+            {isPlan ? '(the Orchestrator plans again with them)' : '(if you reject, the agent rewrites the SQL with it)'}
+          </span>
         </label>
         <textarea
           id={`feedback-${approval.seq}`}
@@ -65,15 +78,19 @@ export default function ApprovalCard({ runId, approval, replaying }) {
           rows={2}
           value={feedback}
           onChange={(event) => setFeedback(event.target.value)}
-          placeholder="e.g. Only include categories with at least 100 reviews"
+          placeholder={isPlan ? 'e.g. Compare with the same month last year too' : 'e.g. Only include categories with at least 100 reviews'}
           disabled={disabled}
         />
         <div className="actions">
           <button type="button" className="btn btn-primary" onClick={() => decide(true)} disabled={disabled}>
-            {sending === 'approve' ? 'Sending…' : 'Approve and run'}
+            {sending === 'approve' ? 'Sending…' : isPlan ? 'Start analysis' : 'Approve and run'}
           </button>
           <button type="button" className="btn" onClick={() => decide(false)} disabled={disabled}>
-            {sending === 'reject' ? 'Sending…' : hasFeedback ? 'Reject with feedback' : 'Reject and stop'}
+            {sending === 'reject'
+              ? 'Sending…'
+              : hasFeedback
+                ? isPlan ? 'Change the plan' : 'Reject with feedback'
+                : 'Reject and stop'}
           </button>
         </div>
         {replaying && <p className="muted small">Replay: this decision was already made in the recorded run.</p>}
@@ -84,5 +101,47 @@ export default function ApprovalCard({ runId, approval, replaying }) {
         )}
       </section>
     </div>
+  );
+}
+
+/** The plan the Orchestrator wants to follow: what it will answer, how, and with which data. */
+function PlanBody({ approval }) {
+  const plan = approval.plan ?? { steps: [] };
+  return (
+    <>
+      <h2 className="approval-title">
+        {approval.attempt > 1 ? 'I changed the plan. Shall I start?' : 'Here is my plan. Shall I start?'}
+      </h2>
+      <p className="muted small">
+        No data is read before you approve. Attempt {approval.attempt} of {approval.maxAttempts}.
+      </p>
+      {plan.objective && <p className="approach">{plan.objective}</p>}
+      <ol className="plan-steps">
+        {plan.steps.map((step) => (
+          <li key={step.step_id}>
+            <span className="plan-agent">{AGENT_NAMES[step.agent] ?? step.agent}</span> {step.task}
+          </li>
+        ))}
+      </ol>
+      {plan.required_views?.length > 0 && (
+        <p className="small">
+          <span className="muted">Data: </span>
+          {plan.required_views.join(', ')}
+        </p>
+      )}
+      {plan.assumptions?.length > 0 && (
+        <ul className="value-list small">
+          {plan.assumptions.map((a) => (
+            <li key={a}>{a}</li>
+          ))}
+        </ul>
+      )}
+      {approval.cannotDo.length > 0 && (
+        <p className="small">
+          <span className="muted">Not possible yet: </span>
+          {approval.cannotDo.map((gap) => gap.request).join('; ')}
+        </p>
+      )}
+    </>
   );
 }

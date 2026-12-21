@@ -1416,6 +1416,18 @@ body.is-resizing {
   color: var(--mu);
   word-break: break-word;
 }
+.plan-steps {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.plan-agent {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--mu);
+}
 .quality-item {
   display: flex;
   flex-direction: column;

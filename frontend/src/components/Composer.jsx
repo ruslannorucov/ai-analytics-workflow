@@ -93,7 +93,7 @@ export default function Composer({ value, onChange, onSubmit, sending, error, ne
             <SendIcon />
           </button>
         </div>
-        <p className="composer-hint">Answers come from the connected data. You approve every SQL query before it runs.</p>
+        <p className="composer-hint">Answers come from the connected data. You approve the plan and every SQL query before they run.</p>
       </div>
     </form>
   );

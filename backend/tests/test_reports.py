@@ -69,6 +69,9 @@ REPORT = InsightReport(
 def _run(status=RunStatus.COMPLETED):
     return Run(
         id=RUN_ID,
+        analysis_id=RUN_ID,
+        seq=1,
+        trigger="initial",
         question="Niyə gecikmələr artdı?",
         model="test-model",
         dataset="ecommerce",

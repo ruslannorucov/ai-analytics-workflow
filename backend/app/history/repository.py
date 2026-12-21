@@ -29,16 +29,18 @@ from sqlalchemy.exc import ArgumentError, DBAPIError, OperationalError, SQLAlche
 from app.llm.pricing import ModelPrice
 from app.models.enums import FINAL_RUN_STATUSES, FINAL_STEP_STATUSES, RunStatus, StepStatus
 
-from .models import CapabilityGapRecord, Run, RunEvent, RunStep
+from .models import Analysis, AnalysisSummary, CapabilityGapRecord, Run, RunEvent, RunStep
 
 logger = logging.getLogger(__name__)
 
 JsonInput = dict[str, Any] | BaseModel | None
 
-_RUN_COLUMNS = """id, question, model, dataset, status, created_at, started_at, finished_at, duration_ms,
+_RUN_COLUMNS = """id, analysis_id, seq, trigger, question, model, dataset, status, created_at, started_at, finished_at, duration_ms,
     prompt_tokens, completion_tokens, total_tokens, cost_estimate_usd, final_result, error"""
 _STEP_COLUMNS = """id, run_id, node_id, attempt, status, started_at, finished_at, duration_ms,
     prompt_tokens, completion_tokens, input, output, error"""
+_ANALYSIS_COLUMNS = "id, title, brief, dataset, kind, created_at"
+TITLE_LENGTH = 120
 _EVENT_COLUMNS = "id, run_id, seq, event_type, node_id, payload, created_at"
 # Milliseconds from started_at to now, for duration_ms.
 _ELAPSED_MS = "GREATEST(0, round(extract(epoch FROM now() - started_at) * 1000))::integer"
@@ -82,18 +84,108 @@ class RunRepository:
         with self._transaction() as conn:
             conn.execute(text("SELECT 1 FROM app.runs LIMIT 1"))
 
-    # -- runs ----------------------------------------------------------------------
+    # -- analyses ------------------------------------------------------------------
 
-    def create_run(self, question: str, model: str, dataset: str = "ecommerce") -> Run:
+    def create_analysis(self, brief: str, model: str, dataset: str = "ecommerce") -> tuple[Analysis, Run]:
+        """Record an analysis and its first run (seq 1, the brief as its question), in one transaction."""
+        with self._transaction() as conn:
+            analysis = Analysis.model_validate(conn.execute(
+                text(f"INSERT INTO app.analyses (title, brief, dataset) VALUES (:title, :brief, :dataset) "
+                     f"RETURNING {_ANALYSIS_COLUMNS}"),
+                {"title": analysis_title(brief), "brief": brief, "dataset": dataset},
+            ).one())
+            run = self._insert_run(conn, analysis.id, 1, "initial", brief, model, dataset)
+        logger.info("Analysis %s created with run %s (model %s, dataset %s)", analysis.id, run.id, model, dataset)
+        return analysis, run
+
+    def get_analysis(self, analysis_id: UUID) -> Analysis | None:
         with self._transaction() as conn:
             row = conn.execute(
-                text("INSERT INTO app.runs (question, model, dataset) VALUES (:question, :model, :dataset) "
-                     f"RETURNING {_RUN_COLUMNS}"),
-                {"question": question, "model": model, "dataset": dataset},
-            ).one()
-        run = Run.model_validate(row)
-        logger.info("Run %s created (model %s, dataset %s)", run.id, run.model, run.dataset)
+                text(f"SELECT {_ANALYSIS_COLUMNS} FROM app.analyses WHERE id = :id AND hidden_at IS NULL"),
+                {"id": analysis_id},
+            ).one_or_none()
+        return Analysis.model_validate(row) if row else None
+
+    def list_analyses(self, limit: int = 20, offset: int = 0) -> list[AnalysisSummary]:
+        """Most recently active first, each with the status of its latest visible run."""
+        with self._transaction() as conn:
+            rows = conn.execute(
+                text(
+                    """SELECT a.id, a.title, a.brief, a.dataset, a.kind, a.created_at,
+                              last.status, last.created_at AS updated_at, last.run_count
+                    FROM app.analyses a
+                    JOIN LATERAL (
+                        SELECT r.status, r.created_at, count(*) OVER () AS run_count
+                        FROM app.runs r WHERE r.analysis_id = a.id AND r.hidden_at IS NULL
+                        ORDER BY r.seq DESC LIMIT 1
+                    ) last ON true
+                    WHERE a.hidden_at IS NULL
+                    ORDER BY last.created_at DESC, a.id LIMIT :limit OFFSET :offset"""
+                ),
+                {"limit": limit, "offset": offset},
+            ).all()
+        return [AnalysisSummary.model_validate(row) for row in rows]
+
+    def list_analysis_runs(self, analysis_id: UUID) -> list[Run]:
+        """The visible runs of an analysis, in order (seq)."""
+        with self._transaction() as conn:
+            rows = conn.execute(
+                text(f"SELECT {_RUN_COLUMNS} FROM app.runs WHERE analysis_id = :id AND hidden_at IS NULL ORDER BY seq"),
+                {"id": analysis_id},
+            ).all()
+        return [Run.model_validate(row) for row in rows]
+
+    def hide_analysis(self, analysis_id: UUID) -> None:
+        """Remove an analysis and its runs from the history (soft delete). Refused while a run is active."""
+        with self._transaction() as conn:
+            exists = conn.execute(
+                text("SELECT 1 FROM app.analyses WHERE id = :id AND hidden_at IS NULL FOR UPDATE"), {"id": analysis_id}
+            ).one_or_none()
+            if exists is None:
+                raise RunNotFoundError(f"Analysis {analysis_id} not found.")
+            active = conn.execute(
+                text(f"SELECT 1 FROM app.runs WHERE analysis_id = :id AND hidden_at IS NULL AND {_not_final('status')} "
+                     "LIMIT 1"),
+                {"id": analysis_id},
+            ).one_or_none()
+            if active is not None:
+                raise RunStillActiveError(f"Analysis {analysis_id} has a run that has not finished yet.")
+            conn.execute(text("UPDATE app.runs SET hidden_at = now() WHERE analysis_id = :id AND hidden_at IS NULL"),
+                         {"id": analysis_id})
+            conn.execute(text("UPDATE app.analyses SET hidden_at = now() WHERE id = :id"), {"id": analysis_id})
+
+    # -- runs ----------------------------------------------------------------------
+
+    def create_run(
+        self, question: str, model: str, dataset: str = "ecommerce", *,
+        analysis_id: UUID | None = None, trigger: str = "initial",
+    ) -> Run:
+        """A new run: in an analysis (the next seq), or with an analysis of its own (the question as brief)."""
+        if analysis_id is None:
+            return self.create_analysis(question, model, dataset)[1]
+        with self._transaction() as conn:
+            owner = conn.execute(  # the lock makes seq unique when two runs start at once
+                text("SELECT dataset FROM app.analyses WHERE id = :id AND hidden_at IS NULL FOR UPDATE"),
+                {"id": analysis_id},
+            ).one_or_none()
+            if owner is None:
+                raise RunNotFoundError(f"Analysis {analysis_id} not found.")
+            seq = conn.execute(
+                text("SELECT COALESCE(max(seq), 0) + 1 FROM app.runs WHERE analysis_id = :id"), {"id": analysis_id}
+            ).scalar_one()
+            run = self._insert_run(conn, analysis_id, seq, trigger, question, model, owner.dataset)
+        logger.info("Run %s created in analysis %s (seq %d, %s)", run.id, analysis_id, seq, trigger)
         return run
+
+    @staticmethod
+    def _insert_run(conn: Connection, analysis_id: UUID, seq: int, trigger: str, question: str, model: str,
+                    dataset: str) -> Run:
+        return Run.model_validate(conn.execute(
+            text("INSERT INTO app.runs (analysis_id, seq, trigger, question, model, dataset) "
+                 f"VALUES (:analysis_id, :seq, :trigger, :question, :model, :dataset) RETURNING {_RUN_COLUMNS}"),
+            {"analysis_id": analysis_id, "seq": seq, "trigger": trigger, "question": question, "model": model,
+             "dataset": dataset},
+        ).one())
 
     def get_run(self, run_id: UUID) -> Run | None:
         with self._transaction() as conn:
@@ -128,7 +220,13 @@ class RunRepository:
                 ),
                 {"id": run_id},
             ).one_or_none()
-            if hidden is not None:
+            if hidden is not None:  # an analysis left without visible runs leaves the history too
+                conn.execute(
+                    text("""UPDATE app.analyses a SET hidden_at = now()
+                         WHERE a.id = (SELECT analysis_id FROM app.runs WHERE id = :id) AND a.hidden_at IS NULL
+                           AND NOT EXISTS (SELECT 1 FROM app.runs r WHERE r.analysis_id = a.id AND r.hidden_at IS NULL)"""),
+                    {"id": run_id},
+                )
                 return
             exists = conn.execute(
                 text("SELECT 1 FROM app.runs WHERE id = :id AND hidden_at IS NULL"), {"id": run_id}
@@ -423,6 +521,14 @@ class RunRepository:
         if row is None:
             raise RunNotFoundError(f"Step {step_id} does not exist or has already finished.")
         return RunStep.model_validate(row)
+
+
+def analysis_title(brief: str) -> str:
+    """A title for the history list: the brief's first words, at most TITLE_LENGTH characters."""
+    words = " ".join(brief.split())
+    if len(words) <= TITLE_LENGTH:
+        return words
+    return words[: TITLE_LENGTH - 1].rsplit(" ", 1)[0].rstrip(",;:") + "…"
 
 
 def _lock_run(conn: Connection, run_id: UUID) -> None:
