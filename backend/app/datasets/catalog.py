@@ -12,10 +12,14 @@ stored connection here; the agents do not change.
 """
 
 import logging
+import shutil
+import tempfile
 import threading
 import tomllib
+from collections import OrderedDict
 from collections.abc import Callable, Iterable
 from pathlib import Path
+from typing import Protocol
 
 from pydantic import ValidationError
 
@@ -29,6 +33,17 @@ TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
 
 #: Creates the Data Source of one dataset (tests pass their own).
 SourceFactory = Callable[[DatasetTemplate], DataSource]
+
+FILE_PREFIX = "file_"  # ids of uploaded files (app.uploads)
+OPEN_FILES = 20  # uploaded files kept open at once; past that the least recently used one is closed
+
+
+class UploadStore(Protocol):
+    """Where uploaded files are kept (RunRepository)."""
+
+    def get_upload(self, upload_id: str): ...
+
+    def get_upload_data(self, upload_id: str) -> bytes | None: ...
 
 
 class DatasetError(Exception):
@@ -83,6 +98,15 @@ class DatasetCatalog:
         self._factory = source_factory
         self._sources: dict[str, DataSource] = {}
         self._lock = threading.Lock()  # runs start in several threads
+        self._uploads: UploadStore | None = None
+        self._file_limits = {"max_rows": 1000, "timeout_seconds": 30}
+        self._file_templates: dict[str, DatasetTemplate] = {}
+        self._file_sources: OrderedDict[str, tuple[DataSource, str]] = OrderedDict()  # id -> (source, temp dir)
+
+    def attach_uploads(self, store: UploadStore, *, max_rows: int = 1000, timeout_seconds: int = 30) -> None:
+        """Offer uploaded files as datasets too (ids file_...): their tables are read with DuckDB."""
+        self._uploads = store
+        self._file_limits = {"max_rows": max_rows, "timeout_seconds": timeout_seconds}
 
     @classmethod
     def from_settings(cls, settings) -> "DatasetCatalog":
@@ -105,15 +129,16 @@ class DatasetCatalog:
         return list(self._templates.values())
 
     def get(self, dataset_id: str) -> DatasetTemplate:
-        try:
+        if dataset_id in self._templates:
             return self._templates[dataset_id]
-        except KeyError:
-            raise UnknownDatasetError(
-                f"Unknown dataset {dataset_id!r}. Available: {', '.join(self._templates)}."
-            ) from None
+        if dataset_id.startswith(FILE_PREFIX) and self._uploads is not None:
+            return self._file_template(dataset_id)
+        raise UnknownDatasetError(f"Unknown dataset {dataset_id!r}. Available: {', '.join(self._templates)}.")
 
     def data_source(self, dataset_id: str) -> DataSource:
         template = self.get(dataset_id)
+        if template.kind == "file":
+            return self._file_source(template)
         with self._lock:
             source = self._sources.get(dataset_id)
             if source is None:
@@ -124,11 +149,76 @@ class DatasetCatalog:
     def close(self) -> None:
         with self._lock:
             sources, self._sources = list(self._sources.values()), {}
+            files, self._file_sources = list(self._file_sources.values()), OrderedDict()
         for source in sources:
             source.close()
+        for source, directory in files:
+            _close_file(source, directory)
+
+    # -- uploaded files ------------------------------------------------------------------
+
+    def forget(self, dataset_id: str) -> None:
+        """An uploaded file was removed: drop its template and close its database."""
+        with self._lock:
+            self._file_templates.pop(dataset_id, None)
+            entry = self._file_sources.pop(dataset_id, None)
+        if entry:
+            _close_file(*entry)
+
+    def _file_template(self, dataset_id: str) -> DatasetTemplate:
+        from app.uploads.template import template_for  # app.uploads builds on this package
+
+        with self._lock:
+            cached = self._file_templates.get(dataset_id)
+        if cached is not None:
+            return cached
+        upload = self._uploads.get_upload(dataset_id)
+        if upload is None:
+            raise UnknownDatasetError(f"The uploaded file {dataset_id} does not exist or was removed.")
+        template = template_for(upload)
+        with self._lock:
+            self._file_templates[dataset_id] = template
+        return template
+
+    def _file_source(self, template: DatasetTemplate) -> DataSource:
+        """The file's DuckDB database, written to a temporary directory and opened read-only."""
+        from app.datasource.duckdb import DuckDbDataSource
+        from app.uploads.store import unpack
+
+        with self._lock:
+            if template.id in self._file_sources:
+                self._file_sources.move_to_end(template.id)
+                return self._file_sources[template.id][0]
+        data = self._uploads.get_upload_data(template.id)
+        if data is None:
+            raise UnknownDatasetError(f"The uploaded file {template.id} does not exist or was removed.")
+        directory = tempfile.mkdtemp(prefix=f"{template.id}-")
+        try:
+            source = DuckDbDataSource(unpack(data, directory), schema=template.schema_name, **self._file_limits)
+        except Exception:
+            shutil.rmtree(directory, ignore_errors=True)
+            raise
+        evicted = []
+        with self._lock:
+            if template.id in self._file_sources:  # another thread opened it meanwhile
+                evicted.append((source, directory))
+                source = self._file_sources[template.id][0]
+            else:
+                self._file_sources[template.id] = (source, directory)
+                while len(self._file_sources) > OPEN_FILES:
+                    evicted.append(self._file_sources.popitem(last=False)[1])
+        for old, old_directory in evicted:
+            _close_file(old, old_directory)
+        logger.info("Uploaded file %s opened with DuckDB", template.id)
+        return source
 
 
 def data_source_settings_for(template: DatasetTemplate, url: str, *, max_rows: int, timeout_seconds: int
                              ) -> DataSourceSettings:
     return DataSourceSettings(url=url, schema=template.schema_name, allowed_tables=template.allowed_views,
                               max_rows=max_rows, timeout_seconds=timeout_seconds)
+
+
+def _close_file(source: DataSource, directory: str) -> None:
+    source.close()
+    shutil.rmtree(directory, ignore_errors=True)

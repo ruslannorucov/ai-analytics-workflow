@@ -7,7 +7,8 @@ so the picture in the browser and the graph that really runs cannot drift apart.
 This module describes only the structure. Node states (running, completed, ...)
 never come from here: they come from real execution events (Phase 5).
 
-M1: the edges are the paths a run may take. Which path a run really takes is
+M1: the edges are the paths a run may take. A run about an uploaded file starts
+at the Excel Agent, any other run at the Orchestrator (start_nodes). Which path a run really takes is
 decided by its plan (the Orchestrator's route, computed by code from the plan):
 after each node the graph follows the edge to the next node of the route, and
 the nodes outside the route are reported as skipped.
@@ -53,7 +54,9 @@ class WorkflowDefinition(BaseModel):
     id: str
     name: str
     version: int
-    entry_node: NodeId
+    entry_node: NodeId  # the first node of the picture
+    #: Nodes a run may start at: the Excel Agent for an uploaded file, else the Orchestrator.
+    start_nodes: list[NodeId]
     nodes: list[WorkflowNode]
     edges: list[WorkflowEdge]
 
@@ -64,9 +67,18 @@ class WorkflowDefinition(BaseModel):
 WORKFLOW = WorkflowDefinition(
     id="analytics",
     name="Analytical question workflow",
-    version=3,
-    entry_node=NodeId.ORCHESTRATOR,
+    version=4,
+    entry_node=NodeId.EXCEL,
+    start_nodes=[NodeId.EXCEL, NodeId.ORCHESTRATOR],
     nodes=[
+        WorkflowNode(
+            id=NodeId.EXCEL,
+            label="Excel Agent",
+            kind="agent",
+            description="Opens an uploaded Excel/CSV file with DuckDB and profiles its sheets; personal data was "
+                        "masked at upload. Runs only when the analysis is about a file. Code only, no LLM.",
+            output_model="FileProfile",
+        ),
         WorkflowNode(
             id=NodeId.ORCHESTRATOR,
             label="Orchestrator Agent",
@@ -108,6 +120,12 @@ WORKFLOW = WorkflowDefinition(
         ),
     ],
     edges=[
+        WorkflowEdge(
+            id="excel-orchestrator",
+            source=NodeId.EXCEL,
+            target=NodeId.ORCHESTRATOR,
+            label="File profile",
+        ),
         WorkflowEdge(
             id="orchestrator-sql_analysis",
             source=NodeId.ORCHESTRATOR,

@@ -130,6 +130,18 @@ optional allowlist are now part of each template.
    values in the data, and that every metric, coverage and verified query passes
    the SQL guard and returns data.
 
+## Uploaded files (M1 PR 6)
+
+An uploaded Excel or CSV file is a dataset too: `POST /uploads` returns its id
+(`file_...`), and `POST /analyses` takes it as `dataset`. Its template is built
+from the file by code (`app/uploads/template.py`, `kind = "file"`): the sheets as
+tables, the original headers as column comments, the first date column as the
+coverage, and instructions about masked personal data. It has no business rules or
+verified queries; the agents learn the data from the schema and the Excel Agent's
+profile. The data is read with DuckDB, not PostgreSQL; see
+[agents.md](agents.md#excel-agent-m1-pr-6). Uploaded files are not in
+`GET /datasets`; `GET /uploads` lists them.
+
 ## API
 
 - `GET /datasets`: the datasets with name, description, currency and sample

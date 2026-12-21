@@ -53,12 +53,13 @@ def test_health_ok(client):
 
 def test_workflow_structure(client):
     body = client.get("/workflow").json()
-    assert [n["id"] for n in body["nodes"]] == ["orchestrator", "sql_analysis", "data_quality", "insight"]
+    assert [n["id"] for n in body["nodes"]] == ["excel", "orchestrator", "sql_analysis", "data_quality", "insight"]
+    assert body["entry_node"] == "excel" and body["start_nodes"] == ["excel", "orchestrator"]
     assert [(e["source"], e["target"]) for e in body["edges"]] == [
-        ("orchestrator", "sql_analysis"), ("sql_analysis", "data_quality"), ("data_quality", "insight"),
+        ("excel", "orchestrator"), ("orchestrator", "sql_analysis"), ("sql_analysis", "data_quality"), ("data_quality", "insight"),
     ]
     assert "status" not in body["nodes"][0]  # states come only from real execution events
-    assert [n["checkpoint"] and n["checkpoint"]["id"] for n in body["nodes"]] == ["plan_review", "sql_review", None, None]
+    assert [n["checkpoint"] and n["checkpoint"]["id"] for n in body["nodes"]] == [None, "plan_review", "sql_review", None, None]
 
 
 def test_create_and_read_run(client, db_settings, executor):

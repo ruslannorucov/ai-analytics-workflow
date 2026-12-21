@@ -59,7 +59,7 @@ def test_paused_run_continues_after_a_restart(start_process, repository, db_sett
     paused = first.submit(QUESTION)
     assert paused.status is RunStatus.AWAITING_APPROVAL
     assert _checkpoint_rows(db_settings, paused.run_id) > 0
-    step = repository.list_steps(paused.run_id)[1]
+    step = repository.list_steps(paused.run_id)[2]  # orchestrator, excel (skipped), sql_analysis
     assert step.status is StepStatus.AWAITING_APPROVAL and step.prompt_tokens > 0  # tokens so far are saved
 
     # The process stops. A new one starts and recovers: the paused run is kept.
@@ -74,12 +74,12 @@ def test_paused_run_continues_after_a_restart(start_process, repository, db_sett
     assert [call["schema"] for call in llm.calls] == ["InsightReport"]
     steps = repository.list_steps(paused.run_id)
     assert [(s.node_id, s.status) for s in steps] == [
-        ("orchestrator", StepStatus.COMPLETED), ("sql_analysis", StepStatus.COMPLETED),
+        ("orchestrator", StepStatus.COMPLETED), ("excel", StepStatus.SKIPPED), ("sql_analysis", StepStatus.COMPLETED),
         ("data_quality", StepStatus.COMPLETED), ("insight", StepStatus.COMPLETED),
     ]
     events = [e.event_type for e in repository.list_events(paused.run_id) if e.event_type != "log"]
     assert events == [
-        "run_started", "node_started", "node_completed", "data_passed",
+        "run_started", "node_started", "node_completed", "node_skipped", "data_passed",
         "node_started", "awaiting_approval",  # first process
         "approval_received", "node_completed", "data_passed",
         "node_started", "node_completed", "data_passed", "node_started", "node_completed",

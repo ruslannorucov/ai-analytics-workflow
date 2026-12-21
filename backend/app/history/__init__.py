@@ -1,6 +1,6 @@
 """Workflow execution history (schema app): analyses, their chats, runs, steps and events."""
 
-from .models import Analysis, AnalysisMessage, AnalysisSummary, CapabilityGapRecord, Run, RunEvent, RunStep
+from .models import Analysis, AnalysisMessage, AnalysisSummary, CapabilityGapRecord, Run, RunEvent, RunStep, Upload
 from .repository import (
     RunHistoryError,
     RunHistoryUnavailableError,
@@ -22,6 +22,7 @@ __all__ = [
     "RunNotFoundError",
     "RunRepository",
     "RunStep",
+    "Upload",
     "RunStillActiveError",
     "analysis_title",
 ]

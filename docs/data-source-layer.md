@@ -62,6 +62,26 @@ role privileges, role session defaults, the SQL guard with per-query controls,
 and (Phase 4 to 6) human approval. `tests/test_postgres_datasource.py` bypasses the
 guard on purpose and shows the role still refuses writes and raw tables.
 
+## DuckDB (uploaded files)
+
+M1 PR 6: an uploaded Excel or CSV file is stored as a DuckDB database file (schema
+`upload`, one table per sheet). `DuckDbDataSource` (`app/datasource/duckdb.py`)
+opens it inside the API process; there is no server and no network.
+
+| Wall | PostgreSQL | DuckDB |
+|---|---|---|
+| Read-only | role privileges, `READ ONLY` transaction | file opened `read_only=True` |
+| Other data | no grants on other schemas | `enable_external_access = false`: no other files, URLs or extensions (`read_csv('/etc/passwd')`, `httpfs`) |
+| Settings | role defaults | `lock_configuration = true`: a query cannot switch the walls off |
+| SQL guard | one `SELECT` on approved views, `LIMIT` | same, and file, settings and catalog functions refused (`read_*`, `glob`, `getenv`, `duckdb_*`, `pragma_*`, `query`, ...) |
+| Timeout | `statement_timeout` | a timer interrupts the query |
+
+`tests/test_uploads.py` runs forbidden statements past the guard and shows that
+DuckDB itself refuses them.
+
+The dataset catalog writes the file to a temporary directory the first time a run
+needs it and keeps up to 20 files open (least recently used closed first).
+
 ## Configuration
 
 The layer itself reads no environment variables: it receives a `DataSourceSettings`

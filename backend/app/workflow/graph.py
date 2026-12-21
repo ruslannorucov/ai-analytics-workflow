@@ -33,7 +33,7 @@ from app.agents.state import dump
 from app.datasource import DataSourceConnectionError, DataSourceError
 from app.llm import LlmError
 from app.models.agent_outputs import AgentResult, AgentStatus, NextAction
-from app.models.enums import StepStatus
+from app.models.enums import NodeId, StepStatus
 from app.public_errors import internal_error
 
 from .definition import WORKFLOW, WorkflowDefinition, WorkflowEdge
@@ -42,6 +42,7 @@ from .recorder import RunRecorder
 logger = logging.getLogger(__name__)
 
 SKIPPED_BY_PLAN = "Not needed for this question: the plan does not use this agent."
+SKIPPED_NO_FILE = "Not needed: this analysis reads a database, not an uploaded file."
 
 
 @dataclass(kw_only=True)
@@ -66,7 +67,9 @@ def build_workflow_graph(
         builder.add_node(node.id.value, _agent_node(agents[node.id], outgoing, definition))
         targets = [edge.target.value for edge in outgoing] + [END]
         builder.add_conditional_edges(node.id.value, _router(node.id.value, outgoing), targets)
-    builder.add_edge(START, definition.entry_node.value)
+    # An uploaded file starts with the Excel Agent; a database with the Orchestrator.
+    starts = [node.value for node in definition.start_nodes]
+    builder.add_conditional_edges(START, _start(definition), starts)
     # The checkpointer saves the state after every node: it is what lets a run
     # pause at interrupt() and continue later with Command(resume=...).
     return builder.compile(checkpointer=checkpointer)
@@ -87,9 +90,10 @@ def next_edge(node_id: str, outgoing: list[WorkflowEdge], state: dict) -> Workfl
 
 
 def check_route(route: list[str], definition: WorkflowDefinition) -> None:
-    """A route must start at the entry node and follow edges of the definition."""
-    if not route or route[0] != definition.entry_node.value:
-        raise ValueError(f"route {route} does not start at {definition.entry_node.value}")
+    """A route must start at a start node and follow edges of the definition."""
+    starts = [node.value for node in definition.start_nodes]
+    if not route or route[0] not in starts:
+        raise ValueError(f"route {route} does not start at one of {', '.join(starts)}")
     edges = {(edge.source.value, edge.target.value) for edge in definition.edges}
     for source, target in zip(route, route[1:]):
         if (source, target) not in edges:
@@ -132,7 +136,8 @@ def _agent_node(agent: Agent, outgoing: list[WorkflowEdge], definition: Workflow
         if update.get("route"):
             for skipped in definition.nodes:
                 if skipped.id.value not in update["route"]:
-                    ctx.recorder.node_skipped(skipped.id.value, SKIPPED_BY_PLAN)
+                    reason = SKIPPED_NO_FILE if skipped.id is NodeId.EXCEL else SKIPPED_BY_PLAN
+                    ctx.recorder.node_skipped(skipped.id.value, reason)
         edge = next_edge(node_id, outgoing, {**state, **update})
         if edge is not None:
             ctx.recorder.data_passed(edge, result)
@@ -140,6 +145,14 @@ def _agent_node(agent: Agent, outgoing: list[WorkflowEdge], definition: Workflow
 
     node.__name__ = node_id
     return node
+
+
+def _start(definition: WorkflowDefinition):
+    def start(state: WorkflowState) -> str:
+        first = NodeId.EXCEL if state.get("file") else NodeId.ORCHESTRATOR
+        return first.value if first in definition.start_nodes else definition.start_nodes[-1].value
+
+    return start
 
 
 def _router(node_id: str, outgoing: list[WorkflowEdge]):

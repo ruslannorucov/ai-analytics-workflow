@@ -20,3 +20,7 @@ pandas>=3.1,<3.2
 langgraph-checkpoint-postgres>=3.3,<3.4
 # Platform improvements: report download as a PDF file (pure layout engine, no browser needed)
 reportlab>=5.1,<5.2
+# M1 Excel Agent: uploaded Excel/CSV files are read with Pandas (openpyxl for .xlsx) and
+# queried with DuckDB, an in-process analytical SQL engine (no server)
+duckdb>=2.0,<2.1
+openpyxl>=3.1,<3.2

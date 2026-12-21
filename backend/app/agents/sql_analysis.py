@@ -59,7 +59,9 @@ read-only SQL that answers the analysis plan. Your queries are checked by a SQL
 guard and approved by a human before they run.
 
 Rules:
-- PostgreSQL. Only SELECT (WITH ... SELECT is fine). One statement per query.
+- The SQL of the database named below (PostgreSQL, or DuckDB for uploaded files;
+  both accept the functions shown here). Only SELECT (WITH ... SELECT is fine).
+  One statement per query.
 - Read only the approved views listed below, always schema-qualified as listed
   (schema.view). Use only the columns listed.
 - Follow the business rules below. When it defines a metric you compute, use its

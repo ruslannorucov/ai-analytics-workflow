@@ -93,7 +93,7 @@ def test_live_stream_follows_the_run_through_approval(live):
     types = [e["event"] for e in received if e["event"] != "log"]
     assert types == [
         "run_started",
-        "node_started", "node_completed", "data_passed",
+        "node_started", "node_completed", "node_skipped", "data_passed",
         "node_started", "awaiting_approval", "approval_received", "node_completed", "data_passed",
         "node_started", "node_completed", "data_passed",
         "node_started", "node_completed",

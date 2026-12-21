@@ -29,7 +29,7 @@ from sqlalchemy.exc import ArgumentError, DBAPIError, OperationalError, SQLAlche
 from app.llm.pricing import ModelPrice
 from app.models.enums import FINAL_RUN_STATUSES, FINAL_STEP_STATUSES, RunStatus, StepStatus
 
-from .models import Analysis, AnalysisMessage, AnalysisSummary, CapabilityGapRecord, Run, RunEvent, RunStep
+from .models import Analysis, AnalysisMessage, AnalysisSummary, CapabilityGapRecord, Run, RunEvent, RunStep, Upload
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +40,7 @@ _RUN_COLUMNS = """id, analysis_id, seq, trigger, question, model, dataset, statu
 _STEP_COLUMNS = """id, run_id, node_id, attempt, status, started_at, finished_at, duration_ms,
     prompt_tokens, completion_tokens, input, output, error"""
 _ANALYSIS_COLUMNS = "id, title, brief, dataset, kind, created_at"
+_UPLOAD_COLUMNS = "id, name, filename, size_bytes, profile, data_bytes, created_at"
 _MESSAGE_COLUMNS = "id, analysis_id, seq, role, kind, content, run_id, details, model, total_tokens, created_at"
 TITLE_LENGTH = 120
 _EVENT_COLUMNS = "id, run_id, seq, event_type, node_id, payload, created_at"
@@ -194,6 +195,57 @@ class RunRepository:
                 {"id": analysis_id, "limit": limit},
             ).all()
         return [AnalysisMessage.model_validate(row) for row in rows]
+
+    # -- uploaded files -------------------------------------------------------------
+
+    def create_upload(self, upload_id: str, name: str, filename: str, size_bytes: int, profile: dict,
+                      data: bytes) -> Upload:
+        with self._transaction() as conn:
+            row = conn.execute(
+                text(
+                    "INSERT INTO app.uploads (id, name, filename, size_bytes, profile, data) "
+                    "VALUES (:id, :name, :filename, :size, CAST(:profile AS jsonb), :data) "
+                    f"RETURNING {_UPLOAD_COLUMNS}"
+                ),
+                {"id": upload_id, "name": name, "filename": filename, "size": size_bytes,
+                 "profile": _json(profile), "data": data},
+            ).one()
+        return Upload.model_validate(row)
+
+    def get_upload(self, upload_id: str) -> Upload | None:
+        with self._transaction() as conn:
+            row = conn.execute(
+                text(f"SELECT {_UPLOAD_COLUMNS} FROM app.uploads WHERE id = :id AND hidden_at IS NULL"),
+                {"id": upload_id},
+            ).one_or_none()
+        return Upload.model_validate(row) if row else None
+
+    def get_upload_data(self, upload_id: str) -> bytes | None:
+        """The stored DuckDB file (compressed) of an upload."""
+        with self._transaction() as conn:
+            data = conn.execute(
+                text("SELECT data FROM app.uploads WHERE id = :id AND hidden_at IS NULL"), {"id": upload_id}
+            ).scalar_one_or_none()
+        return bytes(data) if data is not None else None
+
+    def list_uploads(self, limit: int = 50) -> list[Upload]:
+        with self._transaction() as conn:
+            rows = conn.execute(
+                text(f"SELECT {_UPLOAD_COLUMNS} FROM app.uploads WHERE hidden_at IS NULL "
+                     "ORDER BY created_at DESC LIMIT :limit"),
+                {"limit": limit},
+            ).all()
+        return [Upload.model_validate(row) for row in rows]
+
+    def hide_upload(self, upload_id: str) -> None:
+        """Remove an upload from the list; analyses about it keep their results."""
+        with self._transaction() as conn:
+            row = conn.execute(
+                text("UPDATE app.uploads SET hidden_at = now() WHERE id = :id AND hidden_at IS NULL RETURNING id"),
+                {"id": upload_id},
+            ).one_or_none()
+        if row is None:
+            raise RunNotFoundError(f"Upload {upload_id} not found.")
 
     # -- runs ----------------------------------------------------------------------
 

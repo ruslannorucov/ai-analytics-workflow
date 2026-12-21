@@ -176,8 +176,8 @@ def _plan(state: WorkflowState, ctx: AgentContext) -> dict:
         ctx.log(NODE, f"Ignoring unknown views in the plan: {', '.join(unknown)}", level="warning")
         plan = plan.model_copy(update={"required_views": [v for v in plan.required_views if v in known]})
 
-    route = route_for(plan)
-    ctx.log(NODE, f"Plan ready: {len(plan.steps)} steps. Agents: {', '.join(route[1:])}",
+    route = route_for(plan, file=bool(ctx.dataset and ctx.dataset.kind == "file"))
+    ctx.log(NODE, f"Plan ready: {len(plan.steps)} steps. Agents: {', '.join(route[route.index(NODE) + 1:])}",
             steps=[step.task for step in plan.steps])
     return {
         NODE: OrchestratorOutput(
@@ -254,15 +254,17 @@ def run(state: WorkflowState, ctx: AgentContext, config: RunnableConfig) -> dict
 DATA_AGENTS = (NodeId.SQL_ANALYSIS,)
 
 
-def route_for(plan: AnalysisPlan) -> list[NodeId]:
+def route_for(plan: AnalysisPlan, file: bool = False) -> list[NodeId]:
     """The agents of a run, in order, from the agents its plan steps name.
 
-    Code, not the LLM, decides the order: data agents first, then the Data
-    Quality Agent whenever data was read, then the Insight Agent.
+    Code, not the LLM, decides the order: the Excel Agent first when the data is
+    an uploaded file (it already ran), data agents next, then the Data Quality
+    Agent whenever data was read, then the Insight Agent.
     """
     used = {step.agent for step in plan.steps}
     data = [agent for agent in DATA_AGENTS if agent in used]
-    return [NodeId.ORCHESTRATOR, *data, *([NodeId.DATA_QUALITY] if data else []), NodeId.INSIGHT]
+    first = [NodeId.EXCEL] if file else []
+    return [*first, NodeId.ORCHESTRATOR, *data, *([NodeId.DATA_QUALITY] if data else []), NodeId.INSIGHT]
 
 
 def _data_period(ctx: AgentContext) -> str | None:

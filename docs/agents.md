@@ -20,7 +20,11 @@ first, the Data Quality Agent whenever data was read, the Insight Agent last. Th
 graph has one conditional edge per node (`next_edge` in `graph.py`); agents the
 route leaves out, and agents a run never reached, are recorded as `skipped`
 (a step with that status and a `node_skipped` event). No LLM call decides a step.
-New agents (Excel, dashboards, reports) join the route the same way.
+New agents (dashboards, reports) join the route the same way.
+
+M1 PR 6: a run about an uploaded file starts at the **Excel Agent** (the graph has
+two start nodes: `excel` for files, `orchestrator` for databases). A database run
+records the Excel Agent as skipped. See [Excel Agent](#excel-agent-m1-pr-6).
 
 ## Code map
 
@@ -32,6 +36,7 @@ New agents (Excel, dashboards, reports) join the route the same way.
 | `app/workflow/recorder.py` | `RunRecorder`: writes steps, statuses and events to the run history |
 | `app/workflow/events.py` | Event types (`run_started`, `node_started`, `awaiting_approval`, ...) |
 | `app/agents/state.py` | `WorkflowState` (shared memory of a run) and the SQL approval models |
+| `app/agents/excel.py` | Excel Agent: profile of an uploaded file (code only) |
 | `app/agents/orchestrator.py` | Orchestrator Agent |
 | `app/agents/sql_analysis.py` | SQL & Data Analysis Agent (a subgraph with the approval pause) |
 | `app/agents/analysis.py` | Pandas metrics computed from query results |
@@ -220,6 +225,60 @@ message -> recorded (question)
 | `app/chat/context.py` | The analysis as text for the agent; metrics and queries for the number check |
 | `app/chat/service.py` | `AnalystChat.reply()`: record, decide, carry out the action |
 | `app/chat/results.py` | The result of a finished chat calculation, posted in the chat |
+
+## Excel Agent (M1 PR 6)
+
+The user uploads an Excel or CSV file and analyses it like a database. Most of the
+work happens once, at upload (`app/uploads/`), not in every run:
+
+```
+upload -> read every sheet (Pandas + openpyxl)      reader.py
+       -> clean headers, detect numbers and dates
+       -> mask personal data                         pii.py
+       -> one DuckDB database file, compressed,      store.py
+          stored in app.uploads (the original file is not kept)
+
+run    -> Excel Agent: open the file read-only with DuckDB, profile it    agents/excel.py
+       -> Orchestrator -> SQL & Data Analysis -> Data Quality -> Insight (unchanged)
+```
+
+- **DuckDB** is an analytical SQL engine that runs inside the API process (no
+  server). Each upload is a DuckDB database with a schema `upload` and one table per
+  sheet. `DuckDbDataSource` (`app/datasource/duckdb.py`) follows the same contract
+  as PostgreSQL, so the agents, the SQL guard, the approval card and the Pandas
+  metrics work unchanged. See [data-source-layer.md](data-source-layer.md#duckdb-uploaded-files).
+- **The Excel Agent is code only** (no LLM call): it counts the rows of every table,
+  reads the period of the date column and lists the masked columns. Its output
+  (`FileProfile`) goes to the Orchestrator and is shown on the canvas.
+- **Headers.** `Müştəri adı` becomes `musteri_adi`, `Net Sales (AZN)` becomes
+  `net_sales_azn`; the original header is the column comment, which the agents see
+  in the schema.
+- **Types.** Text columns whose values are numbers (`1 234,50`, `1,234.50`) or dates
+  (`31.12.2026`, `2026-12-31`, `12/31/2026`) are converted, so SQL can sum and
+  compare them. Codes with leading zeros (`007`) stay text.
+
+### Personal data
+
+Masked at upload, before anything is stored or sent to an LLM (the approach of
+data loss prevention tools such as Microsoft Presidio and Google Cloud DLP, kept
+small):
+
+| Found by | Examples | Masked |
+|---|---|---|
+| Column name | `email`, `phone`/`telefon`, `customer_name`/`musteri_adi`, `ad`, `soyad`, `address`/`unvan`, `iban`, `passport`, `fin` | the whole column |
+| Value | e-mail addresses, international phone numbers (`+994 50 123 45 67`), card numbers (Luhn check) inside any other text | the match |
+
+A value becomes a token such as `email_3f2a9c1d`: a keyed hash (HMAC) of the value.
+The same value gets the same token in the whole file, so the agents can still
+count customers, group by them and join sheets on them. The key is random per
+upload and thrown away, so nobody can turn a token back into the value or link two
+uploads. Codes (`customer_id`, `client_code`) and names of things (`product_name`,
+`branch_name`) are not masked. The profile lists every masked column.
+
+### Limits
+
+10 MB per file (`UPLOAD_MAX_BYTES`), 10 sheets, 200,000 rows and 200 columns per
+sheet. Queries have the same row limit and timeout as database queries.
 
 ## Events (stored in `app.run_events`)
 

@@ -134,7 +134,8 @@ class WorkflowRunner:
                                        log_message=f"Run {run_id} could not start")
             recorder.run_finished(RunStatus.FAILED, error=error)
             return RunOutcome(run_id, RunStatus.FAILED, error=error)
-        return self._drive(ctx, {"question": run.question, "dataset": run.dataset})
+        file = bool(ctx.dataset and ctx.dataset.kind == "file")
+        return self._drive(ctx, {"question": run.question, "dataset": run.dataset, "file": file})
 
     def resume(self, run_id: UUID, decision: ApprovalDecision) -> RunOutcome:
         """Continue a paused run with the reviewer's decision (both halves in this thread)."""
