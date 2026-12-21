@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from app.history import Analysis, AnalysisMessage, AnalysisSummary, CapabilityGapRecord, Run, RunStep
+from app.history import Analysis, AnalysisMessage, AnalysisSummary, CapabilityGapRecord, Run, RunStep, Upload
 
 
 class RunCreate(BaseModel):
@@ -98,3 +98,7 @@ class HealthResponse(BaseModel):
     status: Literal["ok", "degraded"]
     version: str
     checks: dict[str, CheckResult]
+
+
+class UploadList(BaseModel):
+    items: list[Upload]

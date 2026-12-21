@@ -96,6 +96,8 @@ class DatasetTemplate(_Strict):
     name: str = Field(min_length=1, max_length=60)
     description: str = Field(min_length=1, max_length=300)
     domain: str = Field(min_length=1, max_length=40)  # "restaurant", "e-commerce", ...
+    #: database: views in PostgreSQL (the TOML templates); file: an uploaded Excel/CSV file in DuckDB
+    kind: Literal["database", "file"] = "database"
     schema_name: str = Field(alias="schema", pattern=IDENTIFIER)
     currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
     allowed_views: list[str] | None = None  # None = every view the read-only role can read in the schema

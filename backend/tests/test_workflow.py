@@ -88,6 +88,10 @@ def _answers(sql=None, report=None, plan=None):
     }
 
 
+def _step(repository, run_id, node_id):
+    return next(s for s in repository.list_steps(run_id) if s.node_id == node_id)
+
+
 def _events(repository, run_id):
     return [(e.event_type, e.node_id) for e in repository.list_events(run_id) if e.event_type != "log"]
 
@@ -105,7 +109,8 @@ def test_approved_run_completes_and_records_everything(make_runner, repository):
     assert repository.get_run(outcome.run_id).status is RunStatus.AWAITING_APPROVAL
     steps = repository.list_steps(outcome.run_id)
     assert [(s.node_id, s.status) for s in steps] == [
-        ("orchestrator", StepStatus.COMPLETED), ("sql_analysis", StepStatus.AWAITING_APPROVAL),
+        ("orchestrator", StepStatus.COMPLETED), ("excel", StepStatus.SKIPPED),
+        ("sql_analysis", StepStatus.AWAITING_APPROVAL),
     ]
     assert steps[0].output["payload"]["required_views"] == ["order_delivery"]  # unknown view dropped
 
@@ -127,11 +132,12 @@ def test_approved_run_completes_and_records_everything(make_runner, repository):
     steps = repository.list_steps(outcome.run_id)
     assert [(s.node_id, s.status, s.attempt) for s in steps] == [
         ("orchestrator", StepStatus.COMPLETED, 1),
+        ("excel", StepStatus.SKIPPED, 1),  # a database, not an uploaded file
         ("sql_analysis", StepStatus.COMPLETED, 1),
         ("data_quality", StepStatus.COMPLETED, 1),
         ("insight", StepStatus.COMPLETED, 1),
     ]
-    analysis = steps[1].output["payload"]
+    analysis = steps[2].output["payload"]
     assert [q["row_count"] for q in analysis["queries"]][0] == 11
     metrics = {m["name"]: m["value"] for m in analysis["metrics"]}
     assert metrics["q1_periods"] == 11 and "q1_late_rate_pct_peak" in metrics
@@ -139,7 +145,8 @@ def test_approved_run_completes_and_records_everything(make_runner, repository):
 
     assert _events(repository, outcome.run_id) == [
         ("run_started", None),
-        ("node_started", "orchestrator"), ("node_completed", "orchestrator"), ("data_passed", "orchestrator"),
+        ("node_started", "orchestrator"), ("node_completed", "orchestrator"), ("node_skipped", "excel"),
+        ("data_passed", "orchestrator"),
         ("node_started", "sql_analysis"), ("awaiting_approval", "sql_analysis"),
         ("approval_received", "sql_analysis"),
         ("node_completed", "sql_analysis"), ("data_passed", "sql_analysis"),
@@ -186,12 +193,13 @@ def test_plan_approval_comes_before_any_sql(make_runner, repository):
     assert outcome.status is RunStatus.COMPLETED, outcome.error
 
     events = _events(repository, outcome.run_id)
-    assert events[:6] == [
+    assert events[:7] == [
         ("run_started", None), ("node_started", "orchestrator"), ("awaiting_approval", "orchestrator"),
-        ("approval_received", "orchestrator"), ("node_completed", "orchestrator"), ("data_passed", "orchestrator"),
+        ("approval_received", "orchestrator"), ("node_completed", "orchestrator"), ("node_skipped", "excel"),
+        ("data_passed", "orchestrator"),
     ]
     assert [s.node_id for s in repository.list_steps(outcome.run_id)] == [
-        "orchestrator", "sql_analysis", "data_quality", "insight"]
+        "orchestrator", "excel", "sql_analysis", "data_quality", "insight"]
 
 
 def test_plan_feedback_plans_again(make_runner):
@@ -221,7 +229,7 @@ def test_rejected_plan_ends_the_run(make_runner, repository):
 
     assert outcome.status is RunStatus.REJECTED and outcome.error == "The reviewer rejected the plan."
     assert [(s.node_id, s.status) for s in repository.list_steps(outcome.run_id)] == [
-        ("orchestrator", StepStatus.REJECTED), ("sql_analysis", StepStatus.SKIPPED),
+        ("orchestrator", StepStatus.REJECTED), ("excel", StepStatus.SKIPPED), ("sql_analysis", StepStatus.SKIPPED),
         ("data_quality", StepStatus.SKIPPED), ("insight", StepStatus.SKIPPED),
     ]
     assert llm.calls_for("SqlProposal") == []
@@ -317,7 +325,7 @@ def test_relationship_check_of_the_plan_is_the_only_correlation(make_runner, rep
 
     outcome = runner.resume(outcome.run_id, ApprovalDecision(approved=True))
     assert outcome.status is RunStatus.COMPLETED, outcome.error  # the cited correlation exists
-    analysis = repository.list_steps(outcome.run_id)[1].output["payload"]
+    analysis = _step(repository, outcome.run_id, "sql_analysis").output["payload"]
     correlations = {m["name"]: m["value"] for m in analysis["metrics"] if "_corr_" in m["name"]}
     assert list(correlations) == ["q1_corr_late_rate_pct_vs_avg_review_score"]  # not orders, nobody asked
     assert correlations["q1_corr_late_rate_pct_vs_avg_review_score"] < 0
@@ -327,7 +335,7 @@ def test_relationship_check_of_the_plan_is_the_only_correlation(make_runner, rep
 def test_no_correlation_without_a_relationship_check(make_runner, repository):
     runner, llm = make_runner(_answers())
     outcome = runner.resume(runner.submit(QUESTION).run_id, ApprovalDecision(approved=True))
-    analysis = repository.list_steps(outcome.run_id)[1].output["payload"]
+    analysis = _step(repository, outcome.run_id, "sql_analysis").output["payload"]
     assert not [m for m in analysis["metrics"] if "_corr_" in m["name"]]
     assert "Relationship checks: none" in llm.calls_for("InsightReport")[0]["user"]
 
@@ -349,7 +357,7 @@ def test_rejection_with_feedback_writes_new_sql(make_runner, repository):
     outcome = runner.resume(outcome.run_id, ApprovalDecision(approved=True))
     assert outcome.status is RunStatus.COMPLETED
     assert [s.node_id for s in repository.list_steps(outcome.run_id)] == [
-        "orchestrator", "sql_analysis", "data_quality", "insight"]
+        "orchestrator", "excel", "sql_analysis", "data_quality", "insight"]
 
 
 def test_rejection_without_feedback_ends_the_run(make_runner, repository):
@@ -360,7 +368,7 @@ def test_rejection_without_feedback_ends_the_run(make_runner, repository):
     assert outcome.status is RunStatus.REJECTED and outcome.error == "The reviewer rejected the SQL."
     steps = repository.list_steps(outcome.run_id)
     assert [(s.node_id, s.status) for s in steps] == [
-        ("orchestrator", StepStatus.COMPLETED), ("sql_analysis", StepStatus.REJECTED),
+        ("orchestrator", StepStatus.COMPLETED), ("excel", StepStatus.SKIPPED), ("sql_analysis", StepStatus.REJECTED),
         ("data_quality", StepStatus.SKIPPED), ("insight", StepStatus.SKIPPED),  # the run ended before them
     ]
     assert llm.calls_for("InsightReport") == []
@@ -409,7 +417,7 @@ def test_unanswerable_question_stops_at_the_orchestrator(make_runner, repository
 
     assert outcome.status is RunStatus.FAILED and outcome.error == "There is no weather data."
     assert [(s.node_id, s.status) for s in repository.list_steps(outcome.run_id)] == [
-        ("orchestrator", StepStatus.FAILED), ("sql_analysis", StepStatus.SKIPPED),
+        ("orchestrator", StepStatus.FAILED), ("excel", StepStatus.SKIPPED), ("sql_analysis", StepStatus.SKIPPED),
         ("data_quality", StepStatus.SKIPPED), ("insight", StepStatus.SKIPPED),
     ]
 
@@ -532,7 +540,8 @@ def test_a_route_must_follow_the_edges():
     from app.workflow.graph import check_route
 
     check_route(["orchestrator", "sql_analysis", "data_quality", "insight"], WORKFLOW)
-    with pytest.raises(ValueError, match="does not start at orchestrator"):
+    check_route(["excel", "orchestrator", "sql_analysis", "data_quality", "insight"], WORKFLOW)
+    with pytest.raises(ValueError, match="does not start at one of excel, orchestrator"):
         check_route(["sql_analysis", "insight"], WORKFLOW)
     with pytest.raises(ValueError, match="no edge from orchestrator to insight"):
         check_route(["orchestrator", "insight"], WORKFLOW)
@@ -591,6 +600,6 @@ def test_a_refused_question_is_in_the_log(make_runner, repository):
     assert gap.kind == "data" and gap.request == "[test] What will the weather be tomorrow?"
     assert gap.reason == "There is no weather data."
     skipped = [e for e in repository.list_events(outcome.run_id) if e.event_type == "node_skipped"]
-    assert [e.node_id for e in skipped] == ["sql_analysis", "data_quality", "insight"]
-    assert skipped[0].payload == {"label": "SQL & Data Analysis Agent", "status": "skipped",
+    assert [e.node_id for e in skipped] == ["excel", "sql_analysis", "data_quality", "insight"]
+    assert skipped[1].payload == {"label": "SQL & Data Analysis Agent", "status": "skipped",
                                   "summary": "The run ended before this step."}

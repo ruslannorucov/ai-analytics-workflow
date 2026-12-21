@@ -10,6 +10,7 @@ from enum import StrEnum
 class NodeId(StrEnum):
     """Workflow nodes. Each one is an agent in Phase 4 and a node in the React Flow UI."""
 
+    EXCEL = "excel"  # first only when the analysis reads an uploaded file
     ORCHESTRATOR = "orchestrator"
     SQL_ANALYSIS = "sql_analysis"
     DATA_QUALITY = "data_quality"

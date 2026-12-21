@@ -184,7 +184,8 @@ def test_llm_facing_models_have_json_schemas():
 
 def test_workflow_has_one_node_per_agent():
     assert [node.id for node in WORKFLOW.nodes] == list(NodeId)
-    assert WORKFLOW.entry_node is NodeId.ORCHESTRATOR
+    assert WORKFLOW.entry_node is NodeId.EXCEL
+    assert WORKFLOW.start_nodes == [NodeId.EXCEL, NodeId.ORCHESTRATOR]
 
 
 def test_workflow_edges_connect_known_nodes_in_order():

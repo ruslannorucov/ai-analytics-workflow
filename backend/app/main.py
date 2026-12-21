@@ -23,7 +23,7 @@ from app.workflow.checkpoints import close_checkpointer, create_postgres_checkpo
 from app.workflow.executor import RunExecutor
 from app.workflow.runner import WorkflowRunner
 
-from .api import analyses, capability_gaps, datasets, events, health, runs, workflow
+from .api import analyses, capability_gaps, datasets, events, health, runs, uploads, workflow
 from .api.errors import register_error_handlers
 from .web import ApiPrefixMiddleware, mount_frontend
 
@@ -44,6 +44,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # One Data Source per dataset template, all read-only (M1: restaurant and e-commerce).
         app.state.datasets = DatasetCatalog.from_settings(app_settings)
         app.state.run_repository = RunRepository(app_settings.app_database_url.get_secret_value())
+        # Uploaded Excel/CSV files are datasets too, read with DuckDB (M1 Excel Agent).
+        app.state.datasets.attach_uploads(app.state.run_repository, max_rows=app_settings.sql_max_rows,
+                                          timeout_seconds=app_settings.sql_timeout_seconds)
         # Paused runs are saved in PostgreSQL, so they survive a restart (M0).
         checkpointer = create_postgres_checkpointer(
             app_settings.app_database_url.get_secret_value(), max_connections=app_settings.max_concurrent_runs + 1
@@ -75,6 +78,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(runs.router)
     app.include_router(events.router)
     app.include_router(capability_gaps.router)
+    app.include_router(uploads.router)
     # One address for everything (Phase 7): /api/... reaches the routes above,
     # every other path is the built web interface, when there is one.
     app.add_middleware(ApiPrefixMiddleware)

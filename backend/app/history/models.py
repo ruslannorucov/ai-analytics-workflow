@@ -53,6 +53,18 @@ class AnalysisMessage(_Record):
     created_at: dt.datetime
 
 
+class Upload(_Record):
+    """An uploaded Excel/CSV file, stored as a dataset (app.uploads). The data itself is read separately."""
+
+    id: str  # file_<12 hex>: the dataset id of analyses about it
+    name: str
+    filename: str
+    size_bytes: int
+    profile: dict[str, Any]  # tables, columns, masked personal data (app/uploads/store.py)
+    data_bytes: int
+    created_at: dt.datetime
+
+
 class Run(_Record):
     id: UUID
     analysis_id: UUID

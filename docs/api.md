@@ -60,6 +60,10 @@ from the code, where every endpoint can be tried from the browser.
 | `GET /runs/{id}/events` | Live events of the run over SSE, from the start (or after `Last-Event-ID` / `?after=`) to `run_completed`. A finished run is replayed. See [live-events.md](live-events.md). | 200 `text/event-stream`, 404 |
 | `GET /runs/{id}/report.pdf` | The run's report as a PDF download. See "Report PDF" below. | 200 `application/pdf`, 404, 409 no report |
 | `GET /capability-gaps?limit=50&offset=0` | The "I can't do this" log: parts of questions the platform could not do (`kind`: `capability`, `data` or `not_allowed`), with the run's question and dataset, most recent first (limit 1 to 200). Runs removed from the history are left out. See [agents.md](agents.md#i-cant-do-this-log). | 200 |
+| `POST /uploads?filename=Sales.xlsx&name=` | Uploads an Excel (`.xlsx`, `.xlsm`) or CSV (`.csv`, `.txt`) file (M1 PR 6). The body is the file's bytes (`application/octet-stream`), not a form. The file is read, its personal data is masked and its sheets are stored as tables; the original file is not kept. Returns the upload with its `profile` (tables, columns with type and period, masked columns) and a `Location` header. Its `id` (`file_...`) is the `dataset` of an analysis. See [datasets.md](datasets.md#uploaded-files-m1-pr-6). Needs the access code. | 201, 401, 413 larger than `UPLOAD_MAX_BYTES`, 422 empty or unreadable (the reason is in `detail`) |
+| `GET /uploads?limit=50` | Uploaded files, newest first (never their data). | 200 |
+| `GET /uploads/{id}` | One upload with its profile. | 200, 404 |
+| `DELETE /uploads/{id}` | Removes the file from the list; analyses about it keep their results but cannot calculate again. Needs the access code. | 204, 401, 404 |
 | `POST /runs/{id}/approval` | Answers the approval the run waits for: its plan (`kind: plan_approval`) or its SQL (`sql_approval`). Body: `{"approved": true}` or `{"approved": false, "feedback": "..."}` (feedback = plan again / write new SQL with it; no feedback = reject and stop). The run continues in the background. | 202, 404, 409 not awaiting approval, 422 |
 
 Errors always have the shape `{"detail": "..."}` and never contain SQL,
@@ -83,7 +87,8 @@ without showing any secret.
 | `ANALYTICS_DATABASE_URL` | required | Read-only role for the agents (Data Source Layer). |
 | `APP_DATABASE_URL` | required | Writer role for run history (schema `app`). |
 | `DATASETS`, `DEFAULT_DATASET` | every template, `restaurant` | Datasets the server offers. See [datasets.md](datasets.md). |
-| `SQL_MAX_ROWS`, `SQL_TIMEOUT_SECONDS` | `1000`, `30` | Query limits. |
+| `SQL_MAX_ROWS`, `SQL_TIMEOUT_SECONDS` | `1000`, `30` | Query limits (also for uploaded files). |
+| `UPLOAD_MAX_BYTES` | `10485760` (10 MB) | Largest file `POST /uploads` accepts. |
 | `PLAN_APPROVAL` | `true` | A new analysis shows its plan and waits for approval before any SQL is written (M1). Runs started from the analysis chat skip it. |
 | `PLAN_MAX_ATTEMPTS` | `3` | Plans per analysis (each change request writes one more). |
 | `SQL_APPROVAL_MODE` | `always` | Human approval of generated SQL (Phase 4). |

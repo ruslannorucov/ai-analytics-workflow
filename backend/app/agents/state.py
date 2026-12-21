@@ -10,7 +10,13 @@ from typing import Any, TypedDict
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.models import agent_outputs
-from app.models.agent_outputs import DataQualityOutput, InsightOutput, OrchestratorOutput, SqlAnalysisOutput
+from app.models.agent_outputs import (
+    DataQualityOutput,
+    ExcelOutput,
+    InsightOutput,
+    OrchestratorOutput,
+    SqlAnalysisOutput,
+)
 from app.models.enums import NodeId
 
 
@@ -29,7 +35,7 @@ class ProposedQuery(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     purpose: str = Field(min_length=1, max_length=200, description="What this query answers, in one short sentence.")
-    sql: str = Field(min_length=1, description="One PostgreSQL SELECT statement over the approved views.")
+    sql: str = Field(min_length=1, description="One SELECT statement over the approved views, in the SQL of the database.")
     correlate: list[ColumnPair] = Field(
         default_factory=list,
         description="Result column pairs that answer a relationship check of the plan. Empty when the plan "
@@ -74,7 +80,9 @@ class WorkflowState(TypedDict, total=False):
     # input
     question: str
     dataset: str  # id of the dataset template; ctx.dataset holds the template itself
+    file: bool  # the dataset is an uploaded file: the run starts with the Excel Agent
     # agent results, one key per workflow node (NodeId values)
+    excel: ExcelOutput
     orchestrator: OrchestratorOutput
     sql_analysis: SqlAnalysisOutput
     data_quality: DataQualityOutput
@@ -101,6 +109,7 @@ CHECKPOINT_TYPES: list[tuple[str, str]] = [
     (cls.__module__, cls.__name__)
     for cls in (
         NodeId,
+        ExcelOutput, agent_outputs.FileProfile, agent_outputs.FileTable, agent_outputs.MaskedField,
         agent_outputs.AgentStatus, agent_outputs.NextAction, agent_outputs.Confidence,
         OrchestratorOutput, agent_outputs.AnalysisPlan, agent_outputs.PlanStep,
         agent_outputs.RelationshipCheck, agent_outputs.CapabilityGap,

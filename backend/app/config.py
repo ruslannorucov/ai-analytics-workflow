@@ -83,6 +83,7 @@ class Settings(BaseSettings):
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     log_format: Literal["text", "json"] = "text"  # json: one JSON object per line, with run_id (production)
     max_question_length: PositiveInt = 2000
+    upload_max_bytes: PositiveInt = 10 * 1024 * 1024  # largest Excel/CSV file accepted (M1 Excel Agent)
     max_concurrent_runs: int = Field(default=2, ge=1, le=20)  # worker threads; more runs wait as "pending"
     sse_poll_interval_seconds: float = Field(default=0.5, gt=0, le=10)  # how often a live stream reads new events
     # Public demo: when set, asking a question and answering the SQL approval need this

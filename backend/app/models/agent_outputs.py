@@ -139,6 +139,38 @@ class CapabilityGap(_Model):
     reason: str = Field(min_length=1, max_length=400, description="Why it cannot be done, in one sentence.")
 
 
+# -- Excel Agent ------------------------------------------------------------------------
+
+
+class FileTable(_Model):
+    """One sheet of an uploaded file, as the Excel Agent found it in DuckDB."""
+
+    name: str
+    sheet: str | None = None
+    rows: int = Field(ge=0)
+    columns: int = Field(ge=0)
+    period: str | None = None  # first and last date of its date column, when it has one
+
+
+class MaskedField(_Model):
+    table: str
+    column: str
+    kind: str  # email, phone, card, iban, id_document, address, name
+
+
+class FileProfile(_Model):
+    """What the Excel Agent passes to the Orchestrator: the file's tables and its masked personal data."""
+
+    file_name: str
+    tables: list[FileTable]
+    masked: list[MaskedField] = Field(default_factory=list)
+
+
+class ExcelOutput(AgentResult):
+    agent: Literal[NodeId.EXCEL] = NodeId.EXCEL
+    payload: FileProfile | None = None
+
+
 class OrchestratorOutput(AgentResult):
     agent: Literal[NodeId.ORCHESTRATOR] = NodeId.ORCHESTRATOR
     payload: AnalysisPlan | None = None
