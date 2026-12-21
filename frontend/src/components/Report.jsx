@@ -39,8 +39,8 @@ function numbersNote(check) {
   return check.checked.length > 0 ? ' · Numbers match the evidence' : '';
 }
 
-/** The Report tab: the Insight Agent's full report, with the numbers behind it. */
-export default function ReportTab({ state, dataset }) {
+/** The Insight Agent's full report, with the numbers behind it (the result of an analysis). */
+export default function Report({ state, dataset }) {
   const report = insightReport(state);
 
   if (!report) {

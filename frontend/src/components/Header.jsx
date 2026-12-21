@@ -1,12 +1,12 @@
-import { MenuIcon, MoonIcon, PanelIcon, SunIcon } from './icons';
+import { MenuIcon, MoonIcon, SunIcon } from './icons';
 
-export default function Header({ title, theme, onTheme, onMenu, panelOpen, onTogglePanel, showPanelToggle }) {
+export default function Header({ title, theme, onTheme, onMenu }) {
   return (
-    <header className="chat-head">
+    <header className="main-head">
       <button type="button" className="icon-btn only-drawer" onClick={onMenu} aria-label="Open menu">
         <MenuIcon />
       </button>
-      <h1 className="chat-title">{title}</h1>
+      <h1 className="main-title">{title}</h1>
       <div className="seg-group" role="group" aria-label="Theme">
         <button
           type="button"
@@ -27,17 +27,6 @@ export default function Header({ title, theme, onTheme, onMenu, panelOpen, onTog
           <MoonIcon size={16} />
         </button>
       </div>
-      {showPanelToggle && (
-        <button
-          type="button"
-          className="icon-btn only-desktop"
-          onClick={onTogglePanel}
-          aria-pressed={panelOpen}
-          aria-label={panelOpen ? 'Hide detail panel' : 'Show detail panel'}
-        >
-          <PanelIcon />
-        </button>
-      )}
     </header>
   );
 }

@@ -7,13 +7,13 @@ import StatusPill from './StatusPill';
 const WORKING = new Set(['pending', 'running', 'awaiting_approval']);
 
 /**
- * Left column: new question, the run history (each opens and replays a past run) and the
- * data sources. Picking a data source chooses the dataset new questions are asked about.
+ * Left column: new analysis, the analyses (each opens with its runs and can be replayed)
+ * and the data sources. Picking a data source chooses the dataset of the next analysis.
  */
 export default function Sidebar({
-  runs, activeRunId, health, datasets, dataset, onPickDataset, open, onClose, onSelect, onNew, onDelete,
+  analyses, activeId, health, datasets, dataset, onPickDataset, open, onClose, onSelect, onNew, onDelete,
 }) {
-  const [confirmId, setConfirmId] = useState(null); // the run whose "Delete?" question is open
+  const [confirmId, setConfirmId] = useState(null); // the analysis whose "Delete?" question is open
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState(null);
 
@@ -29,7 +29,7 @@ export default function Sidebar({
       setConfirmId(null);
     } catch (err) {
       setDeleteError(
-        err.status === 401 ? 'Deleting needs the access code. Ask a question first and unlock.' : err.message,
+        err.status === 401 ? 'Deleting needs the access code. Start an analysis first and unlock.' : err.message,
       );
     } finally {
       setDeleting(false);
@@ -37,15 +37,15 @@ export default function Sidebar({
   };
 
   const groups = [];
-  for (const run of runs) {
-    const day = relativeDay(run.created_at);
-    if (groups.at(-1)?.day !== day) groups.push({ day, runs: [] });
-    groups.at(-1).runs.push(run);
+  for (const analysis of analyses) {
+    const day = relativeDay(analysis.updated_at);
+    if (groups.at(-1)?.day !== day) groups.push({ day, items: [] });
+    groups.at(-1).items.push(analysis);
   }
   const datasetName = Object.fromEntries(datasets.map((d) => [d.id, d.name]));
 
   return (
-    <aside className={`side ${open ? 'is-open' : ''}`} aria-label="Run history">
+    <aside className={`side ${open ? 'is-open' : ''}`} aria-label="Analyses">
       <div className="side-top">
         <div className="logo" aria-hidden="true">
           <LogoIcon size={19} />
@@ -58,38 +58,38 @@ export default function Sidebar({
       <div className="side-new">
         <button type="button" className="btn btn-soft btn-block" onClick={onNew}>
           <PlusIcon size={18} />
-          New question
+          New analysis
         </button>
       </div>
 
       <nav className="side-list">
-        {runs.length === 0 && <p className="side-empty">Your questions appear here.</p>}
+        {analyses.length === 0 && <p className="side-empty">Your analyses appear here.</p>}
         {groups.map((group) => (
           <div key={group.day}>
             <div className="label side-day">{group.day}</div>
-            {group.runs.map((run) => (
-              <div key={run.id} className="hist-row">
+            {group.items.map((item) => (
+              <div key={item.id} className="hist-row">
                 <button
                   type="button"
-                  className={`hist ${run.id === activeRunId ? 'is-active' : ''}`}
-                  onClick={() => onSelect(run.id)}
-                  aria-current={run.id === activeRunId ? 'true' : undefined}
-                  title={run.question}
+                  className={`hist ${item.id === activeId ? 'is-active' : ''}`}
+                  onClick={() => onSelect(item.id)}
+                  aria-current={item.id === activeId ? 'true' : undefined}
+                  title={item.brief}
                 >
-                  <span className="hist-q">{run.question}</span>
+                  <span className="hist-q">{item.title}</span>
                   <span className="hist-meta">
-                    <StatusPill status={run.status} label={historyLabel(run.status)} />
-                    {datasets.length > 1 && <span className="hist-ds">{datasetName[run.dataset] ?? run.dataset}</span>}
+                    <StatusPill status={item.status} label={historyLabel(item.status)} />
+                    {datasets.length > 1 && <span className="hist-ds">{datasetName[item.dataset] ?? item.dataset}</span>}
                   </span>
                 </button>
-                {confirmId === run.id ? (
-                  <div className="hist-confirm" role="group" aria-label="Delete this run?">
-                    <span>Delete this run?</span>
+                {confirmId === item.id ? (
+                  <div className="hist-confirm" role="group" aria-label="Delete this analysis?">
+                    <span>Delete this analysis?</span>
                     <button
                       type="button"
                       className="btn btn-small btn-danger"
                       disabled={deleting}
-                      onClick={() => confirmDelete(run.id)}
+                      onClick={() => confirmDelete(item.id)}
                     >
                       Delete
                     </button>
@@ -103,13 +103,13 @@ export default function Sidebar({
                     )}
                   </div>
                 ) : (
-                  !WORKING.has(run.status) && (
+                  !WORKING.has(item.status) && (
                     <button
                       type="button"
                       className="icon-btn hist-del"
-                      onClick={() => askDelete(run.id)}
-                      aria-label="Delete run"
-                      title="Delete run"
+                      onClick={() => askDelete(item.id)}
+                      aria-label="Delete analysis"
+                      title="Delete analysis"
                     >
                       <TrashIcon size={16} />
                     </button>

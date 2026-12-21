@@ -56,20 +56,26 @@ async function request(path, options = {}) {
 }
 
 export const getWorkflow = () => request('/workflow');
-export const listRuns = (limit = 30) => request(`/runs?limit=${limit}`);
 export const getRun = (runId) => request(`/runs/${runId}`);
 /** The datasets a question can be asked about: { default, items: [{ id, name, description, sample_questions, ... }] }. */
 export const listDatasets = () => request('/datasets');
-export const createRun = (question, dataset) =>
-  request('/runs', { method: 'POST', body: JSON.stringify(dataset ? { question, dataset } : { question }) });
+
+/** Analyses, most recently active first, each with run_count and the status of its latest run. */
+export const listAnalyses = (limit = 50) => request(`/analyses?limit=${limit}`);
+/** One analysis with all its runs (runs, oldest first). */
+export const getAnalysis = (analysisId) => request(`/analyses/${analysisId}`);
+/** Start an analysis: the server records it with its first run and starts that run (returned as run). */
+export const createAnalysis = (brief, dataset) =>
+  request('/analyses', { method: 'POST', body: JSON.stringify(dataset ? { brief, dataset } : { brief }) });
+/** Remove a finished analysis and its runs from the history (hidden on the server, still counts toward the budget). */
+export const deleteAnalysis = (analysisId) => request(`/analyses/${analysisId}`, { method: 'DELETE' });
+
+/** Answer the plan or SQL approval a run waits for. */
 export const sendApproval = (runId, approved, feedback) =>
   request(`/runs/${runId}/approval`, {
     method: 'POST',
     body: JSON.stringify(approved ? { approved: true } : { approved: false, feedback: feedback || null }),
   });
-
-/** Remove a finished run from the history (the server hides it; it still counts toward the daily budget). */
-export const deleteRun = (runId) => request(`/runs/${runId}`, { method: 'DELETE' });
 
 /** URL of the run's report as a PDF file (a plain link: the browser downloads it). */
 export const reportPdfUrl = (runId) => `${BASE}/runs/${runId}/report.pdf`;

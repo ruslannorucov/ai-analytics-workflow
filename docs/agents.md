@@ -99,7 +99,7 @@ Azerbaijani. View names, column names, SQL and metric names stay in English.
      (`unmatched`) makes the run `needs_review`. Dates, years, whole numbers up to
      12 and numbers from the question are skipped; decimal commas and
      "k/million/min" words are read. The result is `InsightOutput.finding_checks`,
-     shown in the Report tab.
+     shown in the report of the analysis.
 
 Resuming after `interrupt()` runs the interrupted node again from its first line.
 That is why the LLM call (`write_sql`, `make_plan`) and the pause (`review_sql`,
@@ -137,7 +137,7 @@ The checks read every row the queries returned (`state["query_rows"]`, kept in t
 workflow state only, not in the step output). `pass` is fine, `info` is worth
 knowing, `warning` may affect the answer, `fail` means the answer is not reliable
 and makes the run `needs_review`. A check that cannot run is reported as `info`
-and never stops the run. The Report tab lists the problems with a recommendation
+and never stops the run. The report lists the problems with a recommendation
 each; the chat answer says how many there are.
 
 ## "I can't do this" log
