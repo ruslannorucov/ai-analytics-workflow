@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
-import { unmatchedNumbers } from '../state/chat';
+import { unanswerableRuns, unmatchedNumbers } from '../state/chat';
 import { CloseIcon, RobotIcon, SendIcon } from './icons';
 import StatusPill from './StatusPill';
 
@@ -18,6 +18,7 @@ export default function ChatPanel({
   const listRef = useRef(null);
   const inputRef = useRef(null);
   const { messages, pending, error, needsCode } = chat;
+  const notPossible = unanswerableRuns(messages);
 
   useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' });
@@ -81,6 +82,7 @@ export default function ChatPanel({
               key={message.id}
               message={message}
               runs={runs}
+              notPossible={notPossible}
               shownRunId={shownRunId}
               declined={declined.has(message.id)}
               onDecline={() => setDeclined((now) => new Set(now).add(message.id))}
@@ -146,20 +148,31 @@ export default function ChatPanel({
   );
 }
 
-function AnalystMessage({ message, runs, shownRunId, declined, onDecline, onShowRun, onNewAnalysis }) {
+function AnalystMessage({ message, runs, notPossible, shownRunId, declined, onDecline, onShowRun, onNewAnalysis }) {
   const unmatched = message.kind === 'answer' ? unmatchedNumbers(message) : [];
+  const unanswerable = Boolean(message.details?.unanswerable);
   return (
     <div className={`chat-msg ${message.kind === 'error' ? 'is-error' : ''}`}>
-      {message.details?.result_of != null && <div className="label">Result of calculation {message.details.result_of}</div>}
+      {message.details?.result_of != null && (
+        <div className="label">
+          {unanswerable ? `Calculation ${message.details.result_of} is not possible` : `Result of calculation ${message.details.result_of}`}
+        </div>
+      )}
       <div className="chat-text">{message.content}</div>
       {unmatched.length > 0 && (
         <p className="chat-note">Not found in the results, check before using: {unmatched.join(', ')}</p>
       )}
-      {message.details?.result_of != null && message.run_id && (
+      {message.details?.result_of != null && message.run_id && !unanswerable && (
         <ResultLink message={message} shownRunId={shownRunId} onShowRun={onShowRun} />
       )}
       {message.kind === 'calculation' && (
-        <CalculationCard message={message} runs={runs} shownRunId={shownRunId} onShowRun={onShowRun} />
+        <CalculationCard
+          message={message}
+          runs={runs}
+          notPossible={notPossible.has(message.run_id)}
+          shownRunId={shownRunId}
+          onShowRun={onShowRun}
+        />
       )}
       {message.kind === 'new_analysis' && (
         <div className="chat-card">
@@ -183,14 +196,14 @@ function AnalystMessage({ message, runs, shownRunId, declined, onDecline, onShow
   );
 }
 
-function CalculationCard({ message, runs, shownRunId, onShowRun }) {
+function CalculationCard({ message, runs, notPossible, shownRunId, onShowRun }) {
   const run = runs.find((r) => r.id === message.run_id);
   if (!run) return <div className="chat-card muted small">This calculation was removed.</div>;
   return (
     <div className="chat-card">
       <div className="row-gap">
         <span className="label">Calculation {run.seq}</span>
-        <StatusPill status={run.status} />
+        {notPossible ? <StatusPill status="skipped" label="Not possible" /> : <StatusPill status={run.status} />}
       </div>
       <p className="chat-text small">{message.details?.task ?? run.question}</p>
       {run.id === shownRunId ? (

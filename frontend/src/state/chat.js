@@ -67,3 +67,10 @@ export function markInvitationSeen(analysisId, storage = globalThis.localStorage
     // no storage (private mode): the bubble may show again next time
   }
 }
+
+/**
+ * Chat calculations the data could not answer (e.g. a person looked up by a masked name).
+ * Their run failed, but in the chat they are an answer, not an error: "Not possible".
+ */
+export const unanswerableRuns = (messages) =>
+  new Set(messages.filter((m) => m.details?.unanswerable && m.run_id).map((m) => m.run_id));

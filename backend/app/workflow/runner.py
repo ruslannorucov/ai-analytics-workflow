@@ -35,6 +35,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.types import Command
 
 from app.agents import ApprovalDecision, WorkflowState
+from app.agents.orchestrator import UNANSWERABLE
 from app.chat.results import post_calculation_result
 from app.config import Settings
 from app.datasets import DatasetCatalog, DatasetError
@@ -223,10 +224,11 @@ class WorkflowRunner:
 
         status, error = _final_status(state)
         insight: InsightOutput | None = state.get("insight")
-        return self._finish(ctx, status, insight=insight, error=error)
+        return self._finish(ctx, status, insight=insight, error=error, unanswerable=_unanswerable(state))
 
     def _finish(
-        self, ctx: WorkflowContext, status: RunStatus, *, insight: InsightOutput | None = None, error: str | None = None
+        self, ctx: WorkflowContext, status: RunStatus, *, insight: InsightOutput | None = None, error: str | None = None,
+        unanswerable: bool = False,
     ) -> RunOutcome:
         with self._lock:
             self._paused.pop(ctx.run_id, None)
@@ -235,7 +237,7 @@ class WorkflowRunner:
         # browser to read the chat again.
         run = self.repository.get_run(ctx.run_id)
         if run is not None:
-            post_calculation_result(self.repository, run, status, insight, error)
+            post_calculation_result(self.repository, run, status, insight, error, unanswerable=unanswerable)
         ctx.recorder.run_finished(status, final_result=final, error=error)
         self._forget(ctx.run_id)
         return RunOutcome(ctx.run_id, status, result=insight, error=error)
@@ -304,6 +306,12 @@ def _config(run_id: UUID) -> dict:
 
 def _approval_requests(snapshot) -> list[dict]:
     return [interrupt.value for interrupt in snapshot.interrupts]
+
+
+def _unanswerable(state: WorkflowState) -> bool:
+    """The Orchestrator said the data cannot answer the question (its reason is the run's error)."""
+    plan = state.get("orchestrator")
+    return plan is not None and plan.status is AgentStatus.FAILED and plan.summary == UNANSWERABLE
 
 
 def _final_status(state: WorkflowState) -> tuple[RunStatus, str | None]:

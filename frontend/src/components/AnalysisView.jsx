@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 
 import { calculationSource, runLabel } from '../state/chat';
-import { FINAL_RUN_STATUSES, insightReport, isFinished, openApproval } from '../state/runState';
+import { FINAL_RUN_STATUSES, insightReport, isFinished, isUnanswerable, openApproval } from '../state/runState';
 import ApprovalCard from './ApprovalCard';
 import { relativeDay } from './format';
 import { AlertIcon, ReplayIcon } from './icons';
@@ -167,10 +167,13 @@ function Result({ state, dataset, replaying, onReplay, onFollowUp }) {
     const message = {
       rejected: 'You stopped this analysis, so there is no answer. Start a new analysis with more detail for another attempt.',
     }[state.status] ?? (state.result?.error || 'The run ended without an answer.');
+    // The data cannot answer it (e.g. masked names): an answer from the analyst, not an error.
+    const notPossible = isUnanswerable(state);
     return (
       <section className="card result-empty" aria-label="Result">
+        {notPossible && <div className="label">Not possible with this data</div>}
         <div className="row-gap">
-          <span className="avatar is-bad" aria-hidden="true">
+          <span className={`avatar ${notPossible ? 'is-wait' : 'is-bad'}`} aria-hidden="true">
             <AlertIcon size={17} />
           </span>
           <p className="answer-lead">{message}</p>

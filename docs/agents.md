@@ -209,6 +209,13 @@ message -> recorded (question)
   (`app/chat/results.py`, called by the runner): the Insight Agent's headline and
   answer, linked to the run, so no extra LLM call is needed; a rejected or failed
   calculation says so there too.
+- **Masked data is a normal answer.** For an uploaded file, the agent reads which
+  columns were masked (the file's data notes). A question that needs the real values
+  (a person by name, a list of e-mails) gets a plain answer that the column is masked
+  and what is possible instead, not a calculation. If a calculation still reaches the
+  Orchestrator and its plan says the data cannot answer it, the reason is posted in the
+  chat as an answer ("Calculation N is not possible"), and the interface shows the run
+  as "Not possible", not as a red error.
 - **A different subject is a new analysis, if the user wants.** Only for questions
   that have nothing to do with the analysis; the user can say no and go on.
 - **One thing at a time.** While a run of the analysis works, `POST` answers 409.

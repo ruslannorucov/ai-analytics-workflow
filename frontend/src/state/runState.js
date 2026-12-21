@@ -225,3 +225,14 @@ export function keyMetrics(state, max = 4) {
   }
   return cited.slice(0, max);
 }
+
+/** The Orchestrator's summary when the data cannot answer the question (backend: orchestrator.UNANSWERABLE). */
+export const UNANSWERABLE = 'The question cannot be answered with the approved data.';
+
+/**
+ * The run ended because its plan said the data cannot answer it (e.g. a person looked up by a
+ * masked name). Recorded as failed, but shown as an answer: "Not possible", not a red error.
+ */
+export const isUnanswerable = (state) =>
+  state.status === 'failed' && state.nodes.orchestrator?.status === 'failed' &&
+  state.nodes.orchestrator?.summary === UNANSWERABLE;

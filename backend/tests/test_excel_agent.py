@@ -217,3 +217,21 @@ def test_a_run_on_an_uploaded_file_starts_with_the_excel_agent(catalog, db_setti
     assert "DuckDB" in plan_prompt and "Original header: Net Sales (AZN)" in plan_prompt
     for secret in ("Aysel", "aysel@example.com"):  # masked before anything reached an LLM
         assert all(secret not in call["user"] for call in llm.calls)
+
+
+def test_the_chat_knows_which_columns_are_masked(catalog, db_settings, repository, stored_upload):
+    from app.chat import AnalystChat, ChatDecision
+
+    stored = stored_upload()
+    analysis, run = repository.create_analysis("[test] Bonuses by team", "test-model", dataset=stored.id)
+    repository.finish_run(run.id, RunStatus.COMPLETED)
+    reply = "Names are masked to protect personal data, so I cannot look up one person by name."
+    llm = FakeLlm({"ChatDecision": [ChatDecision(action="answer", reply=reply)]})
+    chat = AnalystChat(db_settings, repository, catalog, start_run=lambda run_id: None,
+                       llm_factory=lambda model, budget: llm)
+
+    _, answer = chat.reply(analysis.id, "What is Aysel's total?")
+    assert (answer.kind, answer.content) == ("answer", reply)
+    call = llm.calls_for("ChatDecision")[0]
+    assert "Data notes:" in call["user"] and "sales.musteri_adi (name)" in call["user"]
+    assert "Masked personal data" in call["system"]  # the rule: answer, do not calculate
