@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   createAnalysis,
   deleteAnalysis,
+  deleteUpload,
   getAccessCode,
   getAnalysis,
   getHealth,
@@ -11,7 +12,9 @@ import {
   isValidAccessCode,
   listAnalyses,
   listDatasets,
+  listUploads,
   setAccessCode,
+  uploadFile,
 } from './api/client';
 import { useRunStream } from './api/useRunStream';
 import AnalysisView from './components/AnalysisView';
@@ -28,16 +31,28 @@ import { useAnalysisChat } from './state/useAnalysisChat';
 import { useDataset } from './state/useDataset';
 import { useReplay } from './state/useReplay';
 import { useTheme } from './state/useTheme';
+import { checkFile, uploadAsDataset } from './state/uploads';
+import { isFileDataset, workflowFor } from './state/workflow';
 
 /**
  * The whole screen: analyses on the left, the open analysis (or a new one) in the middle,
  * its chat on the right when opened with the robot button at the bottom right.
+ * Data sources are the server's datasets and the Excel/CSV files uploaded here.
  */
 export default function App() {
   const [theme, setTheme] = useTheme();
   const [workflow, setWorkflow] = useState(null);
   const [health, setHealth] = useState(null);
-  const [datasets, setDatasets] = useState(null); // { default, items } from GET /datasets
+  const [serverDatasets, setServerDatasets] = useState(null); // { default, items } from GET /datasets
+  const [uploads, setUploads] = useState([]); // GET /uploads: uploaded files, newest first
+  const [uploading, setUploading] = useState(null); // the name of the file being uploaded
+  const [uploadError, setUploadError] = useState(null);
+  const pendingUpload = useRef(null); // a file that waits for the access code
+  // Databases first, then uploaded files: both are datasets of an analysis.
+  const datasets = useMemo(
+    () => serverDatasets && { ...serverDatasets, items: [...serverDatasets.items, ...uploads.map(uploadAsDataset)] },
+    [serverDatasets, uploads],
+  );
   const [dataset, selectDataset] = useDataset(datasets); // the dataset of the next analysis
   const [analyses, setAnalyses] = useState([]);
   const [analysisId, setAnalysisId] = useState(() => parseHash(window.location.hash).analysis);
@@ -73,7 +88,10 @@ export default function App() {
   useEffect(() => {
     getWorkflow().then(setWorkflow).catch((err) => setLoadError(err.message));
     getHealth().then(setHealth).catch(() => setHealth(null));
-    listDatasets().then(setDatasets).catch((err) => setLoadError(err.message));
+    listDatasets().then(setServerDatasets).catch((err) => setLoadError(err.message));
+    listUploads()
+      .then((page) => setUploads(page.items))
+      .catch(() => setUploads([])); // a server without uploads still offers its databases
     refreshAnalyses();
     // An older link to one run (#run=<id>) opens that run inside its analysis.
     const { run } = parseHash(window.location.hash);
@@ -230,6 +248,53 @@ export default function App() {
   }, [draft, sending, dataset, openAnalysis, refreshAnalyses]);
 
   // The access code is saved in this browser, then the analysis is started again.
+  // -- uploaded files ---------------------------------------------------------------------
+  // The file is read, masked and stored by the server; then it is the data of the next analysis.
+  const upload = useCallback(
+    async (file) => {
+      openAnalysis(null);
+      setSideOpen(false);
+      setUploadError(null);
+      const problem = checkFile(file);
+      if (problem) {
+        setUploadError(problem);
+        return;
+      }
+      setUploading(file.name);
+      try {
+        const created = await uploadFile(file);
+        pendingUpload.current = null;
+        setUploads((items) => [created, ...items.filter((u) => u.id !== created.id)]);
+        selectDataset(created.id);
+      } catch (err) {
+        if (err.status === 401) {
+          const hadCode = Boolean(getAccessCode());
+          setAccessCode('');
+          pendingUpload.current = file;
+          setNeedsCode(true);
+          setUploadError(
+            hadCode ? 'That access code is not right.' : 'Uploading a file on this demo needs an access code. Enter it below.',
+          );
+        } else {
+          setUploadError(err.message);
+        }
+      } finally {
+        setUploading(null);
+      }
+    },
+    [openAnalysis, selectDataset],
+  );
+
+  const removeUpload = useCallback(
+    async (id) => {
+      await deleteUpload(id);
+      setUploads((items) => items.filter((u) => u.id !== id));
+      if (dataset?.id === id) selectDataset(serverDatasets?.default ?? '');
+    },
+    [dataset, selectDataset, serverDatasets],
+  );
+
+  // The access code is saved in this browser, then the upload or the analysis is tried again.
   const unlock = useCallback(
     (code) => {
       if (!isValidAccessCode(code)) {
@@ -239,9 +304,10 @@ export default function App() {
       setAccessCode(code);
       setNeedsCode(false);
       setSendError(null);
-      start();
+      if (pendingUpload.current) upload(pendingUpload.current);
+      else start();
     },
-    [start],
+    [start, upload],
   );
 
   // Errors are shown by the sidebar, next to the analysis.
@@ -265,6 +331,11 @@ export default function App() {
   );
 
   const loading = analysisId && !runId;
+  // The open analysis sees its own data: a database run shows no Excel Agent, a file run starts with it.
+  const runWorkflow = useMemo(() => workflowFor(workflow, analysis?.dataset), [workflow, analysis?.dataset]);
+  const analysisDatasetInfo =
+    datasets?.items.find((d) => d.id === analysis?.dataset) ??
+    (isFileDataset(analysis?.dataset) ? { id: analysis.dataset, name: 'Removed file', kind: 'file' } : dataset);
   return (
     <div className="app">
       <Sidebar
@@ -279,6 +350,8 @@ export default function App() {
         onSelect={openAnalysis}
         onNew={() => newAnalysis()}
         onDelete={removeAnalysis}
+        uploading={uploading}
+        onUpload={upload}
       />
       {sideOpen && <button type="button" className="scrim" aria-label="Close menu" onClick={() => setSideOpen(false)} />}
 
@@ -302,6 +375,10 @@ export default function App() {
             dataset={dataset}
             onPickDataset={pickDataset}
             loadError={loadError}
+            uploading={uploading}
+            uploadError={uploadError}
+            onUpload={upload}
+            onRemoveUpload={removeUpload}
           />
         )}
         {loading && (
@@ -317,10 +394,10 @@ export default function App() {
             runId={runId}
             onPickRun={setPickedRunId}
             state={state}
-            workflow={workflow}
+            workflow={runWorkflow}
             stream={stream}
             replaying={replay.replaying}
-            dataset={datasets?.items.find((d) => d.id === analysis?.dataset) ?? dataset}
+            dataset={analysisDatasetInfo}
             onReplay={replay.start}
             onStopReplay={replay.stop}
             onFollowUp={askAnalyst}

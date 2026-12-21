@@ -41,6 +41,9 @@ class WorkflowNode(BaseModel):
     description: str
     output_model: str  # name of the payload model this node produces (see app/models/agent_outputs.py)
     checkpoint: HumanCheckpoint | None = None
+    #: The kind of dataset the node works for; None = every run. The UI leaves the node
+    #: out of the picture of other runs (a database run has no Excel step to show).
+    only_for: Literal["database", "file"] | None = None
 
 
 class WorkflowEdge(BaseModel):
@@ -78,6 +81,7 @@ WORKFLOW = WorkflowDefinition(
             description="Opens an uploaded Excel/CSV file with DuckDB and profiles its sheets; personal data was "
                         "masked at upload. Runs only when the analysis is about a file. Code only, no LLM.",
             output_model="FileProfile",
+            only_for="file",
         ),
         WorkflowNode(
             id=NodeId.ORCHESTRATOR,

@@ -133,11 +133,13 @@ frontend/
       useReplay.js      replays recorded events
       useTheme.js       light/dark, remembered in localStorage
       useDataset.js     the dataset of the next analysis, remembered in localStorage
-      workflow.js       workflow nodes in display order
+      workflow.js       workflow nodes in display order; the picture of one run (file or database), tested
+      uploads.js        uploaded files as datasets, profile summary, file checks, tested
     components/
       Sidebar.jsx       new analysis, analyses, data sources
       Header.jsx        title, theme switch
-      NewAnalysis.jsx   brief, dataset cards, sample briefs, access code
+      NewAnalysis.jsx   brief, dataset cards, file upload, sample briefs, access code
+      FilePreview.jsx   an uploaded file: sheets, period, masked columns, remove
       AnalysisView.jsx  one analysis: brief, canvas, reviews, result
       WorkflowCanvas.jsx React Flow graph, the line on what happens now, step details
       ApprovalCard.jsx  plan review and SQL review cards
@@ -191,7 +193,31 @@ descriptions, and the sample briefs of the selected one. Opening an analysis
 selects its dataset, so the next analysis starts on the same data. Rows in the
 list show the dataset of each analysis. See [datasets.md](datasets.md).
 
+## Excel / CSV files (M1 PR 6)
+
+"Upload Excel / CSV" (a card on the new analysis screen and the last row of
+**Data sources**) sends the chosen file to `POST /uploads` as it is (the body is
+the file, `application/octet-stream`). The browser checks the type and the
+10 MB limit first, so an obviously wrong file gets its message at once. While the
+server reads the file, masks its personal data and stores its sheets, the card
+says so. Then the file is a data source like the databases (`src/state/uploads.js`
+turns an upload into the shape of a dataset) and is selected for the next
+analysis.
+
+With a file selected, the new analysis screen shows what the server found
+(`FilePreview.jsx`): each sheet with its rows, columns and period, and which
+columns were masked, by their original headers ("Names (Müştəri adı); E-mail
+addresses (Email)"). "Remove file" calls `DELETE /uploads/{id}`; analyses about
+the file keep their results and show it as "Removed file". A file has no sample
+questions of its own, so two briefs that fit any file are offered. On the public
+demo, uploading and removing need the access code; the upload is tried again
+after it is entered.
+
+The workflow picture of a run depends on its data (`workflowFor` in
+`state/workflow.js`): nodes marked `only_for` in `GET /workflow` are left out of
+the other runs. A run about a file starts with the **Excel Agent** (its output is
+the file profile); a database run, and every run from before, has no Excel node.
+
 ## Not yet (placeholders only)
 
-- Excel / CSV upload (the "+" menu and the sidebar show it as "soon").
 - Charts in the report.

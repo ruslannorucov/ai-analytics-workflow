@@ -60,6 +60,7 @@ def test_workflow_structure(client):
     ]
     assert "status" not in body["nodes"][0]  # states come only from real execution events
     assert [n["checkpoint"] and n["checkpoint"]["id"] for n in body["nodes"]] == [None, "plan_review", "sql_review", None, None]
+    assert [n["only_for"] for n in body["nodes"]] == ["file", None, None, None, None]
 
 
 def test_create_and_read_run(client, db_settings, executor):

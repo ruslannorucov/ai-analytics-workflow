@@ -79,6 +79,21 @@ export const listMessages = (analysisId) => request(`/analyses/${analysisId}/mes
 export const sendMessage = (analysisId, text) =>
   request(`/analyses/${analysisId}/messages`, { method: 'POST', body: JSON.stringify({ text }) });
 
+/** Uploaded Excel/CSV files, newest first: { items: [{ id, name, filename, profile, ... }] }. */
+export const listUploads = () => request('/uploads');
+/**
+ * Upload an Excel or CSV file: the body is the file itself (no form). The server masks its
+ * personal data and stores its sheets as tables; returns the upload with its profile.
+ */
+export const uploadFile = (file) =>
+  request(`/uploads?filename=${encodeURIComponent(file.name)}`, {
+    method: 'POST',
+    body: file,
+    headers: { 'Content-Type': 'application/octet-stream' },
+  });
+/** Remove an uploaded file from the list (analyses about it keep their results). */
+export const deleteUpload = (uploadId) => request(`/uploads/${uploadId}`, { method: 'DELETE' });
+
 /** Answer the plan or SQL approval a run waits for. */
 export const sendApproval = (runId, approved, feedback) =>
   request(`/runs/${runId}/approval`, {
