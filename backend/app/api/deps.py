@@ -10,6 +10,7 @@ from typing import Annotated
 
 from fastapi import Depends, Header, HTTPException, Request, status
 
+from app.chat import AnalystChat
 from app.config import Settings
 from app.datasets import DatasetCatalog
 from app.history import RunRepository
@@ -36,6 +37,16 @@ SettingsDep = Annotated[Settings, Depends(get_settings_dep)]
 DatasetsDep = Annotated[DatasetCatalog, Depends(get_datasets)]
 RunRepositoryDep = Annotated[RunRepository, Depends(get_run_repository)]
 RunExecutorDep = Annotated[RunExecutor, Depends(get_run_executor)]
+
+
+def get_analyst_chat(
+    settings: SettingsDep, runs: RunRepositoryDep, datasets: DatasetsDep, executor: RunExecutorDep
+) -> AnalystChat:
+    """The analysis chat; a calculation it starts goes to the same background executor as every run."""
+    return AnalystChat(settings, runs, datasets, start_run=executor.start)
+
+
+AnalystChatDep = Annotated[AnalystChat, Depends(get_analyst_chat)]
 
 
 ACCESS_CODE_HEADER = "X-Access-Code"

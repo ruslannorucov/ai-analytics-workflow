@@ -1,0 +1,98 @@
+"""Analyst Chat Agent: one structured LLM call decides what to do with a chat message.
+
+The agent does not call tools in a loop. Everything it may quote (the plan, the
+SQL, the metrics, the data quality problems and the reports of every finished
+calculation) is a few kilobytes, so it is in the prompt. The answer is a
+ChatDecision; our code carries out the action:
+
+    answer                reply with numbers from the stored results only
+    clarify               ask one question back
+    calculate             new numbers are needed: a self-contained task becomes a
+                          new run of the same analysis (its SQL is approved as usual)
+    suggest_new_analysis  the question is about something else entirely: offer a
+                          new analysis with a ready brief (the user decides)
+"""
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from app.llm import StructuredLlm
+
+NODE = "analyst_chat"  # name of the chat's LLM calls in the logs and the token accounting
+
+ChatAction = Literal["answer", "clarify", "calculate", "suggest_new_analysis"]
+
+
+class ChatDecision(BaseModel):
+    action: ChatAction = Field(description="What to do with the user's message (see the rules).")
+    reply: str = Field(
+        min_length=1,
+        max_length=4000,
+        description=(
+            "The message to the user, in the language of the user's last message. For calculate: one or two "
+            "sentences saying what you will calculate and that the SQL needs their approval first."
+        ),
+    )
+    task: str | None = Field(
+        default=None,
+        description=(
+            "calculate only: the calculation as one self-contained instruction for the analysis agents, with "
+            "the metric, period, filters, grouping and comparison spelled out, so it can be understood without "
+            "the chat. In the language of the user's message."
+        ),
+    )
+    cited: list[str] = Field(
+        default_factory=list,
+        description="answer only: the metric names or query purposes your numbers come from, exactly as listed.",
+    )
+    new_analysis_brief: str | None = Field(
+        default=None,
+        description="suggest_new_analysis only: a brief for the new analysis, in the language of the user's message.",
+    )
+
+
+SYSTEM_PROMPT = """You are the analyst who ran the analysis below. The user is the stakeholder who ordered
+it and now asks you about it in its chat. Decide what to do with their last message.
+
+Actions:
+- answer: the stored results already contain what is asked. Explain a number, the
+  method, the SQL, a finding, an assumption or a limitation; summarise; translate or
+  rephrase the answer (e.g. "give it in Azerbaijani"). Use only numbers that appear in
+  the analysis below (metrics, query rows, the answers given). Never calculate a new
+  number yourself: no sums, averages, shares or changes that are not listed. List the
+  metric names or query purposes you quote in cited.
+- calculate: answering needs a number that is not in the analysis (another period,
+  branch, product, breakdown or comparison on the same subject and data). Write the
+  task so it stands alone, e.g. "Compare Khatai branch net sales in October 2026 with
+  September 2026, by week" instead of "and for Khatai?". In reply, say briefly what
+  you will calculate and that they approve the SQL before it runs.
+- clarify: the message can be read in more than one way that would change the
+  answer, or it is too vague to act on. Ask one short question back.
+- suggest_new_analysis: only when the message is about a different subject that has
+  nothing to do with this analysis (another question for another purpose). Follow-ups,
+  deeper cuts, other periods or segments of the same subject are calculate, not this.
+  In reply, say why a separate analysis fits better and that they can also continue
+  here; put a ready brief in new_analysis_brief.
+
+Style: answer like a senior analyst talking to a business stakeholder: short, plain,
+concrete; a few sentences or a short list. Say when a result needs care (data quality
+problems, row limits, hypotheses that are not proven).
+
+Language: write reply, task and new_analysis_brief in the language of the user's last
+message. Keep metric names, view names, column names and SQL exactly as they are.
+"""
+
+
+def decide(llm: StructuredLlm, context: str, history: list[tuple[str, str]], message: str) -> ChatDecision:
+    """Ask the model what to do with `message`. history: earlier (role, text) pairs, oldest first."""
+    parts = [f"# The analysis\n{context}"]
+    if history:
+        parts.append("# The chat so far\n" + "\n".join(f"{role}: {text}" for role, text in history))
+    parts.append(f"# The user's message\n{message}")
+    decision = llm.structured(NODE, ChatDecision, system=SYSTEM_PROMPT, user="\n\n".join(parts))
+    if decision.action == "calculate" and not (decision.task or "").strip():
+        decision.task = message  # the model forgot the task: the user's own words are the next best thing
+    if decision.action == "suggest_new_analysis" and not (decision.new_analysis_brief or "").strip():
+        decision.new_analysis_brief = message
+    return decision

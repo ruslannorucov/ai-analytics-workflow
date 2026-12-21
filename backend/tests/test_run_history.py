@@ -181,3 +181,17 @@ def test_hiding_the_last_run_hides_the_analysis(repository, run):
     repository.finish_run(run.id, RunStatus.FAILED, error="stopped in test")
     repository.hide_run(run.id)
     assert repository.get_analysis(run.analysis_id) is None
+
+
+def test_analysis_chat_messages(repository, run):
+    analysis_id = run.analysis_id
+    first = repository.add_message(analysis_id, "user", "question", "When?")
+    second = repository.add_message(analysis_id, "assistant", "calculation", "Calculating.", run_id=run.id,
+                                    details={"task": "Monthly sales"}, model="test-model", tokens=(100, 20))
+    third = repository.add_message(analysis_id, "assistant", "answer", "In March.")
+    assert [m.seq for m in (first, second, third)] == [1, 2, 3]
+    assert (second.run_id, second.details, second.total_tokens) == (run.id, {"task": "Monthly sales"}, 120)
+    assert [m.id for m in repository.list_messages(analysis_id)] == [first.id, second.id, third.id]
+    assert [m.id for m in repository.list_messages(analysis_id, limit=2)] == [second.id, third.id]  # the last two
+    with pytest.raises(RunNotFoundError):
+        repository.add_message(uuid.uuid4(), "user", "question", "Hello?")

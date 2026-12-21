@@ -5,11 +5,14 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 
-from app.api.deps import get_run_executor
+from app.api.deps import get_analyst_chat, get_run_executor
+from app.chat import AnalystChat, ChatDecision
 from app.config import load_settings
 from app.main import create_app
 from app.models.agent_outputs import InsightOutput, OrchestratorOutput, SqlAnalysisOutput
 from app.models.enums import RunStatus, StepStatus
+from fakes import FakeLlm
+from test_chat import finished_analysis
 from test_reports import ANALYSIS, PLAN, REPORT
 
 QUESTION = "[test] Analyze why customer delivery delays increased during the last three months."
@@ -265,3 +268,45 @@ def test_report_pdf(client, repository):
     assert response.headers["content-disposition"].startswith('attachment; filename="analytics-report-')
     assert response.content.startswith(b"%PDF-")
     assert client.get(f"/runs/{uuid.uuid4()}/report.pdf").status_code == 404
+
+
+def test_analysis_chat(client, db_settings, repository, datasets, executor):
+    llm = FakeLlm({"ChatDecision": [
+        ChatDecision(action="answer", reply="It peaked at 21.4% in March.", cited=["q1_late_pct_max"]),
+        ChatDecision(action="calculate", reply="I will calculate it.", task="Late rate in SP by month, 2018."),
+    ]})
+    chat = AnalystChat(db_settings, repository, datasets, start_run=executor.start, llm_factory=lambda m, b: llm)
+    client.app.dependency_overrides[get_analyst_chat] = lambda: chat
+    try:
+        analysis, _ = finished_analysis(repository)
+        url = f"/analyses/{analysis.id}/messages"
+        assert client.get(url).json() == {"items": []}
+
+        response = client.post(url, json={"text": "  When was it worst?  "})
+        assert response.status_code == 201
+        question, answer = response.json()["items"]
+        assert (question["kind"], question["content"]) == ("question", "When was it worst?")
+        assert answer["kind"] == "answer" and answer["details"]["number_check"]["checked"] == ["21.4"]
+
+        _, calculation = client.post(url, json={"text": "And SP?"}).json()["items"]
+        assert calculation["kind"] == "calculation" and str(executor.started[-1]) == calculation["run_id"]
+        busy = client.post(url, json={"text": "And RJ?"})  # the calculation has not finished
+        assert busy.status_code == 409 and "still working" in busy.json()["detail"]
+        assert [m["seq"] for m in client.get(url).json()["items"]] == [1, 2, 3, 4]
+        detail = client.get(f"/analyses/{analysis.id}").json()
+        assert [r["trigger"] for r in detail["runs"]] == ["initial", "chat"]
+        repository.finish_run(uuid.UUID(calculation["run_id"]), RunStatus.FAILED, error="stopped in test")
+
+        assert client.post(url, json={"text": "   "}).status_code == 422
+        assert client.post(url, json={"text": "x" * (db_settings.max_question_length + 1)}).status_code == 422
+        missing = f"/analyses/{uuid.uuid4()}/messages"
+        assert client.get(missing).status_code == 404
+        assert client.post(missing, json={"text": "Hello?"}).status_code == 404
+    finally:
+        client.app.dependency_overrides.pop(get_analyst_chat)
+
+
+def test_analysis_chat_needs_the_access_code(locked_client):
+    url = f"/analyses/{uuid.uuid4()}/messages"
+    assert locked_client.post(url, json={"text": "Hello?"}).status_code == 401  # before the analysis is looked up
+    assert locked_client.get(url).status_code == 404  # reading stays open

@@ -13,12 +13,14 @@ backend/app/
     health.py        GET /health
     datasets.py      GET /datasets
     workflow.py      GET /workflow
-    analyses.py      POST /analyses, GET /analyses, GET /analyses/{id}, DELETE /analyses/{id} (M1)
+    analyses.py      POST /analyses, GET /analyses, GET /analyses/{id}, DELETE /analyses/{id} (M1),
+                     GET and POST /analyses/{id}/messages (the analysis chat, M1 PR 5)
     runs.py          POST /runs, GET /runs, GET /runs/{id}, POST /runs/{id}/approval,
                      GET /runs/{id}/report.pdf
     events.py        GET /runs/{id}/events (SSE, Phase 5)
   workflow/          workflow definition, LangGraph graph, runner, background executor
   models/            statuses, node ids and structured agent outputs
+  chat/              Analyst Chat Agent: the chat of an analysis (M1 PR 5)
   history/           run history in the app schema (RunRepository, role app_writer)
   reports/           a run's report as a PDF file (ReportLab, embedded Noto Sans fonts)
   datasource/        Data Source Layer (Phase 2, role analytics_reader)
@@ -49,6 +51,8 @@ from the code, where every endpoint can be tried from the browser.
 | `POST /analyses` | Starts an analysis (M1): records it with its first run and starts the run in the background. Body: `{"brief": "...", "model": null, "dataset": null}`; the brief is a question or a few sentences of requirements. Returns the analysis with `run` (status `pending`) and a `Location` header. The run first shows its plan for approval. | 201, 422 invalid input, 503 database down |
 | `GET /analyses?limit=20&offset=0` | Most recently active analyses first, each with `run_count` and the `status` of its latest run. | 200 |
 | `GET /analyses/{id}` | One analysis with all its runs (`runs`, oldest first). | 200, 404 |
+| `GET /analyses/{id}/messages` | The chat of the analysis, oldest first (`items`). Each message has `role` (`user` or `assistant`), `kind` (`question`, `answer`, `clarification`, `calculation`, `new_analysis` or `error`), `content`, `run_id` (calculations), `details` and `total_tokens`. | 200, 404 |
+| `POST /analyses/{id}/messages` | Asks the Analyst Chat Agent (one LLM call, a few seconds). Body: `{"text": "..."}`. Returns the recorded question and answer (`items`). A `calculation` answer started a new run of the analysis (`trigger: chat`): follow it at `/runs/{run_id}/events` and approve its SQL. A `new_analysis` answer has a ready brief in `details.brief`. See [agents.md](agents.md#analyst-chat-agent-m1-pr-5). Needs the access code like `POST /analyses`. | 201, 401, 404, 409 a run of the analysis still working, 422 empty or too long |
 | `DELETE /analyses/{id}` | Removes the analysis and its runs from the history (hidden, like `DELETE /runs/{id}`). | 204, 404, 409 a run still working |
 | `POST /runs` | Records a new run and starts it in the background. The run gets an analysis of its own, with the question as the brief (same as `POST /analyses`). Body: `{"question": "...", "model": null, "dataset": null}` (empty = the default). An unknown model or dataset is a 422. Returns the run with status `pending` and a `Location` header at once. | 201, 422 invalid input, 503 database down |
 | `GET /runs?limit=20&offset=0` | Most recent runs first (limit 1 to 100). | 200 |
@@ -148,6 +152,10 @@ append_event at every step (numbered 1, 2, 3, ... per run, for replay)
   says why a run started: `initial`, `chat` (a question in the analysis chat that
   needs new numbers, PR 5) or `refresh` (dashboards, later). A run created without
   an analysis gets one of its own.
+- The chat of an analysis (`app.analysis_messages`, PR 5) is numbered by `seq`
+  per analysis; the analysis row is locked while a message is added, so two
+  messages never take the same number. Chat answers record their tokens, and
+  `tokens_used_today` counts them in the daily token limit.
 - A node that runs again (e.g. SQL regenerated after a rejection) gets the next
   `attempt` number.
 - `finish_step` adds the step's tokens to the run totals in the same transaction.
@@ -170,6 +178,7 @@ python -m pytest
 | `test_sql_guard.py` | no | SQL guard (Phase 2) |
 | `test_run_history.py` | yes | Run lifecycle, attempts, token totals, event order, app_writer limits |
 | `test_api.py` | yes (one test no) | Every endpoint, input validation, 404/422/503 |
+| `test_chat.py` | yes | Analyst Chat Agent with a fake LLM: answer with number check, clarify, calculation run, new analysis suggestion, errors, busy analysis, token budget (M1 PR 5) |
 | `test_postgres_datasource.py` | yes | Data Source Layer (Phase 2) |
 | `test_llm.py`, `test_analysis.py`, `test_workflow.py` | see [agents.md](agents.md) | Agents (Phase 4) |
 | `test_live_runs.py` | yes | Background runs, SSE stream (live, replay, reconnect), approval endpoint, double approvals, restart recovery (Phase 5) |

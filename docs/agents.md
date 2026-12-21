@@ -38,6 +38,7 @@ New agents (Excel, dashboards, reports) join the route the same way.
 | `app/agents/data_quality.py` | Data Quality Agent: result, dataset and freshness checks (code only) |
 | `app/agents/insight.py` | Insight Agent and the evidence check |
 | `app/llm/` | Provider-independent LLM layer and the budget guard |
+| `app/chat/` | Analyst Chat Agent: the chat of an analysis (M1 PR 5) |
 | `app/datasets/` | Dataset templates (business rules, metrics, examples) and one Data Source per dataset. See [datasets.md](datasets.md) |
 | `scripts/run_question.py` | Ask a question from the terminal |
 
@@ -168,6 +169,53 @@ Before this, every pair of numeric columns was correlated. A real run then
 reported "review score is negatively correlated with review count (r = -0.604)":
 5 rows of a 1-5 score against its own count, a distribution, not a relationship.
 
+## Analyst Chat Agent (M1 PR 5)
+
+Every analysis has one chat. The user asks about the results there, the way a
+stakeholder asks the analyst who did the work. Code: `app/chat/`.
+
+```
+message -> recorded (question)
+        -> context: the brief + every finished calculation of the analysis
+           (plan, SQL, sample rows, metrics, data quality problems, report)
+        -> one structured LLM call: ChatDecision {action, reply, task, cited, new_analysis_brief}
+        -> answer                -> number check of the reply, recorded
+           clarify               -> one question back, recorded
+           calculate             -> new run of the same analysis (trigger "chat"), started
+           suggest_new_analysis  -> recorded with a ready brief; the user decides
+```
+
+- **One decision, not a tool loop.** The whole analysis is a few kilobytes, so it
+  goes into the prompt; the model only chooses the action and writes the reply.
+  Our code carries out the action. This is cheaper and easier to test than an
+  agent that calls tools in a loop, and it fits the Gemini free tier.
+- **Numbers come from code.** The agent may quote only numbers that are in the
+  stored results. `check_text` (`number_check.py`) checks every number of an
+  answer against the metrics and query rows it cites (or the whole analysis), the
+  same check as for verified findings; the result is in `details.number_check`.
+- **New numbers are a new calculation.** When an answer needs a number that was
+  not calculated (another period, branch, breakdown), the agent writes a
+  self-contained task ("Compare Khatai branch net sales in October 2026 with
+  September 2026" instead of "and for Khatai?"; the standalone question rewriting
+  of conversational BI tools). The task becomes run 2, 3, ... of the analysis with
+  `trigger: chat`. It skips the plan approval (the user asked for it in the chat)
+  but its SQL waits for approval as usual.
+- **A different subject is a new analysis, if the user wants.** Only for questions
+  that have nothing to do with the analysis; the user can say no and go on.
+- **One thing at a time.** While a run of the analysis works, `POST` answers 409.
+- **Budget.** Chat answers record their tokens in `app.analysis_messages`; the
+  daily token limit counts them. An LLM error is recorded as an `error` message
+  the user can read.
+- **Invitation.** The Insight Agent also writes `chat_invitation`, one short
+  sentence in the language of the analysis that invites the user to ask (the
+  interface shows it next to the chat button).
+
+| Path | What it is |
+|---|---|
+| `app/chat/agent.py` | `ChatDecision`, the prompt, `decide()` |
+| `app/chat/context.py` | The analysis as text for the agent; metrics and queries for the number check |
+| `app/chat/service.py` | `AnalystChat.reply()`: record, decide, carry out the action |
+
 ## Events (stored in `app.run_events`)
 
 `run_started`, `node_started`, `log`, `node_completed` / `node_failed`, `node_skipped`,
@@ -183,7 +231,8 @@ event with its model, tokens and duration. Phase 5 streams these events over SSE
   answers in the shape of a Pydantic model; an invalid answer gets one retry with
   the validation error.
 - `TokenBudget` checks `LLM_MAX_TOKENS_PER_RUN` and `LLM_DAILY_TOKEN_LIMIT` before
-  every call (today's usage comes from `app.runs`). Thinking tokens are counted as
+  every call (today's usage comes from `app.runs` and the chat answers in
+  `app.analysis_messages`). Thinking tokens are counted as
   output tokens. `LLM_MAX_OUTPUT_TOKENS` and `LLM_THINKING_BUDGET` cap each call.
 - Cost estimate: when a run ends, `app.runs.cost_estimate_usd` = input tokens x input
   price + output tokens x output price (paid-tier prices per 1M tokens from

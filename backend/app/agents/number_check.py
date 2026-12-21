@@ -218,3 +218,17 @@ def _rounds_to(value: float, written: float, places: int) -> bool:
 
 def _normalise(token: str) -> str:
     return token.replace(",", ".").replace(" ", "")
+
+
+def check_text(
+    text: str, metrics: list[Metric], queries: list[QueryOutput], cited: Iterable[str] = (), ignore_text: str = ""
+) -> FindingCheck:
+    """The numbers of any answer (e.g. a chat reply), checked like a verified finding.
+
+    cited: the metric names or query purposes the answer says it uses; with none,
+    every metric and query of the analysis counts as cited. ignore_text: numbers
+    written there (the user's message, the brief) are not checked.
+    """
+    evidence = list(cited) or [m.name for m in metrics] + [q.purpose for q in queries] or ["none"]
+    finding = VerifiedFinding(statement=text, evidence=evidence)
+    return check_findings([finding], metrics, queries, question=ignore_text)[0]

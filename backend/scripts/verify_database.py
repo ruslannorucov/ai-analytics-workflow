@@ -11,7 +11,7 @@ Checks, as analytics_reader (the role AI agents will use):
 - raw tables and run history are NOT readable
 - writing, creating tables, and switching off read-only are all refused
 Checks, as app_writer:
-- run history (analyses, runs, steps, events, the capability gaps log) and workflow checkpoints can be written
+- run history (analyses and their chats, runs, steps, events, the capability gaps log) and workflow checkpoints can be written
   (inside a transaction that is rolled back); the capability gaps log cannot be deleted
 - company data is NOT readable
 
@@ -111,6 +111,7 @@ def check_reader() -> None:
         expect_denied(conn, "read raw table olist.orders", "SELECT * FROM olist.orders LIMIT 1")
         expect_denied(conn, "read run history app.runs", "SELECT * FROM app.runs LIMIT 1")
         expect_denied(conn, "read analyses app.analyses", "SELECT * FROM app.analyses LIMIT 1")
+        expect_denied(conn, "read chat app.analysis_messages", "SELECT * FROM app.analysis_messages LIMIT 1")
         expect_denied(conn, "create table", "CREATE TABLE analytics.hack (id int)")
         expect_denied(conn, "create temp table", "CREATE TEMP TABLE hack (id int)")
         expect_denied(conn, "delete through a view", "DELETE FROM analytics.orders")
@@ -138,8 +139,10 @@ def check_writer() -> None:
             conn.execute("INSERT INTO app.capability_gaps (run_id, node_id, kind, request, reason) "
                          "VALUES (%s, 'orchestrator', 'capability', 'verify', 'verify')", [run_id])
             conn.execute("UPDATE app.runs SET status = 'completed', finished_at = now() WHERE id = %s", [run_id])
+            conn.execute("INSERT INTO app.analysis_messages (analysis_id, seq, role, kind, content, run_id) "
+                         "VALUES (%s, 1, 'assistant', 'calculation', 'verify', %s)", [analysis_id, run_id])
             conn.execute("UPDATE app.analyses SET hidden_at = now() WHERE id = %s", [analysis_id])
-            report(True, "write analysis, run, steps, event and capability gap (rolled back)")
+            report(True, "write analysis, run, steps, event, chat message and capability gap (rolled back)")
         except psycopg.Error as exc:
             report(False, "write run history", str(exc).splitlines()[0])
         finally:
@@ -157,6 +160,7 @@ def check_writer() -> None:
         conn.autocommit = True
         expect_denied(conn, "delete run history", "DELETE FROM app.runs")
         expect_denied(conn, "delete analyses", "DELETE FROM app.analyses")
+        expect_denied(conn, "change chat messages", "UPDATE app.analysis_messages SET content = ''")
         expect_denied(conn, "change the capability gaps log", "DELETE FROM app.capability_gaps")
         expect_denied(conn, "read company data analytics.orders", "SELECT * FROM analytics.orders LIMIT 1")
         expect_denied(conn, "read raw table olist.orders", "SELECT * FROM olist.orders LIMIT 1")

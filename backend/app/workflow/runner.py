@@ -38,7 +38,7 @@ from app.agents import ApprovalDecision, WorkflowState
 from app.config import Settings
 from app.datasets import DatasetCatalog, DatasetError
 from app.history import Run, RunRepository, RunStep
-from app.llm import LlmCall, LlmClient, LlmError, StructuredLlm, TokenBudget, TokenUsage, create_chat_model
+from app.llm import LlmCall, LlmError, StructuredLlm, TokenBudget, TokenUsage, create_llm_client
 from app.models.agent_outputs import AgentStatus, InsightOutput
 from app.logging_config import run_context
 from app.models.enums import RunStatus
@@ -287,16 +287,8 @@ class WorkflowRunner:
             logger.warning("Could not delete the checkpoints of run %s", run_id, exc_info=True)
 
     def _default_llm(self, model: str, budget: TokenBudget, observer: Callable[[LlmCall], None]) -> StructuredLlm:
-        """The run's model, then its fallbacks (LLM_FALLBACK_MODELS) for when a model is busy.
-
-        Every model but the last retries only LLM_RETRIES_BEFORE_FALLBACK times: moving
-        to a free model is faster than waiting for a busy one.
-        """
-        names = [model, *self.settings.fallback_models(model)]
-        quick = min(self.settings.llm_retries_before_fallback, self.settings.llm_max_retries)
-        chain = [(name, create_chat_model(self.settings, name, None if name == names[-1] else quick))
-                 for name in names]
-        return LlmClient(chain[0][1], budget, model_name=model, observer=observer, fallbacks=chain[1:])
+        """The run's model, then its fallbacks (LLM_FALLBACK_MODELS) for when a model is busy."""
+        return create_llm_client(self.settings, model, budget, observer)
 
 
 def _config(run_id: UUID) -> dict:

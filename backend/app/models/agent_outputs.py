@@ -275,6 +275,14 @@ class InsightReport(_Model):
         max_length=3,
         description="Up to 3 short next questions the user could ask, answerable with the same data.",
     )
+    chat_invitation: str = Field(
+        default="",
+        max_length=160,
+        description=(
+            "One short, friendly sentence that invites the user to ask their analyst follow-up questions "
+            "about this result in the chat, in the language of the question."
+        ),
+    )
 
 
 class FindingCheck(_Model):
