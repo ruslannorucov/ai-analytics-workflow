@@ -21,6 +21,9 @@ export function getAccessCode() {
   }
 }
 
+/** Browsers send only plain ASCII in a header: a letter like ə or ş would fail as "not reachable". */
+export const isValidAccessCode = (code) => /^[\x21-\x7E]+$/.test(code);
+
 export function setAccessCode(code) {
   try {
     if (code) window.localStorage.setItem(ACCESS_CODE_KEY, code);
@@ -69,6 +72,12 @@ export const createAnalysis = (brief, dataset) =>
   request('/analyses', { method: 'POST', body: JSON.stringify(dataset ? { brief, dataset } : { brief }) });
 /** Remove a finished analysis and its runs from the history (hidden on the server, still counts toward the budget). */
 export const deleteAnalysis = (analysisId) => request(`/analyses/${analysisId}`, { method: 'DELETE' });
+
+/** The chat of an analysis: { items: [messages, oldest first] }. */
+export const listMessages = (analysisId) => request(`/analyses/${analysisId}/messages`);
+/** Ask the analyst: returns { items: [your question, the answer] }, both recorded. */
+export const sendMessage = (analysisId, text) =>
+  request(`/analyses/${analysisId}/messages`, { method: 'POST', body: JSON.stringify({ text }) });
 
 /** Answer the plan or SQL approval a run waits for. */
 export const sendApproval = (runId, approved, feedback) =>

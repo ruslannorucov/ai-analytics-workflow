@@ -6,13 +6,14 @@ screen. Built with React and React Flow; it talks only to the FastAPI backend.
 
 ```
 +--------------+---------------------------------------------+------------------+
-| Sidebar      | Analysis (middle, scrolls)                  | Chat (M1 PR 5)   |
-| New analysis | brief                                       | kept free for    |
-| analyses     | workflow canvas: agents left to right,      | the analysis     |
-|  (replay)    |   reviews below them; click = step details  | chat             |
-| data sources | your reviews: plan card, SQL card, decisions|                  |
-|              | result: full report, SQL behind it,         |                  |
-|              |   PDF, Replay, "Analyse next"               |                  |
+| Sidebar      | Analysis (middle, scrolls)                  | Chat (opens with |
+| New analysis | brief, calculation chips (1 Brief, 2 Chat)  | the robot button)|
+| analyses     | workflow canvas: agents left to right,      | your analyst:    |
+|  (replay)    |   reviews below them; click = step details  | answers, asks    |
+| data sources | your reviews: plan card, SQL card, decisions| back, starts a   |
+|              | result: full report, SQL behind it,         | calculation, may |
+|              |   PDF, Replay, "Ask your analyst next"      | suggest a new    |
+|              |                                     (robot) | analysis         |
 +--------------+---------------------------------------------+------------------+
 ```
 
@@ -20,7 +21,7 @@ With no analysis open, the middle shows **Start a new analysis**: the data to us
 a large brief field, sample briefs and "Start analysis" (`POST /analyses`). The
 plan comes back for approval before any data is read.
 
-On a phone the sidebar opens from the menu button, and the workflow canvas turns
+On a phone the sidebar opens from the menu button, the chat covers the screen, and the workflow canvas turns
 to a top-to-bottom layout (the canvas measures its own width: below 640 px).
 
 ## How the browser talks to the backend
@@ -34,6 +35,8 @@ Browser (React)                         Vite dev server              FastAPI
   fetch /api/analyses/{id}  ------->                         ----->  GET /analyses/{id} (its runs)
   EventSource /api/runs/{id}/events ->                       ----->  GET /runs/{id}/events (SSE)
   POST  /api/runs/{id}/approval ---->                         ----->  POST /runs/{id}/approval
+  fetch /api/analyses/{id}/messages ->                       ----->  GET /analyses/{id}/messages
+  POST  /api/analyses/{id}/messages ->                       ----->  POST /analyses/{id}/messages
 ```
 
 The Vite proxy makes the browser see one origin, so the backend needs no CORS
@@ -78,6 +81,31 @@ the latest by default; with more than one, chips above the canvas pick another.
 The page scrolls to the plan or SQL card when one opens, and to the result when
 the run ends, but not when an analysis that had already ended is opened.
 
+## Analysis chat (M1 PR 5)
+
+A round robot button sits at the bottom right of an open analysis. When a run
+finishes while you watch (not when you open a finished analysis, not in a
+replay), the robot shakes three times; the first time in an analysis a bubble
+above it shows the Insight Agent's `chat_invitation`, in the language of the
+analysis ("Questions about this result? Ask your analyst." for older reports).
+The bubble shows once per analysis (remembered in this browser). With
+"reduce motion" set in the system, nothing moves. The button opens the chat on
+the right and hides while the chat is open.
+
+| Answer kind | What the chat shows |
+|---|---|
+| `answer` | The text; numbers our check found nowhere in the results are listed under it |
+| `clarification` | The analyst's question back |
+| `calculation` | A card with the calculation's number, status and task. The new run becomes the shown run (the middle follows it; its SQL waits for approval there); "Show this calculation" brings it back later. On a phone the chat steps aside |
+| `new_analysis` | A card with the suggested brief: "Start a new analysis" opens the new analysis screen with it filled in, "No, continue here" keeps the chat going |
+| `error` | The reason (e.g. the daily token limit), in red |
+
+While a run of the analysis works, the input waits ("The analysis is working");
+the server answers 409 then too. The "Ask your analyst next" buttons under the
+result, and the same suggestions in an empty chat, send the question to the chat.
+On the public demo the chat asks for the access code like a new analysis does,
+then sends the question again.
+
 ## Files
 
 ```
@@ -95,6 +123,8 @@ frontend/
       runState.js       events -> screen state (+ selectors), tested
       runState.test.js  tests with the events of a real recorded run
       location.js       #analysis=<id> in the URL (older #run=<id> links still open), tested
+      chat.js           chat rules without React: busy, invitation, message order, tested
+      useAnalysisChat.js the chat of the open analysis: messages, send, access code
       useReplay.js      replays recorded events
       useTheme.js       light/dark, remembered in localStorage
       useDataset.js     the dataset of the next analysis, remembered in localStorage
@@ -109,6 +139,8 @@ frontend/
       Report.jsx        the full report
       SqlDetails.jsx    guard checks, attempts, SQL that ran
       Notice.jsx        one-line messages
+      ChatLauncher.jsx  the robot button and its invitation bubble
+      ChatPanel.jsx     the analysis chat: messages, calculation and new analysis cards, input
 ```
 
 ## Run it
@@ -135,7 +167,7 @@ If the API runs elsewhere, start Vite with `API_TARGET=http://host:port` (PowerS
 
 - `GET /workflow` nodes may carry a `checkpoint` (the SQL review), so the UI draws
   the human step from the backend's definition instead of inventing it.
-- `InsightReport.follow_up_questions` (up to 3): the "Analyse next" buttons. Older runs
+- `InsightReport.follow_up_questions` (up to 3): the "Ask your analyst next" buttons. Older runs
   have none, and the UI simply shows no suggestions for them.
 
 ## PDF download
@@ -158,5 +190,3 @@ list show the dataset of each analysis. See [datasets.md](datasets.md).
 
 - Excel / CSV upload (the "+" menu and the sidebar show it as "soon").
 - Charts in the report.
-- The analysis chat on the right (M1 PR 5). Until then "Analyse next" opens a new
-  analysis with that brief filled in.

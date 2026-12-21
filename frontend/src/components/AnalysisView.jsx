@@ -158,7 +158,7 @@ function Result({ state, dataset, replaying, onReplay, onFollowUp }) {
       </details>
       {report.follow_up_questions?.length > 0 && !replaying && (
         <div className="ask-next">
-          <div className="muted small">Analyse next</div>
+          <div className="muted small">Ask your analyst next</div>
           <div className="chips">
             {report.follow_up_questions.map((text) => (
               <button type="button" key={text} className="chip" onClick={() => onFollowUp(text)}>

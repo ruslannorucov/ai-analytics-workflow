@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   createAnalysis,
@@ -8,25 +8,30 @@ import {
   getHealth,
   getRun,
   getWorkflow,
+  isValidAccessCode,
   listAnalyses,
   listDatasets,
   setAccessCode,
 } from './api/client';
 import { useRunStream } from './api/useRunStream';
 import AnalysisView from './components/AnalysisView';
+import ChatLauncher from './components/ChatLauncher';
+import ChatPanel from './components/ChatPanel';
 import Header from './components/Header';
 import NewAnalysis from './components/NewAnalysis';
 import { Notice } from './components/Notice';
 import Sidebar from './components/Sidebar';
+import { invitationSeen, invitationText, isAnalysisBusy, markInvitationSeen } from './state/chat';
 import { analysisHash, parseHash } from './state/location';
-import { buildRunState } from './state/runState';
+import { buildRunState, FINAL_RUN_STATUSES, insightReport } from './state/runState';
+import { useAnalysisChat } from './state/useAnalysisChat';
 import { useDataset } from './state/useDataset';
 import { useReplay } from './state/useReplay';
 import { useTheme } from './state/useTheme';
 
 /**
- * The whole screen: analyses on the left, the open analysis (or a new one) in the middle.
- * The right side is kept for the analysis chat (M1 PR 5).
+ * The whole screen: analyses on the left, the open analysis (or a new one) in the middle,
+ * its chat on the right when opened with the robot button at the bottom right.
  */
 export default function App() {
   const [theme, setTheme] = useTheme();
@@ -44,6 +49,9 @@ export default function App() {
   const [needsCode, setNeedsCode] = useState(false); // public demo: the server asked for an access code
   const [loadError, setLoadError] = useState(null);
   const [sideOpen, setSideOpen] = useState(false); // phone/tablet only: the sidebar as a drawer
+  const [chatOpen, setChatOpen] = useState(false);
+  const [wiggle, setWiggle] = useState(0); // counts finished runs: the robot shakes each time
+  const [invite, setInvite] = useState(null); // { analysisId, text }: the bubble above the robot
 
   // -- data ---------------------------------------------------------------------------------
   const refreshAnalyses = useCallback(() => {
@@ -92,6 +100,60 @@ export default function App() {
   const events = replay.replaying ? stream.events.slice(0, replay.visibleCount) : stream.events;
   const state = useMemo(() => buildRunState(stream.run, events), [stream.run, events]);
 
+  // -- chat -----------------------------------------------------------------------------------
+  const chat = useAnalysisChat(analysisId);
+  const busy = isAnalysisBusy(runs);
+  const report = insightReport(state);
+
+  // A run that finishes while you watch (not one opened after it ended, not a replay):
+  // the robot shakes, and the first time in an analysis it invites you to ask.
+  const greeted = useRef(new Set());
+  const liveFinish =
+    Boolean(report) && stream.run?.id === runId && !FINAL_RUN_STATUSES.has(stream.run.status) && !replay.replaying;
+  useEffect(() => {
+    if (!liveFinish || greeted.current.has(runId)) return;
+    greeted.current.add(runId);
+    setWiggle((n) => n + 1);
+    if (!invitationSeen(analysisId)) {
+      markInvitationSeen(analysisId);
+      setInvite({ analysisId, text: invitationText(report) });
+    }
+  }, [liveFinish, runId, analysisId, report]);
+
+  const openChat = useCallback(() => {
+    setChatOpen(true);
+    setInvite(null);
+  }, []);
+
+  // A calculation from the chat is the newest run: show it in the middle, where its SQL waits
+  // for approval (on a phone the chat covers the screen, so it steps aside).
+  const { send: sendToChat, unlock: unlockChatCode } = chat;
+  const afterAnswer = useCallback(
+    (answer) => {
+      if (answer?.kind !== 'calculation') return;
+      setPickedRunId(null);
+      refreshAnalysis(analysisId);
+      refreshAnalyses();
+      if (window.matchMedia('(max-width: 900px)').matches) setChatOpen(false);
+    },
+    [analysisId, refreshAnalysis, refreshAnalyses],
+  );
+
+  const askAnalyst = useCallback(
+    async (text) => {
+      openChat();
+      afterAnswer(await sendToChat(text));
+    },
+    [openChat, sendToChat, afterAnswer],
+  );
+
+  const unlockChat = useCallback(async (code) => afterAnswer(await unlockChatCode(code)), [unlockChatCode, afterAnswer]);
+
+  const showRun = useCallback((id) => {
+    setPickedRunId(id);
+    if (window.matchMedia('(max-width: 900px)').matches) setChatOpen(false);
+  }, []);
+
   // An opened analysis brings its dataset along: the next analysis starts on the same data.
   const analysisDataset = analysis?.id === analysisId ? analysis?.dataset : null;
   useEffect(() => {
@@ -124,6 +186,7 @@ export default function App() {
     (brief = '') => {
       openAnalysis(null);
       setDraft(brief);
+      setChatOpen(false);
     },
     [openAnalysis],
   );
@@ -161,8 +224,7 @@ export default function App() {
   // The access code is saved in this browser, then the analysis is started again.
   const unlock = useCallback(
     (code) => {
-      // Browsers send only plain ASCII in a header: a letter like ə or ş would fail as "not reachable".
-      if (!/^[\x21-\x7E]+$/.test(code)) {
+      if (!isValidAccessCode(code)) {
         setSendError('Access codes use only Latin letters, digits and symbols, without spaces.');
         return;
       }
@@ -253,10 +315,34 @@ export default function App() {
             dataset={datasets?.items.find((d) => d.id === analysis?.dataset) ?? dataset}
             onReplay={replay.start}
             onStopReplay={replay.stop}
-            onFollowUp={newAnalysis}
+            onFollowUp={askAnalyst}
+          />
+        )}
+        {analysisId && !chatOpen && (
+          <ChatLauncher
+            wiggle={wiggle}
+            invitation={invite?.analysisId === analysisId ? invite.text : null}
+            onOpen={openChat}
+            onDismiss={() => setInvite(null)}
           />
         )}
       </main>
+      {analysisId && chatOpen && (
+        <ChatPanel
+          key={analysisId}
+          chat={chat}
+          runs={runs}
+          shownRunId={runId}
+          busy={busy}
+          invitation={invitationText(report)}
+          suggestions={replay.replaying ? [] : (report?.follow_up_questions ?? [])}
+          onSend={askAnalyst}
+          onUnlock={unlockChat}
+          onShowRun={showRun}
+          onNewAnalysis={newAnalysis}
+          onClose={() => setChatOpen(false)}
+        />
+      )}
     </div>
   );
 }

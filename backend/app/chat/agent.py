@@ -78,6 +78,8 @@ Actions:
 Style: answer like a senior analyst talking to a business stakeholder: short, plain,
 concrete; a few sentences or a short list. Say when a result needs care (data quality
 problems, row limits, hypotheses that are not proven).
+Write plain text, no Markdown: no **bold**, headings or tables; start list items
+with "- ".
 
 Language: write reply, task and new_analysis_brief in the language of the user's last
 message. Keep metric names, view names, column names and SQL exactly as they are.

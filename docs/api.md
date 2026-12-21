@@ -128,7 +128,7 @@ limits) are shown as they are; anything else becomes "... internal error (ref
 |---|---|---|
 | Orchestrator | `OrchestratorOutput` | `AnalysisPlan`: objective, ordered steps (each for `sql_analysis` or `insight`, with `depends_on`), views to read, assumptions. |
 | SQL & Data Analysis | `SqlAnalysisOutput` | `SqlAnalysisResult`: executed queries (SQL after the guard, columns, row count, up to 10 sample rows), computed metrics, data notes. |
-| Insight | `InsightOutput` | `InsightReport`: headline, answer, verified findings (each with evidence), hypotheses (rationale, how to verify, confidence), recommendations, limitations, up to 3 follow-up questions (shown as "Analyse next" in the UI). |
+| Insight | `InsightOutput` | `InsightReport`: headline, answer, verified findings (each with evidence), hypotheses (rationale, how to verify, confidence), recommendations, limitations, up to 3 follow-up questions (shown as "Ask your analyst next" in the UI; they go to the analysis chat). |
 
 Agents never pass raw DataFrames or full result sets: `QueryOutput.from_query_result`
 keeps the row count, the columns and a few sample rows, with database values
