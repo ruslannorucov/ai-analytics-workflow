@@ -8,11 +8,13 @@ import {
   edgeStatus,
   findingCheck,
   initialRunState,
+  isUnanswerable,
   keyMetrics,
   openApproval,
   qualityReport,
   reviewStatus,
   sqlApprovals,
+  UNANSWERABLE,
 } from './runState';
 
 // completed-run.json: the events of a real run (gemini-flash-lite-latest, local
@@ -169,5 +171,15 @@ describe('run state from real events', () => {
     });
     expect(capabilityGaps(state)).toEqual([gap]);
     expect(qualityReport(state)).toEqual(report);
+  });
+});
+
+describe('a question the data cannot answer', () => {
+  const ended = (orchestrator) => ({ status: 'failed', nodes: { orchestrator } });
+  it('is told apart from a failed run', () => {
+    expect(isUnanswerable(ended({ status: 'failed', summary: UNANSWERABLE }))).toBe(true);
+    expect(isUnanswerable(ended({ status: 'failed', summary: 'The agent crashed.' }))).toBe(false);
+    expect(isUnanswerable(ended({ status: 'completed', summary: 'Plan with 2 steps.' }))).toBe(false);
+    expect(isUnanswerable({ status: 'completed', nodes: {} })).toBe(false);
   });
 });

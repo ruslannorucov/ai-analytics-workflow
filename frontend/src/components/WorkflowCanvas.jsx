@@ -5,6 +5,7 @@ import {
   activeNodeId,
   edgeStatus,
   isFinished,
+  isUnanswerable,
   nodeStatus,
   reviewEdgeStatus,
   reviewStatus,
@@ -95,6 +96,7 @@ function NowLine({ state }) {
       completed: 'Analysis complete', needs_review: 'Analysis complete, please check it', failed: 'The run failed',
       rejected: 'The run stopped', cancelled: 'The run was cancelled',
     }[state.status];
+    if (isUnanswerable(state)) title = 'Not possible with this data';
     line = [
       state.result?.total_tokens && `${formatNumber(state.result.total_tokens)} tokens`,
       state.result?.cost_estimate_usd != null && `≈ ${formatCost(state.result.cost_estimate_usd)}`,
@@ -171,7 +173,11 @@ function RunPill({ state, replaying }) {
   return (
     <div className="row-gap">
       {time && <span className="muted small tabular">{time}</span>}
-      <StatusPill status={status} label={status === 'pending' ? 'Queued' : undefined} />
+      {isUnanswerable(state) ? (
+        <StatusPill status="skipped" label="Not possible" />
+      ) : (
+        <StatusPill status={status} label={status === 'pending' ? 'Queued' : undefined} />
+      )}
     </div>
   );
 }

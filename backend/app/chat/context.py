@@ -59,9 +59,12 @@ def evidence(calculations: list[Calculation]) -> tuple[list[Metric], list[QueryO
     return metrics, queries
 
 
-def context_text(analysis: Analysis, calculations: list[Calculation], dataset_name: str) -> str:
-    """The analysis as the agent reads it."""
+def context_text(analysis: Analysis, calculations: list[Calculation], dataset_name: str,
+                 data_notes: list[str] | None = None) -> str:
+    """The analysis as the agent reads it. data_notes: what to know about the data (e.g. masked columns)."""
     parts = [f"Analysis brief: {analysis.brief}", f"Dataset: {dataset_name}"]
+    if data_notes:
+        parts.append("Data notes:\n" + "\n".join(f"- {note}" for note in data_notes))
     if not calculations:
         parts.append("No calculation has finished yet.")
     for calc in calculations:

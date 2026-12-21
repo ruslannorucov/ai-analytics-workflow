@@ -43,6 +43,8 @@ from .context import AgentContext
 from .language import ANSWER_IN_QUESTION_LANGUAGE
 from .state import ApprovalDecision, WorkflowState
 
+# Summary of a plan that says no: the data cannot answer the question (not an error of the run).
+UNANSWERABLE = "The question cannot be answered with the approved data."
 NODE = NodeId.ORCHESTRATOR
 
 
@@ -162,7 +164,7 @@ def _plan(state: WorkflowState, ctx: AgentContext) -> dict:
             gaps = [CapabilityGap(request=_clip(state["question"], 300), kind="data", reason=_clip(reason, 400))]
         return {NODE: OrchestratorOutput(
             status=AgentStatus.FAILED,
-            summary="The question cannot be answered with the approved data.",
+            summary=UNANSWERABLE,
             error=reason,
             next_action=NextAction.STOP,
             capability_gaps=gaps,

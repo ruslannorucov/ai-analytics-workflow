@@ -9,6 +9,7 @@ import {
   markInvitationSeen,
   mergeMessages,
   runLabel,
+  unanswerableRuns,
   unmatchedNumbers,
 } from './chat';
 
@@ -75,5 +76,17 @@ describe('analysis chat', () => {
     expect(runLabel({ id: 'r1', trigger: 'initial', question: 'Why?' }, messages)).toBe('Main analysis');
     expect(runLabel({ id: 'r2', trigger: 'chat', question: 'Late rate in SP' }, messages)).toBe('SP late rate');
     expect(runLabel({ id: 'r3', trigger: 'chat', question: 'y'.repeat(60) }, messages)).toBe(`${'y'.repeat(41)}…`);
+  });
+});
+
+describe('calculations the data cannot answer', () => {
+  it('are found by the result message that answers them', () => {
+    const messages = [
+      { id: 1, kind: 'calculation', run_id: 'r2', details: { task: 'Find Fexri' } },
+      { id: 2, kind: 'answer', run_id: 'r2', details: { result_of: 2, status: 'failed', unanswerable: true } },
+      { id: 3, kind: 'error', run_id: 'r3', details: { result_of: 3, status: 'failed' } },
+    ];
+    expect([...unanswerableRuns(messages)]).toEqual(['r2']);
+    expect(unanswerableRuns([]).size).toBe(0);
   });
 });

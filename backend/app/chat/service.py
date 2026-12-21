@@ -67,7 +67,8 @@ class AnalystChat:
         question = self.repository.add_message(analysis_id, "user", "question", text)
         model = runs[-1].model if runs else self.settings.llm_model
         calculations = load_calculations(self.repository, runs)
-        context = context_text(analysis, calculations, self._dataset_name(analysis.dataset))
+        context = context_text(analysis, calculations, self._dataset_name(analysis.dataset),
+                               self._data_notes(analysis.dataset))
 
         budget = TokenBudget(
             max_tokens_per_run=self.settings.llm_max_tokens_per_run,
@@ -118,6 +119,14 @@ class AnalystChat:
             analysis_id, "assistant", kind, content, run_id=run_id, details=details,
             model=getattr(llm, "model_name", model), tokens=(usage.input_tokens, usage.output_tokens),
         )
+
+    def _data_notes(self, dataset_id: str) -> list[str]:
+        """An uploaded file's notes (which columns hold masked personal data); none for databases."""
+        try:
+            dataset = self.datasets.get(dataset_id)
+        except UnknownDatasetError:
+            return []
+        return list(dataset.instructions) if dataset.kind == "file" else []
 
     def _dataset_name(self, dataset_id: str) -> str:
         try:

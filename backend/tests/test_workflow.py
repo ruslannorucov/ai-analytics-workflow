@@ -283,6 +283,19 @@ def test_chat_calculation_posts_its_result_in_the_chat(make_runner, repository):
     assert last.run_id == rejected.id and "Calculation 3 stopped" in last.content
 
 
+def test_a_calculation_the_data_cannot_answer_is_answered_in_the_chat(make_runner, repository):
+    analysis, first = repository.create_analysis(QUESTION, "test-model")
+    repository.finish_run(first.id, RunStatus.FAILED, error="stopped in test")
+    reason = "Customer names are masked, so one customer cannot be found by name."
+    runner, _ = make_runner({"OrchestratorDecision": [OrchestratorDecision(answerable=False, reason=reason)]})
+    run = repository.create_run("[test] What did Aysel buy?", "test-model", analysis_id=analysis.id, trigger="chat")
+
+    assert runner.start(run.id).status is RunStatus.FAILED  # the run itself did not answer
+    [message] = repository.list_messages(analysis.id)
+    assert (message.kind, message.content) == ("answer", reason)  # an answer in the chat, not an error
+    assert message.details == {"result_of": 2, "status": "failed", "unanswerable": True}
+
+
 def test_runs_from_the_brief_post_nothing_in_the_chat(make_runner, repository):
     runner, _ = make_runner(_answers())
     outcome = runner.submit(QUESTION)
