@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 
+import { calculationSource, runLabel } from '../state/chat';
 import { FINAL_RUN_STATUSES, insightReport, isFinished, openApproval } from '../state/runState';
 import ApprovalCard from './ApprovalCard';
 import { relativeDay } from './format';
@@ -9,8 +10,6 @@ import Report from './Report';
 import SqlDetails from './SqlDetails';
 import WorkflowCanvas from './WorkflowCanvas';
 
-const TRIGGER_NAMES = { initial: 'Brief', chat: 'Chat', refresh: 'Refresh' };
-
 /**
  * The middle of the screen for one analysis, from top to bottom: the brief, the
  * workflow canvas, your reviews (plan and SQL) and the result. Everything below the
@@ -18,6 +17,7 @@ const TRIGGER_NAMES = { initial: 'Brief', chat: 'Chat', refresh: 'Refresh' };
  */
 export default function AnalysisView({
   analysis, runId, onPickRun, state, workflow, stream, replaying, dataset, onReplay, onStopReplay, onFollowUp,
+  messages, onOpenChat,
 }) {
   const open = openApproval(state);
   const finished = isFinished(state);
@@ -35,6 +35,7 @@ export default function AnalysisView({
   }, [finished]);
 
   const runs = analysis?.runs ?? [];
+  const shown = runs.find((run) => run.id === runId);
   return (
     <div className="main-scroll">
       <div className="main-col">
@@ -69,10 +70,19 @@ export default function AnalysisView({
                 onClick={() => onPickRun(run.id)}
                 title={run.question}
               >
-                {run.seq} · {TRIGGER_NAMES[run.trigger] ?? run.trigger}
+                {run.seq} · {runLabel(run, messages)}
               </button>
             ))}
           </div>
+        )}
+
+        {shown?.trigger === 'chat' && (
+          <FromChat
+            run={shown}
+            source={calculationSource(messages, shown.id)}
+            onBack={() => onPickRun(runs[0].id)}
+            onOpenChat={onOpenChat}
+          />
         )}
 
         <WorkflowCanvas key={runId} state={state} workflow={workflow} replaying={replaying} />
@@ -100,6 +110,27 @@ export default function AnalysisView({
         )}
       </div>
     </div>
+  );
+}
+
+/** Above a calculation asked for in the chat: what was asked, and the way back. */
+function FromChat({ run, source, onBack, onOpenChat }) {
+  return (
+    <section className="from-chat" aria-label="Where this calculation comes from">
+      <div className="label">Calculation {run.seq} · from the chat</div>
+      {source?.question && <p className="from-chat-question">“{source.question}”</p>}
+      <p className="muted small">{source?.task ?? run.question}</p>
+      <div className="actions">
+        <button type="button" className="btn btn-small" onClick={onBack}>
+          Back to the main analysis
+        </button>
+        {onOpenChat && (
+          <button type="button" className="btn btn-small" onClick={onOpenChat}>
+            Open the chat
+          </button>
+        )}
+      </div>
+    </section>
   );
 }
 

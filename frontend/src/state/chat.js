@@ -17,6 +17,27 @@ export function mergeMessages(current, incoming) {
   return [...byId.values()].sort((a, b) => a.seq - b.seq);
 }
 
+const LABEL_MAX = 42;
+
+/**
+ * Where a calculation came from: the chat's calculation message for the run and the
+ * user's question just before it. null for the run of the brief (or an unknown run).
+ */
+export function calculationSource(messages, runId) {
+  const index = messages.findIndex((m) => m.kind === 'calculation' && m.run_id === runId);
+  if (index < 0) return null;
+  const calculation = messages[index];
+  const question = messages.slice(0, index).reverse().find((m) => m.role === 'user');
+  return { title: calculation.details?.title || null, task: calculation.details?.task ?? null, question: question?.content ?? null };
+}
+
+/** The name of a run on its chip: the brief's run is the main analysis, a chat calculation says what it calculates. */
+export function runLabel(run, messages) {
+  if (run.trigger === 'initial') return 'Main analysis';
+  const text = calculationSource(messages, run.id)?.title || run.question || 'Calculation';
+  return text.length > LABEL_MAX ? `${text.slice(0, LABEL_MAX - 1).trimEnd()}…` : text;
+}
+
 /** Numbers of an answer that our code found nowhere in the analysis. */
 export const unmatchedNumbers = (message) => message.details?.number_check?.unmatched ?? [];
 

@@ -150,9 +150,13 @@ function AnalystMessage({ message, runs, shownRunId, declined, onDecline, onShow
   const unmatched = message.kind === 'answer' ? unmatchedNumbers(message) : [];
   return (
     <div className={`chat-msg ${message.kind === 'error' ? 'is-error' : ''}`}>
+      {message.details?.result_of != null && <div className="label">Result of calculation {message.details.result_of}</div>}
       <div className="chat-text">{message.content}</div>
       {unmatched.length > 0 && (
         <p className="chat-note">Not found in the results, check before using: {unmatched.join(', ')}</p>
+      )}
+      {message.details?.result_of != null && message.run_id && (
+        <ResultLink message={message} shownRunId={shownRunId} onShowRun={onShowRun} />
       )}
       {message.kind === 'calculation' && (
         <CalculationCard message={message} runs={runs} shownRunId={shownRunId} onShowRun={onShowRun} />
@@ -197,5 +201,14 @@ function CalculationCard({ message, runs, shownRunId, onShowRun }) {
         </button>
       )}
     </div>
+  );
+}
+
+function ResultLink({ message, shownRunId, onShowRun }) {
+  if (message.run_id === shownRunId) return <p className="muted small">The full report is in the middle.</p>;
+  return (
+    <button type="button" className="btn btn-small" onClick={() => onShowRun(message.run_id)}>
+      Show the full report
+    </button>
   );
 }

@@ -15,20 +15,28 @@ export function useAnalysisChat(analysisId) {
   const current = useRef(analysisId);
   const refused = useRef(null); // the question the server refused for want of an access code
 
+  const load = useCallback((id) => {
+    listMessages(id)
+      .then((page) => {
+        if (current.current === id) setMessages((now) => mergeMessages(now, page.items));
+      })
+      .catch((err) => {
+        if (current.current === id) setError(err.message);
+      });
+  }, []);
+
   useEffect(() => {
     current.current = analysisId;
     setMessages([]);
     setPending(null);
     setError(null);
-    if (!analysisId) return;
-    listMessages(analysisId)
-      .then((page) => {
-        if (current.current === analysisId) setMessages((now) => mergeMessages(now, page.items));
-      })
-      .catch((err) => {
-        if (current.current === analysisId) setError(err.message);
-      });
-  }, [analysisId]);
+    if (analysisId) load(analysisId);
+  }, [analysisId, load]);
+
+  /** Read the chat again (e.g. a calculation ended and posted its result). */
+  const reload = useCallback(() => {
+    if (analysisId) load(analysisId);
+  }, [analysisId, load]);
 
   /** Returns the answer message, or null when the question was not accepted. */
   const send = useCallback(
@@ -77,5 +85,5 @@ export function useAnalysisChat(analysisId) {
     [send],
   );
 
-  return { messages, pending, error, needsCode, send, unlock };
+  return { messages, pending, error, needsCode, send, unlock, reload };
 }

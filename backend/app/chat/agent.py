@@ -42,6 +42,14 @@ class ChatDecision(BaseModel):
             "the chat. In the language of the user's message."
         ),
     )
+    title: str | None = Field(
+        default=None,
+        max_length=80,
+        description=(
+            "calculate only: a short name for the calculation (2 to 6 words, e.g. 'Khatai weekly net sales'), "
+            "in the language of the user's message."
+        ),
+    )
     cited: list[str] = Field(
         default_factory=list,
         description="answer only: the metric names or query purposes your numbers come from, exactly as listed.",
@@ -65,8 +73,9 @@ Actions:
 - calculate: answering needs a number that is not in the analysis (another period,
   branch, product, breakdown or comparison on the same subject and data). Write the
   task so it stands alone, e.g. "Compare Khatai branch net sales in October 2026 with
-  September 2026, by week" instead of "and for Khatai?". In reply, say briefly what
-  you will calculate and that they approve the SQL before it runs.
+  September 2026, by week" instead of "and for Khatai?". Give it a short title. In
+  reply, say briefly what you will calculate and that they approve the SQL before
+  it runs; the result comes back in this chat.
 - clarify: the message can be read in more than one way that would change the
   answer, or it is too vague to act on. Ask one short question back.
 - suggest_new_analysis: only when the message is about a different subject that has
