@@ -181,3 +181,15 @@ export const NODE_ICONS = {
   insight: InsightIcon,
 };
 export const nodeIcon = (id) => NODE_ICONS[id] ?? AgentIcon;
+
+/** The analyst: a small round robot (the chat button). */
+export const RobotIcon = (p) => (
+  <Svg {...p}>
+    <path d="M12 2.5v2.5" />
+    <circle cx="12" cy="2.3" r="0.6" fill="currentColor" />
+    <rect x="4.5" y="5" width="15" height="12" rx="6" />
+    <circle cx="9.3" cy="10.6" r="1.3" fill="currentColor" stroke="none" />
+    <circle cx="14.7" cy="10.6" r="1.3" fill="currentColor" stroke="none" />
+    <path d="M10 14.1c1.2.8 2.8.8 4 0M2.5 10v2.5M21.5 10v2.5M8.5 17l-1 3.5M15.5 17l1 3.5" />
+  </Svg>
+);

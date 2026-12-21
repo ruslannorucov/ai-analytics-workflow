@@ -1,0 +1,62 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  DEFAULT_INVITATION,
+  invitationSeen,
+  invitationText,
+  isAnalysisBusy,
+  markInvitationSeen,
+  mergeMessages,
+  unmatchedNumbers,
+} from './chat';
+
+class MemoryStorage {
+  constructor() {
+    this.items = {};
+  }
+  getItem(key) {
+    return this.items[key] ?? null;
+  }
+  setItem(key, value) {
+    this.items[key] = String(value);
+  }
+}
+
+describe('analysis chat', () => {
+  it('uses the agent invitation or a default', () => {
+    expect(invitationText({ chat_invitation: ' Suallarınız var? ' })).toBe('Suallarınız var?');
+    expect(invitationText({ chat_invitation: '' })).toBe(DEFAULT_INVITATION);
+    expect(invitationText(null)).toBe(DEFAULT_INVITATION);
+  });
+
+  it('waits while a run of the analysis works', () => {
+    expect(isAnalysisBusy([{ status: 'completed' }, { status: 'awaiting_approval' }])).toBe(true);
+    expect(isAnalysisBusy([{ status: 'completed' }, { status: 'rejected' }])).toBe(false);
+    expect(isAnalysisBusy([])).toBe(false);
+  });
+
+  it('merges messages by id in seq order', () => {
+    const merged = mergeMessages(
+      [{ id: 1, seq: 1, content: 'a' }, { id: 2, seq: 2, content: 'b' }],
+      [{ id: 4, seq: 4, content: 'd' }, { id: 3, seq: 3, content: 'c' }, { id: 2, seq: 2, content: 'B' }],
+    );
+    expect(merged.map((m) => m.content)).toEqual(['a', 'B', 'c', 'd']);
+  });
+
+  it('reads the numbers the check could not match', () => {
+    expect(unmatchedNumbers({ details: { number_check: { unmatched: ['37'] } } })).toEqual(['37']);
+    expect(unmatchedNumbers({ details: null })).toEqual([]);
+  });
+
+  it('remembers which invitations were shown', () => {
+    const storage = new MemoryStorage();
+    expect(invitationSeen('a1', storage)).toBe(false);
+    markInvitationSeen('a1', storage);
+    markInvitationSeen('a1', storage);
+    expect(invitationSeen('a1', storage)).toBe(true);
+    expect(JSON.parse(storage.getItem('chatInvitationsSeen'))).toEqual(['a1']);
+    storage.setItem('chatInvitationsSeen', 'not json');
+    expect(invitationSeen('a1', storage)).toBe(false);
+    expect(invitationSeen('a1', undefined)).toBe(false);
+  });
+});

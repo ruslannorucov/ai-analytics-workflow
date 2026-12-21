@@ -1,0 +1,201 @@
+import { useEffect, useRef, useState } from 'react';
+
+import { unmatchedNumbers } from '../state/chat';
+import { CloseIcon, RobotIcon, SendIcon } from './icons';
+import StatusPill from './StatusPill';
+
+/**
+ * The chat of the open analysis, on the right (full screen on a phone). The analyst
+ * answers from the results of the analysis; new numbers become a new calculation of
+ * the same analysis, shown in the middle like the first one.
+ */
+export default function ChatPanel({
+  chat, runs, shownRunId, busy, invitation, suggestions, onSend, onUnlock, onShowRun, onNewAnalysis, onClose,
+}) {
+  const [draft, setDraft] = useState('');
+  const [code, setCode] = useState('');
+  const [declined, setDeclined] = useState(() => new Set()); // new analysis suggestions answered "no"
+  const listRef = useRef(null);
+  const inputRef = useRef(null);
+  const { messages, pending, error, needsCode } = chat;
+
+  useEffect(() => {
+    listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' });
+  }, [messages.length, pending]);
+  useEffect(() => {
+    inputRef.current?.focus();
+  }, []);
+
+  const closeOnEscape = (event) => {
+    if (event.key === 'Escape') onClose();
+  };
+
+  const canSend = !busy && !pending && draft.trim().length > 0;
+  const submit = (event) => {
+    event?.preventDefault();
+    if (!canSend) return;
+    onSend(draft.trim());
+    setDraft('');
+  };
+  const ask = (text) => {
+    if (!busy && !pending) onSend(text);
+  };
+
+  return (
+    <aside className="chat" aria-label="Chat with your analyst" onKeyDown={closeOnEscape}>
+      <header className="chat-head">
+        <span className="chat-avatar" aria-hidden="true">
+          <RobotIcon size={20} />
+        </span>
+        <div className="chat-title">
+          <b>Your analyst</b>
+          <span className="muted small">Answers from the results of this analysis</span>
+        </div>
+        <button type="button" className="icon-btn" aria-label="Close chat" onClick={onClose}>
+          <CloseIcon size={18} />
+        </button>
+      </header>
+
+      <div className="chat-list" ref={listRef} aria-live="polite">
+        {messages.length === 0 && !pending && (
+          <div className="chat-empty">
+            <p>{invitation}</p>
+            {suggestions.length > 0 && (
+              <div className="chips">
+                {suggestions.map((text) => (
+                  <button type="button" key={text} className="chip" disabled={busy} onClick={() => ask(text)}>
+                    {text}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+        {messages.map((message) =>
+          message.role === 'user' ? (
+            <div key={message.id} className="bubble-user chat-text">
+              {message.content}
+            </div>
+          ) : (
+            <AnalystMessage
+              key={message.id}
+              message={message}
+              runs={runs}
+              shownRunId={shownRunId}
+              declined={declined.has(message.id)}
+              onDecline={() => setDeclined((now) => new Set(now).add(message.id))}
+              onShowRun={onShowRun}
+              onNewAnalysis={onNewAnalysis}
+            />
+          ),
+        )}
+        {pending && (
+          <>
+            <div className="bubble-user chat-text">{pending}</div>
+            <div className="chat-typing" role="status">
+              <span className="sr-only">The analyst is thinking</span>
+              <i aria-hidden="true" />
+              <i aria-hidden="true" />
+              <i aria-hidden="true" />
+            </div>
+          </>
+        )}
+      </div>
+
+      <form className="chat-form" onSubmit={submit}>
+        {error && (
+          <div className="composer-error" role="alert">
+            {error}
+          </div>
+        )}
+        {needsCode && (
+          <div className="access-code">
+            <label htmlFor="chat-access-code">Access code</label>
+            <input
+              id="chat-access-code"
+              type="password"
+              autoComplete="current-password"
+              value={code}
+              onChange={(event) => setCode(event.target.value)}
+            />
+            <button type="button" className="btn btn-primary" disabled={!code.trim()} onClick={() => onUnlock(code.trim())}>
+              Unlock
+            </button>
+          </div>
+        )}
+        {busy && <p className="muted small chat-hint">The analysis is working. You can ask when it has finished.</p>}
+        <div className="chat-input">
+          <textarea
+            ref={inputRef}
+            rows={2}
+            value={draft}
+            placeholder="Ask about this analysis…"
+            aria-label="Your question"
+            maxLength={2000}
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) submit(event);
+            }}
+          />
+          <button type="submit" className="icon-btn chat-send" aria-label="Send" disabled={!canSend}>
+            <SendIcon size={18} />
+          </button>
+        </div>
+      </form>
+    </aside>
+  );
+}
+
+function AnalystMessage({ message, runs, shownRunId, declined, onDecline, onShowRun, onNewAnalysis }) {
+  const unmatched = message.kind === 'answer' ? unmatchedNumbers(message) : [];
+  return (
+    <div className={`chat-msg ${message.kind === 'error' ? 'is-error' : ''}`}>
+      <div className="chat-text">{message.content}</div>
+      {unmatched.length > 0 && (
+        <p className="chat-note">Not found in the results, check before using: {unmatched.join(', ')}</p>
+      )}
+      {message.kind === 'calculation' && (
+        <CalculationCard message={message} runs={runs} shownRunId={shownRunId} onShowRun={onShowRun} />
+      )}
+      {message.kind === 'new_analysis' && (
+        <div className="chat-card">
+          <div className="label">Suggested new analysis</div>
+          <p className="chat-text">{message.details?.brief}</p>
+          {declined ? (
+            <p className="muted small">You continued here.</p>
+          ) : (
+            <div className="actions">
+              <button type="button" className="btn btn-primary btn-small" onClick={() => onNewAnalysis(message.details?.brief ?? '')}>
+                Start a new analysis
+              </button>
+              <button type="button" className="btn btn-small" onClick={onDecline}>
+                No, continue here
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CalculationCard({ message, runs, shownRunId, onShowRun }) {
+  const run = runs.find((r) => r.id === message.run_id);
+  if (!run) return <div className="chat-card muted small">This calculation was removed.</div>;
+  return (
+    <div className="chat-card">
+      <div className="row-gap">
+        <span className="label">Calculation {run.seq}</span>
+        <StatusPill status={run.status} />
+      </div>
+      <p className="chat-text small">{message.details?.task ?? run.question}</p>
+      {run.id === shownRunId ? (
+        <p className="muted small">Shown in the workflow.</p>
+      ) : (
+        <button type="button" className="btn btn-small" onClick={() => onShowRun(run.id)}>
+          Show this calculation
+        </button>
+      )}
+    </div>
+  );
+}
