@@ -10,44 +10,54 @@ import {
   reviewStatus,
 } from '../state/runState';
 import { orderedNodes } from '../state/workflow';
-import { clock, formatDuration, formatNumber, shortName } from './format';
-import { nodeIcon } from './icons';
+import { clock, formatCost, formatDuration, formatNumber, shortName } from './format';
+import { CloseIcon, nodeIcon } from './icons';
 import StatusPill from './StatusPill';
 import ValueView from './ValueView';
 
-// Layout: agents from top to bottom, a human checkpoint to the right of its agent.
+// Layout: agents from left to right with a human checkpoint below its agent; in a
+// narrow box (a phone) agents from top to bottom with the checkpoint to the right.
+const COLUMN_WIDTH = 330;
+const CHECKPOINT_Y = 175;
 const ROW_HEIGHT = 215;
 const CHECKPOINT_X = 240;
+const NARROW_BOX = 640; // px: below this the graph is drawn top to bottom
+// Every node has this fixed size (.flow-node in styles.css). Giving it to React Flow
+// up front means a node never waits for a measurement to become visible.
+const NODE_SIZE = { width: 150, height: 136 };
 
 /**
- * The Workflow tab: a React Flow graph of the agents plus details of the selected one.
+ * The workflow card in the middle of the analysis screen: a React Flow graph of the
+ * agents, one line on what happens now, and details of a node you click.
  *
  * Structure (nodes, edges, labels) comes from GET /workflow. Every state (colour,
  * ring, badge, moving edge) comes from runState, i.e. from recorded events.
  */
-export default function WorkflowTab({ state, workflow, replaying }) {
+export default function WorkflowCanvas({ state, workflow, replaying }) {
   const [selected, setSelected] = useState(null);
   const flowBox = useRef(null);
-  const active = activeNodeId(state);
-  const shown = selected ?? active ?? lastTouched(state) ?? workflow?.entry_node;
+  const vertical = useNarrow(flowBox);
 
-  const { nodes, edges } = useMemo(() => buildGraph(workflow, state, shown), [workflow, state, shown]);
+  const { nodes, edges } = useMemo(
+    () => buildGraph(workflow, state, selected, vertical),
+    [workflow, state, selected, vertical],
+  );
 
   if (!workflow) return <p className="muted">Loading the workflow…</p>;
 
   return (
-    <div className="stack-lg">
+    <section className="card stack" aria-label="Workflow">
       <div className="row-between">
-        <div className="h3">Agents</div>
+        <div className="h3">Workflow</div>
         <RunPill state={state} replaying={replaying} />
       </div>
 
-      <div className="flow-box" ref={flowBox}>
+      <div className={`flow-box ${vertical ? 'is-vertical' : ''}`} ref={flowBox}>
         <ReactFlow
           nodes={nodes}
           edges={edges}
           nodeTypes={NODE_TYPES}
-          onNodeClick={(_, node) => setSelected(node.id)}
+          onNodeClick={(_, node) => setSelected((current) => (current === node.id ? null : node.id))}
           fitView
           fitViewOptions={{ padding: 0.12 }}
           nodesDraggable={false}
@@ -57,21 +67,71 @@ export default function WorkflowTab({ state, workflow, replaying }) {
           panOnScroll={false}
           preventScrolling={false}
           proOptions={{ hideAttribution: true }}
-          minZoom={0.5}
-          maxZoom={1.5}
+          minZoom={0.2}
+          maxZoom={1.2}
         >
           <Background gap={18} size={1} />
-          <FitViewOnResize boxRef={flowBox} />
+          <FitViewOnResize boxRef={flowBox} layout={vertical} />
         </ReactFlow>
       </div>
 
-      <NodeDetails id={shown} state={state} workflow={workflow} />
-    </div>
+      <NowLine state={state} />
+      {selected ? (
+        <NodeDetails id={selected} state={state} workflow={workflow} onClose={() => setSelected(null)} />
+      ) : (
+        <p className="muted small">Click an agent to see its input, output and activity.</p>
+      )}
+    </section>
   );
 }
 
-/** When the panel gets wider or narrower, the graph is fitted again to use the new space. */
-function FitViewOnResize({ boxRef }) {
+/** One line on what happens now (or how the run ended), from the latest events. */
+function NowLine({ state }) {
+  const active = activeNodeId(state);
+  let title;
+  let line;
+  if (isFinished(state)) {
+    title = {
+      completed: 'Analysis complete', needs_review: 'Analysis complete, please check it', failed: 'The run failed',
+      rejected: 'The run stopped', cancelled: 'The run was cancelled',
+    }[state.status];
+    line = [
+      state.result?.total_tokens && `${formatNumber(state.result.total_tokens)} tokens`,
+      state.result?.cost_estimate_usd != null && `≈ ${formatCost(state.result.cost_estimate_usd)}`,
+    ].filter(Boolean).join(' · ');
+  } else if (active) {
+    title = shortName(active);
+    line = state.nodes[active].status === 'awaiting_approval' ? 'Waiting for your review below' : state.nodes[active].activity || 'Working…';
+  } else if (state.status === 'pending' && !state.startedAt) {
+    title = 'Queued';
+    line = 'Waiting for a free worker';
+  } else {
+    title = 'Working';
+    line = 'Moving to the next step';
+  }
+  return (
+    <p className="now-line" aria-live="polite">
+      <b>{title}</b>
+      {line && <span className="muted"> · {line}</span>}
+    </p>
+  );
+}
+
+/** True while the box is narrower than NARROW_BOX (it is measured, not the window). */
+function useNarrow(boxRef) {
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    const box = boxRef.current;
+    if (!box) return undefined;
+    const observer = new ResizeObserver(([entry]) => setNarrow(entry.contentRect.width < NARROW_BOX));
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [boxRef]);
+  return narrow;
+}
+
+/** When the box gets wider or narrower, or the layout turns, the graph is fitted again to use the space. */
+function FitViewOnResize({ boxRef, layout }) {
   const { fitView } = useReactFlow();
   useEffect(() => {
     const box = boxRef.current;
@@ -87,6 +147,11 @@ function FitViewOnResize({ boxRef }) {
     observer.observe(box);
     return () => observer.disconnect();
   }, [boxRef, fitView]);
+  useEffect(() => {
+    // after the new positions are rendered and the box has its new height
+    const timer = setTimeout(() => fitView({ padding: 0.12 }), 50);
+    return () => clearTimeout(timer);
+  }, [layout, fitView]);
   return null;
 }
 
@@ -113,7 +178,7 @@ function RunPill({ state, replaying }) {
 
 // -- graph ---------------------------------------------------------------------------------------
 
-function buildGraph(workflow, state, selectedId) {
+function buildGraph(workflow, state, selectedId, vertical) {
   if (!workflow) return { nodes: [], edges: [] };
   const nodes = [];
   const edges = [];
@@ -122,7 +187,8 @@ function buildGraph(workflow, state, selectedId) {
     nodes.push({
       id: node.id,
       type: 'step',
-      position: { x: 0, y: row * ROW_HEIGHT },
+      ...NODE_SIZE,
+      position: vertical ? { x: 0, y: row * ROW_HEIGHT } : { x: row * COLUMN_WIDTH, y: 0 },
       selected: node.id === selectedId,
       data: { name: shortName(node.id, node.label), status, line: nodeLine(state, node.id, status), checkpoint: false },
     });
@@ -132,16 +198,19 @@ function buildGraph(workflow, state, selectedId) {
       nodes.push({
         id: cp.id,
         type: 'step',
-        position: { x: CHECKPOINT_X, y: row * ROW_HEIGHT },
+        ...NODE_SIZE,
+        position: vertical ? { x: CHECKPOINT_X, y: row * ROW_HEIGHT } : { x: row * COLUMN_WIDTH, y: CHECKPOINT_Y },
         selected: cp.id === selectedId,
         data: { name: cp.label, status: cpStatus, line: checkpointLine(state, node.id, cpStatus), checkpoint: true },
       });
       const what = node.id === 'orchestrator' ? 'Plan' : 'SQL';
-      edges.push(edge(`${node.id}-${cp.id}`, node.id, cp.id, 'right', 'left', what, reviewEdgeStatus(state, node.id)));
+      const [out, into] = vertical ? ['out-right', 'in-left'] : ['out-bottom', 'in-top'];
+      edges.push(edge(`${node.id}-${cp.id}`, node.id, cp.id, out, into, what, reviewEdgeStatus(state, node.id)));
     }
   });
   for (const e of workflow.edges) {
-    edges.push(edge(e.id, e.source, e.target, 'bottom', 'top', e.label, edgeStatus(state, e)));
+    const [out, into] = vertical ? ['out-bottom', 'in-top'] : ['out-right', 'in-left'];
+    edges.push(edge(e.id, e.source, e.target, out, into, e.label, edgeStatus(state, e)));
   }
   return { nodes, edges };
 }
@@ -179,21 +248,18 @@ function checkpointLine(state, nodeId, status) {
   return nodeId === 'orchestrator' ? 'Waits for the plan' : 'Waits for the SQL';
 }
 
-const lastTouched = (state) => Object.keys(state.nodes).at(-1);
-
 /** One workflow node, n8n style: an icon tile with its status, the name and one line below. */
 function StepNode({ id, data, selected }) {
   const Icon = nodeIcon(id);
   const badge = { completed: '✓', awaiting_approval: '!', needs_review: '!', failed: '×', rejected: '×' }[data.status];
   return (
     <div className={`flow-node s-${data.status} ${selected ? 'is-selected' : ''}`}>
-      {data.checkpoint ? (
-        <Handle type="target" position={Position.Left} id="left" isConnectable={false} />
-      ) : (
+      <Handle type="target" position={Position.Top} id="in-top" isConnectable={false} />
+      <Handle type="target" position={Position.Left} id="in-left" isConnectable={false} />
+      {!data.checkpoint && (
         <>
-          <Handle type="target" position={Position.Top} id="top" isConnectable={false} />
-          <Handle type="source" position={Position.Bottom} id="bottom" isConnectable={false} />
-          <Handle type="source" position={Position.Right} id="right" isConnectable={false} />
+          <Handle type="source" position={Position.Right} id="out-right" isConnectable={false} />
+          <Handle type="source" position={Position.Bottom} id="out-bottom" isConnectable={false} />
         </>
       )}
       <div className="tile">
@@ -217,8 +283,7 @@ const EDGE_COLORS = { idle: 'var(--bd)', flowing: 'var(--run)', done: 'var(--ok)
 
 // -- details of the selected node ---------------------------------------------------------------------
 
-function NodeDetails({ id, state, workflow }) {
-  if (!id) return null;
+function NodeDetails({ id, state, workflow, onClose }) {
   const agent = workflow.nodes.find((n) => n.id === id);
   const checkpointOf = workflow.nodes.find((n) => n.checkpoint?.id === id);
 
@@ -229,6 +294,7 @@ function NodeDetails({ id, state, workflow }) {
         <div className="row-gap wrap">
           <b>{checkpointOf.checkpoint.label}</b>
           <StatusPill status={reviewStatus(state, checkpointOf.id)} />
+          <CloseDetails onClose={onClose} />
         </div>
         <p className="muted">{checkpointOf.checkpoint.description}</p>
         {approvals.length === 0 && <p className="small">Nothing to review yet.</p>}
@@ -259,6 +325,7 @@ function NodeDetails({ id, state, workflow }) {
         <b>{agent?.label ?? id}</b>
         <StatusPill status={status} />
         {node.attempt > 1 && <span className="muted small">attempt {node.attempt}</span>}
+        <CloseDetails onClose={onClose} />
       </div>
       <p className="muted">{agent?.description}</p>
 
@@ -298,5 +365,13 @@ function NodeDetails({ id, state, workflow }) {
       )}
       {status === 'pending' && <p className="small muted">This agent has not started yet.</p>}
     </section>
+  );
+}
+
+function CloseDetails({ onClose }) {
+  return (
+    <button type="button" className="icon-btn details-close" onClick={onClose} aria-label="Close step details">
+      <CloseIcon size={16} />
+    </button>
   );
 }

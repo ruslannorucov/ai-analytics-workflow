@@ -309,7 +309,7 @@ code {
   gap: 10px;
 }
 
-/* -- layout: sidebar | chat | panel ------------------------------------------------------- */
+/* -- layout: sidebar | main (| chat, PR 5) ------------------------------------------------ */
 .app {
   height: 100vh;
   height: 100dvh;
@@ -324,71 +324,11 @@ code {
   border-right: 1px solid var(--bd);
   background: var(--sf);
 }
-.chat {
-  flex: 1 1 0; /* takes the space left over; its content never pushes the panel narrower */
+.main {
+  flex: 1 1 0;
   min-width: 0;
   display: flex;
   flex-direction: column;
-}
-/* --panel-w is set by dragging the panel's left edge (PanelResizer, usePanelWidth.js).
-   In a narrow window the panel gives way first (flex-shrink), down to its minimum. */
-.panel {
-  position: relative;
-  flex: 0 1 var(--panel-w, 460px);
-  min-width: 340px; /* PANEL_MIN_WIDTH */
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  border-left: 1px solid var(--bd);
-  background: var(--sf);
-}
-@media (min-width: 901px) {
-  .chat {
-    min-width: 360px; /* CHAT_MIN_WIDTH */
-  }
-}
-.panel-resizer {
-  position: absolute;
-  inset: 0 auto 0 -5px;
-  width: 10px;
-  z-index: 5;
-  display: grid;
-  place-items: center;
-  cursor: col-resize;
-  touch-action: none;
-}
-.panel-resizer::before {
-  content: '';
-  position: absolute;
-  inset: 0 4px;
-  background: transparent;
-  transition: background 0.15s;
-}
-.panel-resizer-grip {
-  position: relative;
-  width: 4px;
-  height: 36px;
-  border-radius: 4px;
-  background: var(--bd);
-  transition: background 0.15s;
-}
-.panel-resizer:hover::before,
-.panel-resizer:focus-visible::before,
-.is-resizing .panel-resizer::before {
-  background: var(--pr);
-}
-.panel-resizer:hover .panel-resizer-grip,
-.panel-resizer:focus-visible .panel-resizer-grip,
-.is-resizing .panel-resizer-grip {
-  background: var(--pr);
-}
-.panel-resizer:focus-visible {
-  outline: none;
-}
-/* While dragging: the resize cursor everywhere, and no text gets selected. */
-body.is-resizing {
-  cursor: col-resize;
-  user-select: none;
 }
 .only-drawer {
   display: none;
@@ -419,22 +359,6 @@ body.is-resizing {
   }
   .only-drawer {
     display: grid;
-  }
-}
-@media (max-width: 900px) {
-  .panel {
-    position: fixed;
-    inset: 0;
-    width: auto;
-    min-width: 0;
-    z-index: 20;
-    border: 0;
-  }
-  .panel-resizer {
-    display: none; /* the panel is full screen on a phone */
-  }
-  .only-desktop {
-    display: none;
   }
 }
 
@@ -678,8 +602,8 @@ body.is-resizing {
   color: var(--bad);
 }
 
-/* -- chat ------------------------------------------------------------------------------------- */
-.chat-head {
+/* -- main column -------------------------------------------------------------------------------- */
+.main-head {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -688,7 +612,7 @@ body.is-resizing {
   border-bottom: 1px solid var(--bd);
   background: var(--sf);
 }
-.chat-title {
+.main-title {
   flex: 1;
   min-width: 0;
   margin: 0;
@@ -721,35 +645,27 @@ body.is-resizing {
   color: var(--tx);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
 }
-.chat-scroll {
+.main-scroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
 }
-.chat-col {
-  max-width: 760px;
+.main-col {
+  max-width: 980px;
   margin: 0 auto;
   padding: 24px 16px;
   display: flex;
   flex-direction: column;
   gap: 18px;
 }
-.welcome {
-  padding-top: 12vh;
-  align-items: flex-start;
+.new-analysis {
+  max-width: 760px;
+  padding-top: 6vh;
 }
-.welcome h2 {
+.new-analysis h2 {
   margin: 0;
   font-size: 26px;
   line-height: 1.25;
-}
-.welcome-dataset {
-  margin: 0;
-  padding: 10px 14px;
-  border-radius: 12px;
-  background: var(--sf2);
-  font-size: 14px;
-  line-height: 1.5;
 }
 .welcome-icon {
   width: 52px;
@@ -792,30 +708,6 @@ body.is-resizing {
 .avatar.is-bad {
   background: var(--bads);
   color: var(--bad);
-}
-.status-card {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
-  border: 1px solid var(--bd);
-  border-radius: 16px;
-  background: var(--sf);
-}
-.mini-steps {
-  display: flex;
-  gap: 6px;
-}
-.status-text {
-  flex: 1 1 160px;
-  min-width: 0;
-  font-size: 14px;
-}
-.status-text b {
-  font-weight: 600;
 }
 .replay-bar {
   display: flex;
@@ -939,58 +831,6 @@ body.is-resizing {
   gap: 8px;
 }
 
-/* composer */
-.composer {
-  padding: 8px 16px 14px;
-}
-.composer-inner {
-  max-width: 728px;
-  margin: 0 auto;
-  position: relative;
-}
-.composer-box {
-  display: flex;
-  align-items: flex-end;
-  gap: 4px;
-  padding: 6px;
-  border-radius: 18px;
-  background: var(--sf);
-  border: 1px solid var(--bd);
-  box-shadow: var(--shadow);
-}
-.composer-box:focus-within {
-  border-color: var(--pr);
-}
-.composer-box textarea {
-  flex: 1;
-  min-width: 0;
-  min-height: 44px;
-  padding: 11px 6px;
-  border: 0;
-  outline: none;
-  resize: none;
-  background: transparent;
-  font-size: 15.5px;
-}
-.send-btn {
-  background: var(--pr);
-  color: var(--on-pr);
-}
-.send-btn:hover:not(:disabled) {
-  background: var(--pr);
-  color: var(--on-pr);
-  filter: brightness(1.08);
-}
-.send-btn:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-.composer-hint {
-  margin-top: 6px;
-  font-size: 12.5px;
-  color: var(--mu);
-  text-align: center;
-}
 .composer-error {
   margin-bottom: 8px;
   padding: 8px 12px;
@@ -1021,79 +861,6 @@ body.is-resizing {
   color: var(--tx);
   font: inherit;
 }
-.add-menu {
-  position: absolute;
-  bottom: calc(100% + 8px);
-  left: 0;
-  width: 280px;
-  padding: 6px;
-  border-radius: 14px;
-  background: var(--sf);
-  border: 1px solid var(--bd);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16);
-  z-index: 5;
-}
-.add-menu-title {
-  padding: 8px 10px 6px;
-  font-size: 12.5px;
-  color: var(--mu);
-}
-.add-item {
-  width: 100%;
-  min-height: 44px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 10px;
-  background: transparent;
-  color: var(--ic);
-  cursor: not-allowed;
-}
-.add-item span:first-of-type {
-  flex: 1;
-  text-align: left;
-  color: var(--tx);
-  font-size: 14px;
-}
-
-/* -- panel ------------------------------------------------------------------------------------- */
-.panel-head {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 60px;
-  padding: 0 8px 0 20px;
-  border-bottom: 1px solid var(--bd);
-}
-.tabs {
-  flex: 1;
-  display: flex;
-  gap: 20px;
-  align-self: stretch;
-}
-.tab {
-  min-height: 44px;
-  padding: 0 2px;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  color: var(--mu);
-  font-weight: 600;
-  font-size: 14.5px;
-  cursor: pointer;
-}
-.tab.is-on {
-  color: var(--tx);
-  border-bottom-color: var(--pr);
-}
-.panel-body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 20px;
-}
 .empty {
   padding: 40px 12px;
   text-align: center;
@@ -1104,11 +871,14 @@ body.is-resizing {
 
 /* workflow graph (React Flow) */
 .flow-box {
-  height: 480px;
+  height: 340px;
   border-radius: 16px;
   border: 1px solid var(--bd);
   background: var(--bg);
   overflow: hidden;
+}
+.flow-box.is-vertical {
+  height: 520px;
 }
 .flow-box .react-flow {
   --xy-background-color: var(--bg);
@@ -1498,4 +1268,85 @@ body.is-resizing {
     transition: none !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* -- analysis screen ---------------------------------------------------------------------------- */
+.card {
+  padding: 18px;
+  border-radius: 18px;
+  border: 1px solid var(--bd);
+  background: var(--sf);
+}
+.brief {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.brief-text {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+.run-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.chip.is-on {
+  border-color: var(--pr);
+  background: var(--ics);
+}
+.now-line {
+  margin: 0;
+  font-size: 14.5px;
+}
+.now-line b {
+  font-weight: 600;
+}
+.details-close {
+  margin: -8px -6px -8px auto; /* a full-size tap target that does not make the row taller */
+}
+.details .row-gap .pill {
+  align-self: center;
+}
+.result-empty .row-gap {
+  align-items: flex-start;
+}
+
+/* new analysis */
+.dataset-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 10px;
+}
+.dataset-card {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1.5px solid var(--bd);
+  background: var(--sf);
+  color: var(--tx);
+  text-align: left;
+  cursor: pointer;
+}
+.dataset-card:hover {
+  border-color: var(--pr);
+}
+.dataset-card.is-selected {
+  border-color: var(--pr);
+  background: var(--ics);
+}
+.dataset-card-text {
+  display: block;
+  margin-top: 2px;
+  line-height: 1.4;
+}
+.brief-field {
+  min-height: 140px;
+  font-size: 15.5px;
+  line-height: 1.5;
+  resize: vertical;
 }

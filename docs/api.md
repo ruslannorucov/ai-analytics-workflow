@@ -124,7 +124,7 @@ limits) are shown as they are; anything else becomes "... internal error (ref
 |---|---|---|
 | Orchestrator | `OrchestratorOutput` | `AnalysisPlan`: objective, ordered steps (each for `sql_analysis` or `insight`, with `depends_on`), views to read, assumptions. |
 | SQL & Data Analysis | `SqlAnalysisOutput` | `SqlAnalysisResult`: executed queries (SQL after the guard, columns, row count, up to 10 sample rows), computed metrics, data notes. |
-| Insight | `InsightOutput` | `InsightReport`: headline, answer, verified findings (each with evidence), hypotheses (rationale, how to verify, confidence), recommendations, limitations, up to 3 follow-up questions (shown as "Ask next" in the UI). |
+| Insight | `InsightOutput` | `InsightReport`: headline, answer, verified findings (each with evidence), hypotheses (rationale, how to verify, confidence), recommendations, limitations, up to 3 follow-up questions (shown as "Analyse next" in the UI). |
 
 Agents never pass raw DataFrames or full result sets: `QueryOutput.from_query_result`
 keeps the row count, the columns and a few sample rows, with database values
@@ -194,7 +194,7 @@ still working answers `409`. With `DEMO_ACCESS_CODE` set it needs the
 
 `GET /runs/{id}/report.pdf` returns the Insight Agent's report as a file
 (`Content-Disposition: attachment`, named `analytics-report-<date>-<run>.pdf`).
-It has the same sections as the Report tab (headline, question, key numbers,
+It has the same sections as the report on screen (headline, question, key numbers,
 answer, verified findings, hypotheses, recommendations, limitations), then an
 appendix "How this answer was made" with the plan, every SQL query that ran with
 a few sample rows, and all computed metrics.
