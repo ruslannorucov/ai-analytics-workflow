@@ -35,6 +35,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.types import Command
 
 from app.agents import ApprovalDecision, WorkflowState
+from app.chat.results import post_calculation_result
 from app.config import Settings
 from app.datasets import DatasetCatalog, DatasetError
 from app.history import Run, RunRepository, RunStep
@@ -229,6 +230,11 @@ class WorkflowRunner:
         with self._lock:
             self._paused.pop(ctx.run_id, None)
         final = insight.model_dump(mode="json") if insight and insight.payload else None
+        # A calculation asked for in the chat answers there too, before run_completed tells the
+        # browser to read the chat again.
+        run = self.repository.get_run(ctx.run_id)
+        if run is not None:
+            post_calculation_result(self.repository, run, status, insight, error)
         ctx.recorder.run_finished(status, final_result=final, error=error)
         self._forget(ctx.run_id)
         return RunOutcome(ctx.run_id, status, result=insight, error=error)

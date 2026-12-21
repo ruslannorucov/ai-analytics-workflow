@@ -5,7 +5,8 @@
                  -> agent.decide (one LLM call, counted in the daily token budget)
                  -> answer / clarify:   recorded with the number check of its numbers
                     calculate:          a new run of the analysis (trigger "chat") is
-                                        recorded and started; its SQL waits for approval
+                                        recorded and started; its SQL waits for approval;
+                                        when it ends its result is posted here (results.py)
                     suggest_new_analysis: recorded with the suggested brief
 
 While a run of the analysis is still working the chat waits (AnalysisBusyError):
@@ -104,8 +105,9 @@ class AnalystChat:
         """A new run of the same analysis; it plans without asking and waits for the SQL approval."""
         task = decision.task.strip()
         run = self.repository.create_run(task, model, analysis_id=analysis_id, trigger="chat")
+        title = (decision.title or "").strip() or None
         message = self._record(analysis_id, "calculation", decision.reply, llm, model, run_id=run.id,
-                               details={"task": task})
+                               details={"task": task, "title": title})
         self.start_run(run.id)
         return message
 

@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  calculationSource,
   DEFAULT_INVITATION,
   invitationSeen,
   invitationText,
   isAnalysisBusy,
   markInvitationSeen,
   mergeMessages,
+  runLabel,
   unmatchedNumbers,
 } from './chat';
 
@@ -58,5 +60,20 @@ describe('analysis chat', () => {
     storage.setItem('chatInvitationsSeen', 'not json');
     expect(invitationSeen('a1', storage)).toBe(false);
     expect(invitationSeen('a1', undefined)).toBe(false);
+  });
+
+  it('names calculations by what they calculate', () => {
+    const messages = [
+      { id: 1, seq: 1, role: 'user', kind: 'question', content: 'And for SP?' },
+      { id: 2, seq: 2, role: 'assistant', kind: 'calculation', run_id: 'r2', details: { task: 'Late rate in SP', title: 'SP late rate' } },
+      { id: 3, seq: 3, role: 'user', kind: 'question', content: 'By week?' },
+      { id: 4, seq: 4, role: 'assistant', kind: 'calculation', run_id: 'r3', details: { task: 'x'.repeat(60), title: null } },
+    ];
+    expect(calculationSource(messages, 'r2')).toEqual({ title: 'SP late rate', task: 'Late rate in SP', question: 'And for SP?' });
+    expect(calculationSource(messages, 'r3').question).toBe('By week?');
+    expect(calculationSource(messages, 'r1')).toBeNull();
+    expect(runLabel({ id: 'r1', trigger: 'initial', question: 'Why?' }, messages)).toBe('Main analysis');
+    expect(runLabel({ id: 'r2', trigger: 'chat', question: 'Late rate in SP' }, messages)).toBe('SP late rate');
+    expect(runLabel({ id: 'r3', trigger: 'chat', question: 'y'.repeat(60) }, messages)).toBe(`${'y'.repeat(41)}…`);
   });
 });

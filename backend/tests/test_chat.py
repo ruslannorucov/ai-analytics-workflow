@@ -93,14 +93,15 @@ def test_the_chat_so_far_goes_into_the_prompt(chat, repository):
 def test_calculate_starts_a_chat_run_of_the_same_analysis(chat, repository):
     analysis, first = finished_analysis(repository)
     task = "Monthly late delivery rate in SP for 2018, compared with 2017."
-    c = chat(ChatDecision(action="calculate", reply="I will calculate it; approve the SQL first.", task=task))
+    c = chat(ChatDecision(action="calculate", reply="I will calculate it; approve the SQL first.", task=task,
+                          title=" SP late rate "))
     _, answer = c.reply(analysis.id, "and for SP?")
 
     runs = repository.list_analysis_runs(analysis.id)
     assert [r.id for r in runs][0] == first.id and len(runs) == 2
     run = runs[1]
     assert (run.seq, run.trigger, run.question, run.status) == (2, "chat", task, RunStatus.PENDING)
-    assert (answer.kind, answer.run_id, answer.details) == ("calculation", run.id, {"task": task})
+    assert (answer.kind, answer.run_id, answer.details) == ("calculation", run.id, {"task": task, "title": "SP late rate"})
     assert c.started == [run.id]
 
     # While that calculation works, the chat waits.
@@ -113,7 +114,7 @@ def test_calculate_without_a_task_uses_the_users_words(chat, repository):
     analysis, _ = finished_analysis(repository)
     c = chat(ChatDecision(action="calculate", reply="Calculating."))
     _, answer = c.reply(analysis.id, "Late rate by state for 2018")
-    assert answer.details == {"task": "Late rate by state for 2018"}
+    assert answer.details == {"task": "Late rate by state for 2018", "title": None}
     repository.finish_run(answer.run_id, RunStatus.FAILED, error="stopped in test")
 
 

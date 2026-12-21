@@ -7,7 +7,7 @@ screen. Built with React and React Flow; it talks only to the FastAPI backend.
 ```
 +--------------+---------------------------------------------+------------------+
 | Sidebar      | Analysis (middle, scrolls)                  | Chat (opens with |
-| New analysis | brief, calculation chips (1 Brief, 2 Chat)  | the robot button)|
+| New analysis | brief, calculation chips, "from chat" bar   | the robot button)|
 | analyses     | workflow canvas: agents left to right,      | your analyst:    |
 |  (replay)    |   reviews below them; click = step details  | answers, asks    |
 | data sources | your reviews: plan card, SQL card, decisions| back, starts a   |
@@ -96,9 +96,14 @@ the right and hides while the chat is open.
 |---|---|
 | `answer` | The text; numbers our check found nowhere in the results are listed under it |
 | `clarification` | The analyst's question back |
-| `calculation` | A card with the calculation's number, status and task. The new run becomes the shown run (the middle follows it; its SQL waits for approval there); "Show this calculation" brings it back later. On a phone the chat steps aside |
+| `calculation` | A card with the calculation's number, status and task; when it ends, its result (the report's headline and answer) follows as a new message with "Show the full report". The new run becomes the shown run (the middle follows it; its SQL waits for approval there); "Show this calculation" brings it back later. On a phone the chat steps aside |
 | `new_analysis` | A card with the suggested brief: "Start a new analysis" opens the new analysis screen with it filled in, "No, continue here" keeps the chat going |
 | `error` | The reason (e.g. the daily token limit), in red |
+
+Above the canvas, each calculation has a chip named after what it calculates
+("1 · Main analysis", "2 · SP monthly late rate": the title the chat agent gave it,
+or its task). A calculation from the chat shows where it came from above its
+workflow: your question, its task, "Back to the main analysis" and "Open the chat".
 
 While a run of the analysis works, the input waits ("The analysis is working");
 the server answers 409 then too. The "Ask your analyst next" buttons under the

@@ -253,6 +253,35 @@ def test_chat_runs_skip_plan_approval(make_runner, repository):
     assert outcome.approval_request["kind"] == "sql_approval"  # the chat question goes straight to the SQL
 
 
+def test_chat_calculation_posts_its_result_in_the_chat(make_runner, repository):
+    analysis, first = repository.create_analysis(QUESTION, "test-model")
+    repository.finish_run(first.id, RunStatus.FAILED, error="stopped in test")
+    runner, _ = make_runner({"OrchestratorDecision": [PLAN, PLAN], "SqlProposal": [SQL, SQL], "InsightReport": [REPORT]})
+
+    run = repository.create_run("[test] Only the last month?", "test-model", analysis_id=analysis.id, trigger="chat")
+    outcome = runner.start(run.id)
+    outcome = runner.resume(run.id, ApprovalDecision(approved=True))
+    assert outcome.status is RunStatus.COMPLETED
+    [message] = repository.list_messages(analysis.id)
+    assert (message.role, message.kind, message.run_id) == ("assistant", "answer", run.id)
+    assert message.content == f"{REPORT.headline}\n\n{REPORT.answer}"
+    assert message.details == {"result_of": 2, "status": "completed"}
+
+    rejected = repository.create_run("[test] And the year before?", "test-model", analysis_id=analysis.id,
+                                     trigger="chat")
+    runner.start(rejected.id)
+    runner.resume(rejected.id, ApprovalDecision(approved=False))
+    last = repository.list_messages(analysis.id)[-1]
+    assert last.run_id == rejected.id and "Calculation 3 stopped" in last.content
+
+
+def test_runs_from_the_brief_post_nothing_in_the_chat(make_runner, repository):
+    runner, _ = make_runner(_answers())
+    outcome = runner.submit(QUESTION)
+    runner.resume(outcome.run_id, ApprovalDecision(approved=True))
+    assert repository.list_messages(repository.get_run(outcome.run_id).analysis_id) == []
+
+
 def test_relationship_check_of_the_plan_is_the_only_correlation(make_runner, repository):
     plan = OrchestratorDecision(
         answerable=True,

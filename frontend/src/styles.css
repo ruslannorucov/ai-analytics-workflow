@@ -1609,3 +1609,29 @@ code {
     height: 54px;
   }
 }
+
+/* -- a calculation from the chat, above its workflow -------------------------------------- */
+.from-chat {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--bd);
+  border-left: 4px solid var(--pr);
+  background: var(--sf);
+}
+.from-chat .label {
+  margin: 0;
+}
+.from-chat-question {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+.from-chat .muted {
+  margin: 0;
+}
+.chat-msg .label {
+  margin: 0;
+}

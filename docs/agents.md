@@ -199,7 +199,11 @@ message -> recorded (question)
   September 2026" instead of "and for Khatai?"; the standalone question rewriting
   of conversational BI tools). The task becomes run 2, 3, ... of the analysis with
   `trigger: chat`. It skips the plan approval (the user asked for it in the chat)
-  but its SQL waits for approval as usual.
+  but its SQL waits for approval as usual. The agent also gives it a short title (the
+  chip above the canvas). When the run ends, its result is posted in the chat
+  (`app/chat/results.py`, called by the runner): the Insight Agent's headline and
+  answer, linked to the run, so no extra LLM call is needed; a rejected or failed
+  calculation says so there too.
 - **A different subject is a new analysis, if the user wants.** Only for questions
   that have nothing to do with the analysis; the user can say no and go on.
 - **One thing at a time.** While a run of the analysis works, `POST` answers 409.
@@ -215,6 +219,7 @@ message -> recorded (question)
 | `app/chat/agent.py` | `ChatDecision`, the prompt, `decide()` |
 | `app/chat/context.py` | The analysis as text for the agent; metrics and queries for the number check |
 | `app/chat/service.py` | `AnalystChat.reply()`: record, decide, carry out the action |
+| `app/chat/results.py` | The result of a finished chat calculation, posted in the chat |
 
 ## Events (stored in `app.run_events`)
 

@@ -120,6 +120,14 @@ export default function App() {
     }
   }, [liveFinish, runId, analysisId, report]);
 
+  // When a calculation from the chat ends, its result is in the chat: read it again.
+  const { reload: reloadChat } = chat;
+  const wasBusy = useRef(false);
+  useEffect(() => {
+    if (wasBusy.current && !busy) reloadChat();
+    wasBusy.current = busy;
+  }, [busy, reloadChat]);
+
   const openChat = useCallback(() => {
     setChatOpen(true);
     setInvite(null);
@@ -316,6 +324,8 @@ export default function App() {
             onReplay={replay.start}
             onStopReplay={replay.stop}
             onFollowUp={askAnalyst}
+            messages={chat.messages}
+            onOpenChat={chatOpen ? null : openChat}
           />
         )}
         {analysisId && !chatOpen && (
