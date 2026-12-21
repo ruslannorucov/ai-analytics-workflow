@@ -208,6 +208,9 @@ code {
 .tone-text-wait {
   color: var(--wait);
 }
+.tone-text-bad {
+  color: var(--bad);
+}
 
 /* -- buttons ---------------------------------------------------------------------------- */
 .btn {
@@ -533,8 +536,16 @@ code {
 .source-state.is-bad i {
   background: var(--bad);
 }
-.source.is-soon {
+.source-upload {
+  position: relative;
+  border-radius: 10px;
+  padding: 6px 8px;
+  margin: 0 -8px;
   color: var(--mu);
+}
+.source-upload:hover {
+  background: var(--sf2);
+  color: var(--tx);
 }
 .source-list {
   display: flex;
@@ -1343,6 +1354,75 @@ code {
   display: block;
   margin-top: 2px;
   line-height: 1.4;
+}
+.dataset-card.is-upload {
+  border-style: dashed;
+  position: relative;
+}
+.dataset-card.is-upload.is-busy {
+  cursor: progress;
+  opacity: 0.8;
+}
+/* the real file input covers the card: a click opens the file dialog, focus shows on the card */
+.file-input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.file-input:disabled {
+  cursor: progress;
+}
+.dataset-card.is-upload:focus-within,
+.source-upload:focus-within {
+  outline: 2px solid var(--pr);
+  outline-offset: 1px;
+}
+.file-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--bd);
+  border-radius: 14px;
+  background: var(--sf);
+}
+.file-sheets {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.file-sheets li {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.file-sheet-name {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.35;
+  min-width: 0;
+}
+.file-privacy {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--mu);
+}
+.file-privacy svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+}
+.file-privacy.is-masked {
+  color: var(--tx);
+}
+.file-privacy.is-masked svg {
+  color: var(--ok);
 }
 .brief-field {
   min-height: 140px;

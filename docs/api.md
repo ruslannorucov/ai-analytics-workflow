@@ -47,7 +47,7 @@ from the code, where every endpoint can be tried from the browser.
 |---|---|---|
 | `GET /health` | Checks every dataset (`dataset_<id>`: a real guarded query as `analytics_reader` in its schema) and the run history (a read of `app.runs` as `app_writer`). | 200 ok, 503 degraded |
 | `GET /datasets` | The datasets a question can be asked about, with sample questions, and the default. From the templates only. See [datasets.md](datasets.md). | 200 |
-| `GET /workflow` | The workflow graph: nodes (agents), edges (what travels between them), entry node, and human checkpoints inside a node (the plan review and the SQL review). No states. | 200 |
+| `GET /workflow` | The workflow graph: nodes (agents), edges (what travels between them), entry node, start nodes, human checkpoints inside a node (the plan review and the SQL review) and `only_for` (the Excel Agent runs only for uploaded files). No states. | 200 |
 | `POST /analyses` | Starts an analysis (M1): records it with its first run and starts the run in the background. Body: `{"brief": "...", "model": null, "dataset": null}`; the brief is a question or a few sentences of requirements. Returns the analysis with `run` (status `pending`) and a `Location` header. The run first shows its plan for approval. | 201, 422 invalid input, 503 database down |
 | `GET /analyses?limit=20&offset=0` | Most recently active analyses first, each with `run_count` and the `status` of its latest run. | 200 |
 | `GET /analyses/{id}` | One analysis with all its runs (`runs`, oldest first). | 200, 404 |

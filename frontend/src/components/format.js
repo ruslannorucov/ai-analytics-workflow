@@ -16,6 +16,7 @@ export const statusInfo = (status) => STATUS[status] ?? { label: status, tone: '
 
 // Short names for the chat and the workflow nodes (the backend labels are longer).
 export const SHORT_NAMES = {
+  excel: 'Excel Agent',
   orchestrator: 'Orchestrator',
   sql_analysis: 'SQL Agent',
   plan_review: 'Plan review',

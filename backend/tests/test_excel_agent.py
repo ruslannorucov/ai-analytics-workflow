@@ -82,6 +82,7 @@ def test_a_named_csv_upload(client):
     response = upload(client, filename="orders.csv", content=b"order;amount\n1;10,5\n2;20\n", name="  Orders  ")
     assert response.status_code == 201
     assert response.json()["name"] == "Orders" and response.json()["profile"]["masked"] == []
+    assert client.delete(f"/uploads/{response.json()['id']}", headers=CODE).status_code == 204
 
 
 @pytest.mark.parametrize("filename, content, status, detail", [
@@ -110,14 +111,30 @@ def catalog(repository, datasets):
     catalog.close()
 
 
-def stored_upload(repository, name="Sales 2026"):
+@pytest.fixture
+def stored_upload(repository):
+    """Store an upload as POST /uploads does; it is removed from the list after the test."""
+    created = []
+
+    def store(name="Sales 2026"):
+        upload = _store(repository, name)
+        created.append(upload.id)
+        return upload
+
+    yield store
+    for upload_id in created:
+        if repository.get_upload(upload_id):
+            repository.hide_upload(upload_id)
+
+
+def _store(repository, name):
     prepared = prepare_upload("Sales 2026.xlsx", xlsx(Sales=SALES, Branches=BRANCHES))
     upload_id = f"file_{os.urandom(6).hex()}"
     return repository.create_upload(upload_id, name, "Sales 2026.xlsx", 1000, prepared.profile, prepared.data)
 
 
-def test_an_upload_is_a_dataset_read_with_duckdb(catalog, repository):
-    stored = stored_upload(repository)
+def test_an_upload_is_a_dataset_read_with_duckdb(catalog, repository, stored_upload):
+    stored = stored_upload()
     template = catalog.get(stored.id)
     assert template.kind == "file" and template.name == "Sales 2026"
     source = catalog.data_source(stored.id)
@@ -164,8 +181,8 @@ REPORT = InsightReport(
 )
 
 
-def test_a_run_on_an_uploaded_file_starts_with_the_excel_agent(catalog, db_settings, repository):
-    stored = stored_upload(repository)
+def test_a_run_on_an_uploaded_file_starts_with_the_excel_agent(catalog, db_settings, repository, stored_upload):
+    stored = stored_upload()
     llm = FakeLlm({"OrchestratorDecision": [PLAN], "SqlProposal": [SQL], "InsightReport": [REPORT]})
     runner = WorkflowRunner(db_settings, catalog, repository, llm_factory=lambda model, budget, observer: llm)
 

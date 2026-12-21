@@ -1,15 +1,19 @@
 import { useState } from 'react';
 
-import { DatabaseIcon, SparkIcon } from './icons';
+import { UPLOAD_ACCEPT } from '../state/uploads';
+import FilePreview from './FilePreview';
+import { DatabaseIcon, SheetIcon, SparkIcon, UploadIcon } from './icons';
 import { Notice } from './Notice';
 
 /**
  * The new analysis screen: the brief (a question, or a few sentences of requirements),
- * the dataset it is about and sample briefs. Start sends POST /analyses; the plan
- * then comes back for approval before any data is read.
+ * the dataset it is about (a database, or an Excel/CSV file uploaded here) and sample
+ * briefs. Start sends POST /analyses; the plan then comes back for approval before any
+ * data is read.
  */
 export default function NewAnalysis({
   value, onChange, onSubmit, sending, error, needsCode, onUnlock, datasets, dataset, onPickDataset, loadError,
+  uploading, uploadError, onUpload, onRemoveUpload,
 }) {
   const [code, setCode] = useState('');
 
@@ -46,7 +50,7 @@ export default function NewAnalysis({
                 onClick={() => onPickDataset(item.id)}
               >
                 <span className="mini-tile" aria-hidden="true">
-                  <DatabaseIcon size={14} />
+                  {item.kind === 'file' ? <SheetIcon size={14} /> : <DatabaseIcon size={14} />}
                 </span>
                 <span>
                   <b>{item.name}</b>
@@ -54,7 +58,34 @@ export default function NewAnalysis({
                 </span>
               </button>
             ))}
+            <div className={`dataset-card is-upload ${uploading ? 'is-busy' : ''}`}>
+              <span className="mini-tile is-muted" aria-hidden="true">
+                <UploadIcon size={14} />
+              </span>
+              <span>
+                <b>{uploading ? 'Uploading…' : 'Upload Excel / CSV'}</b>
+                <span className="small muted dataset-card-text">
+                  {uploading
+                    ? `Reading ${uploading}, masking personal data, storing its sheets`
+                    : '.xlsx or .csv, up to 10 MB. Personal data is masked before it is stored.'}
+                </span>
+              </span>
+              <input
+                type="file"
+                className="file-input"
+                accept={UPLOAD_ACCEPT}
+                aria-label="Upload an Excel or CSV file"
+                disabled={Boolean(uploading)}
+                onChange={(event) => {
+                  const [file] = event.target.files;
+                  event.target.value = ''; // the same file can be chosen again after an error
+                  if (file) onUpload(file);
+                }}
+              />
+            </div>
           </div>
+          {uploadError && <Notice tone="bad">{uploadError}</Notice>}
+          {dataset?.kind === 'file' && <FilePreview key={dataset.id} dataset={dataset} onRemove={onRemoveUpload} />}
         </div>
 
         <div className="stack">

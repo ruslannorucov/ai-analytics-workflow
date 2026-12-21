@@ -1,17 +1,21 @@
 import { useState } from 'react';
 
-import { relativeDay, statusInfo } from './format';
-import { CheckIcon, CloseIcon, DatabaseIcon, LogoIcon, PlusIcon, TrashIcon } from './icons';
+import { UPLOAD_ACCEPT } from '../state/uploads';
+import { isFileDataset } from '../state/workflow';
+import { formatNumber, relativeDay, statusInfo } from './format';
+import { CheckIcon, CloseIcon, DatabaseIcon, LogoIcon, PlusIcon, SheetIcon, TrashIcon, UploadIcon } from './icons';
 import StatusPill from './StatusPill';
 
 const WORKING = new Set(['pending', 'running', 'awaiting_approval']);
 
 /**
  * Left column: new analysis, the analyses (each opens with its runs and can be replayed)
- * and the data sources. Picking a data source chooses the dataset of the next analysis.
+ * and the data sources (databases and uploaded files). Picking a data source chooses the
+ * dataset of the next analysis.
  */
 export default function Sidebar({
   analyses, activeId, health, datasets, dataset, onPickDataset, open, onClose, onSelect, onNew, onDelete,
+  uploading, onUpload,
 }) {
   const [confirmId, setConfirmId] = useState(null); // the analysis whose "Delete?" question is open
   const [deleting, setDeleting] = useState(false);
@@ -43,6 +47,7 @@ export default function Sidebar({
     groups.at(-1).items.push(analysis);
   }
   const datasetName = Object.fromEntries(datasets.map((d) => [d.id, d.name]));
+  const nameOf = (id) => datasetName[id] ?? (isFileDataset(id) ? 'Removed file' : id);
 
   return (
     <aside className={`side ${open ? 'is-open' : ''}`} aria-label="Analyses">
@@ -79,7 +84,7 @@ export default function Sidebar({
                   <span className="hist-q">{item.title}</span>
                   <span className="hist-meta">
                     <StatusPill status={item.status} label={historyLabel(item.status)} />
-                    {datasets.length > 1 && <span className="hist-ds">{datasetName[item.dataset] ?? item.dataset}</span>}
+                    {datasets.length > 1 && <span className="hist-ds">{nameOf(item.dataset)}</span>}
                   </span>
                 </button>
                 {confirmId === item.id ? (
@@ -139,25 +144,41 @@ export default function Sidebar({
                 title={item.description}
               >
                 <span className="mini-tile" aria-hidden="true">
-                  <DatabaseIcon size={14} />
+                  {item.kind === 'file' ? <SheetIcon size={14} /> : <DatabaseIcon size={14} />}
                 </span>
                 <span className="source-name">
                   {item.name}
-                  <SourceState check={health?.checks?.[`dataset_${item.id}`]} checked={Boolean(health)} />
+                  {item.kind === 'file' ? (
+                    <FileState profile={item.profile} />
+                  ) : (
+                    <SourceState check={health?.checks?.[`dataset_${item.id}`]} checked={Boolean(health)} />
+                  )}
                 </span>
                 {selected && <CheckIcon size={16} className="source-check" aria-hidden="true" />}
               </button>
             );
           })}
         </div>
-        <div className="source is-soon">
+        <div className="source source-upload">
           <span className="mini-tile is-muted" aria-hidden="true">
-            <PlusIcon size={14} />
+            <UploadIcon size={14} />
           </span>
           <span className="source-name">
-            Excel / CSV file
-            <span className="source-state">Coming soon</span>
+            {uploading ? 'Uploading…' : 'Upload Excel / CSV'}
+            <span className="source-state">{uploading ?? '.xlsx or .csv, up to 10 MB'}</span>
           </span>
+          <input
+            type="file"
+            className="file-input"
+            accept={UPLOAD_ACCEPT}
+            aria-label="Upload an Excel or CSV file"
+            disabled={Boolean(uploading)}
+            onChange={(event) => {
+              const [file] = event.target.files;
+              event.target.value = '';
+              if (file) onUpload(file);
+            }}
+          />
         </div>
       </div>
     </aside>
@@ -168,6 +189,11 @@ function historyLabel(status) {
   if (status === 'awaiting_approval') return 'Needs you';
   if (status === 'running' || status === 'pending') return 'Working';
   return statusInfo(status).label;
+}
+
+function FileState({ profile }) {
+  const rows = (profile?.tables ?? []).reduce((sum, t) => sum + t.rows, 0);
+  return <span className="source-state">Uploaded file · {formatNumber(rows)} rows</span>;
 }
 
 function SourceState({ check, checked }) {

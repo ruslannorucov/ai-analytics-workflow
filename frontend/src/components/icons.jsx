@@ -164,6 +164,27 @@ export const FileIcon = (p) => (
   </Svg>
 );
 
+export const UploadIcon = (p) => (
+  <Svg {...p}>
+    <path d="M12 15V4M7.5 8.5L12 4l4.5 4.5" />
+    <path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" />
+  </Svg>
+);
+export const LockIcon = (p) => (
+  <Svg {...p}>
+    <rect x="5" y="11" width="14" height="10" rx="2" />
+    <path d="M8 11V7.5a4 4 0 0 1 8 0V11" />
+  </Svg>
+);
+/** The Excel Agent: a sheet with a spark. */
+export const ExcelIcon = (p) => (
+  <Svg {...p}>
+    <rect x="3.5" y="3" width="13" height="18" rx="2" />
+    <path d="M3.5 9h13M3.5 15h13M9 3v18" />
+    <path d="M20 4.5v4M18 6.5h4" />
+  </Svg>
+);
+
 export const QualityIcon = (p) => (
   <Svg {...p}>
     <circle cx="10.5" cy="10.5" r="6.5" />
@@ -173,6 +194,7 @@ export const QualityIcon = (p) => (
 
 /** Icon of a workflow node, by node id. New agents fall back to a generic icon. */
 export const NODE_ICONS = {
+  excel: ExcelIcon,
   orchestrator: OrchestratorIcon,
   sql_analysis: SqlIcon,
   plan_review: ReviewIcon,
