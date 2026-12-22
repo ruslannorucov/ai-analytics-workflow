@@ -51,7 +51,8 @@ from their recorded events; the two lower pictures show one run at an earlier mo
 - **Dashboards built from results.** "Add to dashboard" puts a chart or key number of a
   finished analysis on a dashboard, next to results from other data sources. "Add chart" on
   the dashboard finds results of all analyses or starts a new one, "Edit" changes how
-  they look. Code places the cards. The chat of a dashboard answers from its charts and the
+  they look. Code places the cards. Every day each card is calculated again for the newest
+  data and gets a short insight. The chat of a dashboard answers from its charts and the
   analyses behind them, and offers a new analysis when a question needs one. See
   [docs/dashboards.md](docs/dashboards.md).
 

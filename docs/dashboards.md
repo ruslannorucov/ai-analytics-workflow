@@ -5,8 +5,8 @@ chart and number on it is the result of an analysis they ran, and one dashboard 
 analyses of different data sources.
 
 Built in five steps. **Done: create a dashboard and add results to it (1), add from the
-dashboard and edit it (2), its chat (3).** Next: the daily refresh with a short insight per
-chart (4), a whole dashboard from a written brief (5).
+dashboard and edit it (2), its chat (3), the daily refresh with a short insight per card (4).**
+Next: filters, and a whole dashboard from a written brief (5).
 
 ```
 finished analysis: "Add to dashboard" under a chart, + beside a key number
@@ -32,12 +32,17 @@ finished analysis: "Add to dashboard" under a chart, + beside a key number
 | `app/dashboards/chat.py` | The chat: answers, offers a new analysis, starts it after a yes. |
 | `app/dashboards/context.py` | What the chat knows: the cards and the results of the analyses behind them. |
 | `app/dashboards/agent.py` | Its one LLM call: the prompt and `DashboardDecision`. |
+| `app/dashboards/period.py` | Finds the dates in a stored SQL and moves them. Pure functions. |
+| `app/dashboards/cards.py` | One card with all its layers, and what is due. |
+| `app/dashboards/refresh.py` | The daily refresh: new numbers, then the insights. |
+| `app/dashboards/insights.py` | The one LLM call that writes the insights, and the check of their numbers. |
+| `scripts/refresh_dashboards.py` | The same for all dashboards, for the daily job. |
 
 ## A card is a copy
 
 A card keeps the chart (or number), the SQL that ran and the rows it draws. So
 
-- a dashboard opens without a query and shows the same numbers until step 4 refreshes them;
+- a dashboard opens without a query and shows the same numbers until the next refresh;
 - editing the chart in the report later does not change the dashboard, and the reverse;
 - deleting the analysis leaves the card, which then says "Analysis deleted".
 
@@ -70,16 +75,65 @@ when the page is read:
 
 ```
 content   the result as it was added          never changes (app_writer may not update it)
-edit      {chart, title, brief}, or NULL      what a person set
+result    the newest refresh, or NULL         see "The daily refresh"
+edit      {chart, title, brief, period}, or NULL   what a person set
 ```
 
-So an edited card is still known as the same result (it cannot be added twice), and step 4 can
-refresh the numbers without losing the edit. An edited chart goes through the same check as a
+So an edited card is still known as the same result (it cannot be added twice), and a refresh
+changes the numbers without losing the edit. An edited chart goes through the same check as a
 chart edit in a report: it must be drawable from the rows of its card. The analysis and its
 report never change.
 
-`brief` says what the insight of the card should look at. It is only stored for now: step 4
-writes the insights.
+`brief` says what the insight of the card should look at. A new brief gets a new insight.
+
+## The daily refresh
+
+```
+GitHub Actions, every night          somebody opens the page and the numbers are older than 12 hours
+        \                                /
+         refresh   SQL only, no AI: each card's approved SQL, its dates moved, through the
+            |      Data Source Layer (SQL guard, read-only role, limits)
+         insights  one LLM call for all cards whose numbers or brief changed
+```
+
+**Two callers.** `.github/workflows/daily-refresh.yml` first loads yesterday's sales into the
+restaurant demo, then refreshes every dashboard. GitHub starts scheduled jobs late, sometimes by
+hours, so the page also asks: it shows the stored numbers at once and replaces them when the new
+ones are there. A claim in the database (`dashboards.refresh_started_at`, `insights_at`) lets only
+one of two callers work, so ten open pages still cost one refresh and one LLM call.
+
+**Moving the period.** The SQL of "sales of the last 3 months" holds fixed dates. `period.py`
+parses it (sqlglot), finds the dates that limit a date column and moves all of them by the same
+step, so that the period ends at the newest data. The step follows what the SQL groups by:
+
+| The SQL groups by | The period moves |
+|---|---|
+| day, or nothing | day by day: 1–30 Nov becomes 22 Nov – 21 Dec when the data reaches 21 December |
+| week, month, quarter, year | by whole units, once the next one is complete: June–November stays until December is over |
+
+**Which cards move.** The system decides when a card is added, and a person can change it there
+or in "Edit" (`period`: `rolling` or `fixed`):
+
+- the period ends where the data of the analysis ended, or the SQL has no end: *Keep up to date*;
+- it ends earlier, like "why did sales fall in October": *Keep as it is*;
+- the SQL names a period in a label or compares `EXTRACT(year ...)` with a number: it cannot move
+  without becoming wrong, so it stays, and the form says why. The same for uploaded files, which
+  do not change.
+
+**Insights.** The model gets the rows and figures computed by code (change against the period
+before, average, highest, lowest). Code checks every number it writes; a text with a number that
+is not in the data is not shown. An insight belongs to exactly the numbers it was written about:
+when they change, it disappears until the next one is there. When nothing changed, there is no LLM
+call. A chart title that states a finding ("Sabail sells the most") is replaced by a neutral one,
+since it may be wrong tomorrow; a title that a person wrote stays.
+
+**When something fails.** A card that cannot be refreshed keeps its numbers with their period and
+says why ("Not updated: ..."); the others go on. The next try is after an hour. When the LLM is
+busy or out of quota, the numbers are new and the insights follow at a later opening.
+
+**Limits.** The daily job reads all dashboards one after another. The insights count toward
+`LLM_DAILY_TOKEN_LIMIT` (`app.dashboard_insight_calls`). A visitor without the access code can
+cause a refresh that is due anyway, but not force one.
 
 ## The data source belongs to the card
 
@@ -156,5 +210,8 @@ but are not shown.
   can be added, refusals, the endpoints.
 - `tests/test_dashboard_chat.py`: the chat with a fake LLM: sources, number check, what it reads,
   no analysis without a yes, the data source of an offer, the endpoints.
+- `tests/test_dashboard_period.py`: which dates are found, how they move, what must stay.
+- `tests/test_dashboard_refresh.py`: the refresh with a fake LLM: moved numbers, edits that stay, one
+  failing card, insights and their number check, claims, the endpoints.
 - `frontend/src/state/dashboard.test.js`: what the browser sends, groups, long lists, the draft
   of the Edit mode, the search of "Add chart".

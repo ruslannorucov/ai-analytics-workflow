@@ -207,6 +207,12 @@ def describe_coverage(first: dt.date | None, last: dt.date | None) -> str | None
     return text
 
 
+def coverage_end(text: str) -> dt.date | None:
+    """The latest day of a describe_coverage() sentence (the runs keep it in their activity log)."""
+    found = re.search(r"latest day with data is (\d{4}-\d{2}-\d{2})", text)
+    return dt.date.fromisoformat(found.group(1)) if found else None
+
+
 def _as_date(value: dt.date) -> dt.date:
     return value.date() if isinstance(value, dt.datetime) else value
 

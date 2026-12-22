@@ -86,7 +86,10 @@ def _cards_text(basis: ChatBasis, cards: list[DashboardCardView], result_of: dic
             unit = f" {card.metric.unit}" if card.metric.unit else ""
             lines = [f"### {ref}: key number \"{title}\" = {card.metric.value}{unit}"]
             basis.metrics.append(card.metric.model_copy(update={"name": ref}))
-        lines.append(f"Data source: {card.dataset_name}; calculated {card.data_at.date().isoformat()}")
+        covers = f"; covers {card.period.start or 'all data'} to {card.period.end}" if card.period.end else ""
+        lines.append(f"Data source: {card.dataset_name}; calculated {card.data_at.date().isoformat()}{covers}")
+        if card.insight:
+            lines.append(f"Note under it, about these numbers: {card.insight}")
         behind = result_of.get(str(card.run_id))
         if card.analysis_title is None:
             lines.append("Its analysis was deleted: only this card is left of it.")
@@ -96,7 +99,7 @@ def _cards_text(basis: ChatBasis, cards: list[DashboardCardView], result_of: dic
             lines.append(f"SQL: {card.query.sql}")
         if card.chart and card.query:
             rows = card.query.rows_for_charts
-            lines += _rows_text(card.query, rows, card.chart.y, room)
+            lines += rows_text(card.query, rows, card.chart.y, room)
             basis.queries.append(card.query.model_copy(update={"purpose": ref, "sample_rows": rows, "chart_rows": []}))
         basis.written += f"\n{title}\n{card.chart.caption or '' if card.chart else ''}"
         basis.sources[ref] = {
@@ -108,7 +111,7 @@ def _cards_text(basis: ChatBasis, cards: list[DashboardCardView], result_of: dic
     return texts
 
 
-def _rows_text(query: QueryOutput, rows: list[dict], values: list[str], room: int) -> list[str]:
+def rows_text(query: QueryOutput, rows: list[dict], values: list[str], room: int) -> list[str]:
     """The rows as a small table; of a long one its first and last rows, and the extremes of its values."""
     head = " | ".join(query.columns)
     lines = [" | ".join(str(row.get(column)) for column in query.columns) for row in rows]

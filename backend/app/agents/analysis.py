@@ -70,7 +70,7 @@ def _profile(prefix: str, frame: pd.DataFrame) -> tuple[list[Metric], list[str]]
         return [], [f"{prefix}: no numeric columns to measure; see the sample rows."]
 
     if len(frame) == 1:
-        return [_metric(prefix, c, frame[c].iloc[0], "value of the single result row") for c in numeric], notes
+        return [_metric(prefix, c, frame[c].iloc[0], c.replace("_", " ").strip().capitalize()) for c in numeric], notes
 
     time_column = _time_column(frame, numeric)
     labels = [c for c in frame.columns if c not in numeric and c != time_column and not _ID_NAME.search(str(c))]

@@ -15,6 +15,7 @@ backend/app/
     dashboards.py    GET, POST /dashboards, GET, PATCH, DELETE /dashboards/{id},
                      POST /dashboards/{id}/cards, DELETE /dashboards/{id}/cards/{card_id},
                      GET /dashboards/{id}/results,
+                     POST /dashboards/period, /dashboards/{id}/refresh, /dashboards/{id}/insights,
                      GET and POST /dashboards/{id}/messages (its chat) (M1)
     workflow.py      GET /workflow
     analyses.py      POST /analyses, GET /analyses, GET /analyses/{id}, DELETE /analyses/{id} (M1),
@@ -60,6 +61,9 @@ from the code, where every endpoint can be tried from the browser.
 | `GET /dashboards/{id}/results?analysis_id=` | What can be added: per finished run its analysis, data source, day, `charts` and key `numbers`, each with `added` (already on this dashboard). Without rows. The newest 200 runs; `more` says that there are older ones. `analysis_id`: only the runs of this analysis. | 200, 404 |
 | `DELETE /dashboards/{id}` | Hides it from the list. The analyses stay. Needs the access code. | 204, 401, 404 |
 | `POST /dashboards/{id}/cards` | Copies a result of a finished run: `{"run_id": "...", "chart": {...}}` or `{"run_id": "...", "metric": "q1_net_sales"}`. Needs the access code. | 201, 401, 404, 409 already there, full or not finished, 422 |
+| `POST /dashboards/period` | How the period of a result would move, before it is added. Body: like a new card. | 200, 404, 409, 422 |
+| `POST /dashboards/{id}/refresh?force=` | New numbers for the cards that are due, without AI. Returns the dashboard. `force=true` (all rolling cards now) needs the access code. | 200, 401, 404 |
+| `POST /dashboards/{id}/insights?force=` | One LLM call for the cards whose numbers or brief changed. Returns `dashboard`, and `error` when it did not work. `force=true` needs the access code. | 200, 401, 404 |
 | `DELETE /dashboards/{id}/cards/{card_id}` | Takes a card off. Needs the access code. | 204, 401, 404 |
 | `GET /dashboards/{id}/messages` | The chat of the dashboard, oldest first (`items`, the same shape as the chat of an analysis). | 200, 404 |
 | `POST /dashboards/{id}/messages` | Asks about the dashboard (one LLM call). Body: `{"text": "...", "edit_of": null}`. Returns the question and the answer, whose `kind` is `answer`, `clarification`, `offer` (`details.title`, `brief`, `dataset`, `dataset_name`: nothing has started), `new_analysis` (you said yes: `details.analysis_id`) or `error`. `details.sources` lists the cards and analyses it rests on. Needs the access code. | 201, 401, 404, 409 empty dashboard or not the newest question, 422 |
@@ -186,7 +190,7 @@ append_event at every step (numbered 1, 2, 3, ... per run, for replay)
 - An analysis (`app.analyses`, M1) is what the user asked for; its runs are the
   calculations made for it, numbered by `seq` (1 = from the brief). `trigger`
   says why a run started: `initial`, `chat` (a question in the analysis chat that
-  needs new numbers, PR 5) or `refresh` (dashboards, later). A run created without
+  needs new numbers, PR 5) or `refresh` (not used: a dashboard refresh is no run). A run created without
   an analysis gets one of its own.
 - The chat of an analysis (`app.analysis_messages`, PR 5) is numbered by `seq`
   per analysis; the analysis row is locked while a message is added, so two
@@ -223,6 +227,8 @@ python -m pytest
 | `test_cancel.py` | yes | Stopping a run while queued, paused, in an LLM call and in SQL (PostgreSQL and DuckDB); running it again |
 | `test_continue.py` | yes | Continuing from the failed step: which steps are kept, approvals, chat calculations, restarts, clean-up of old checkpoints |
 | `test_dashboards.py` | most | Dashboards: placement, copying a chart or number, mixed data sources, edits, what can be added, refusals, the endpoints (M1) |
+| `test_dashboard_period.py` | no | Moving the dates of a stored SQL (M1) |
+| `test_dashboard_refresh.py` | yes | The daily refresh and its insights with a fake LLM (M1) |
 | `test_dashboard_chat.py` | yes | The chat of a dashboard with a fake LLM: its sources and number check, what it reads, no analysis without a yes, the data source of an offer, the endpoints (M1) |
 | `test_checkpoints.py` | yes | Paused runs in PostgreSQL continue after a restart; migration 006 matches the library (M0) |
 

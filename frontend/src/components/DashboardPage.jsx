@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { editDashboard, getDashboard } from '../api/client';
+import { editDashboard, getDashboard, refreshDashboard, writeInsights } from '../api/client';
 import { sourceLine } from '../state/charts';
-import { cardGroups, changeCard, draftCard, draftChanges, draftProblem, newDraft, summary } from '../state/dashboard';
+import { cardGroups, changeCard, draftCard, draftChanges, draftProblem, newDraft, periodText, summary } from '../state/dashboard';
 import { useDashboardChat } from '../state/useDashboardChat';
 import AddChartDialog from './AddChart';
 import ChartEditor from './ChartEditor';
@@ -10,16 +10,21 @@ import ChartView from './ChartView';
 import ChatLauncher from './ChatLauncher';
 import ChatPanel from './ChatPanel';
 import DataTable from './DataTable';
-import { formatDay, formatMetric, humanize, NEEDS_CODE } from './format';
+import { formatDay, formatMetric, formatMoment, humanize, localTimes, NEEDS_CODE } from './format';
 import Header from './Header';
-import { ChartIcon, EditIcon, PlusIcon, TrashIcon } from './icons';
+import { AlertIcon, ChartIcon, EditIcon, PlusIcon, RefreshIcon, SparkIcon, TrashIcon } from './icons';
 import { Notice } from './Notice';
+import PeriodChoice from './PeriodChoice';
 
 /**
  * An open dashboard: its cards, "Add chart" and "Edit". The server says where each card goes:
  * key numbers on top, time series over the full width, other charts two in a row. A card is
  * a stored result, so the page opens without a query; it names its data source and leads to
  * the analysis behind it (onAnalysis(analysisId, runId)).
+ *
+ * A daily job refreshes the numbers and writes a short insight per card. When it has not run
+ * yet, the page shows the stored numbers at once and asks for both itself (refresh_due,
+ * insights_due); the button beside "Updated" does it at any time.
  *
  * Edit works on a draft: the cards show it at once, Save stores all of it, Cancel nothing.
  * Moving cards is not a part of it. The analyses never change.
@@ -28,6 +33,8 @@ import { Notice } from './Notice';
  * analysis starts only after a yes, and then opens on its own page.
  */
 const SUGGESTIONS = ['What stands out on this dashboard?', 'What changed the most, and when?', 'Which numbers need attention?'];
+const WAIT_MS = 3000; // another page refreshes this dashboard: look again after this time ...
+const WAITS = 10; // ... at most this often
 const MARK_MS = 2500; // how long a card stays marked after "show it on the dashboard"
 
 export default function DashboardPage({ id, title, theme, onTheme, onMenu, onAnalysis, onNewAnalysis, onChanged }) {
@@ -41,29 +48,71 @@ export default function DashboardPage({ id, title, theme, onTheme, onMenu, onAna
   const [saveError, setSaveError] = useState(null);
   const [chatOpen, setChatOpen] = useState(false);
   const [marked, setMarked] = useState(null); // the card a source of an answer points at
+  const [updating, setUpdating] = useState(null); // 'numbers' | 'insights' while they are refreshed
+  const [updateError, setUpdateError] = useState(null);
   const chat = useDashboardChat(id);
+  const here = useRef(true); // false: the user left this page
+  const newest = useRef(0); // the newest update: an older one that is still on its way stops
+
+  // New numbers first, then the insights about them. force: the button, also when nothing is due.
+  const bringUpToDate = useCallback(
+    async (loaded, force = false) => {
+      const turn = ++newest.current;
+      const active = () => here.current && turn === newest.current;
+      let shown = loaded;
+      setUpdateError(null);
+      try {
+        for (let tries = 0; (shown.refresh_due || (force && tries === 0)) && tries < WAITS; tries += 1) {
+          setUpdating('numbers');
+          if (tries > 0) await new Promise((done) => { setTimeout(done, WAIT_MS); });
+          if (!active()) return;
+          shown = await refreshDashboard(id, force);
+          if (!active()) return;
+          setView(shown);
+        }
+        if (shown.insights_due || force) {
+          setUpdating('insights');
+          const { dashboard, error: problem } = await writeInsights(id, force);
+          if (!active()) return;
+          setView(dashboard);
+          if (problem) setUpdateError(`No new insights: ${problem}`);
+        }
+      } catch (err) {
+        if (active()) setUpdateError(err.status === 401 ? NEEDS_CODE : `The update did not work: ${err.message}`);
+      } finally {
+        if (active()) setUpdating(null);
+      }
+    },
+    [id],
+  );
 
   useEffect(() => {
     let current = true;
     setError(null);
     getDashboard(id)
-      .then((loaded) => current && setView(loaded))
+      .then((loaded) => {
+        if (!current) return;
+        setView(loaded);
+        bringUpToDate(loaded);
+      })
       .catch((err) => current && setError(err));
     return () => {
       current = false;
     };
-  }, [id, attempt]);
+  }, [id, attempt, bringUpToDate]);
 
   const change = useCallback(
     async (changes) => {
       try {
-        setView(await editDashboard(id, changes));
+        const saved = await editDashboard(id, changes);
+        setView(saved);
+        bringUpToDate(saved); // a card that is kept up to date from now on
       } catch (err) {
         throw err.status === 401 ? new Error(NEEDS_CODE) : err;
       }
       onChanged();
     },
-    [id, onChanged],
+    [id, onChanged, bringUpToDate],
   );
   const rename = useCallback((name) => change({ title: name }), [change]);
 
@@ -97,7 +146,6 @@ export default function DashboardPage({ id, title, theme, onTheme, onMenu, onAna
   };
 
   // An analysis that has started opens at once, whether by the button or by a "yes" in the chat.
-  const here = useRef(true);
   useEffect(() => {
     here.current = true;
     return () => {
@@ -142,15 +190,27 @@ export default function DashboardPage({ id, title, theme, onTheme, onMenu, onAna
             {view?.cards.length === 0 && !draft && <Empty onAdd={() => setAdding(true)} />}
             {view?.cards.length > 0 && !draft && (
               <div className="dash-bar">
-                <span className="muted small">{summary(view.cards)}</span>
+                <span className="dash-state muted small">
+                  <span>{summary(view.cards)}</span>
+                  <span role="status">
+                    {updating === 'numbers' && 'Updating the numbers…'}
+                    {updating === 'insights' && 'Writing the insights…'}
+                    {!updating && view.refreshed_at && `Updated ${formatMoment(view.refreshed_at)}`}
+                  </span>
+                  <button type="button" className="icon-btn icon-btn-small" title="Update now" aria-label="Update now"
+                    disabled={Boolean(updating)} onClick={() => bringUpToDate(view, true)}>
+                    <RefreshIcon size={15} className={updating ? 'is-turning' : undefined} />
+                  </button>
+                </span>
                 <span className="actions">
                   <button type="button" className="btn btn-small" onClick={() => setAdding(true)}>
                     <PlusIcon size={15} /> Add chart
                   </button>
-                  <button type="button" className="btn btn-small" onClick={() => edit(newDraft(view))}>
+                  <button type="button" className="btn btn-small" disabled={Boolean(updating)} onClick={() => edit(newDraft(view))}>
                     <EditIcon size={15} /> Edit
                   </button>
                 </span>
+                {updateError && <p className="error-text small" role="alert">{localTimes(updateError)}</p>}
               </div>
             )}
             {draft && (
@@ -251,6 +311,7 @@ function NumberCard({ card, marked, edit, onAnalysis }) {
         {formatMetric(metric)}
         {metric.unit && metric.unit !== '%' && <span className="dash-unit"> {metric.unit}</span>}
       </div>
+      <Insight text={card.insight} />
       {edit?.open && (
         <div className="chart-editor">
           <div className="editor-grid">
@@ -260,6 +321,7 @@ function NumberCard({ card, marked, edit, onAnalysis }) {
             </label>
             <Brief card={card} onChange={edit.onChange} />
           </div>
+          <PeriodChoice period={card.period} name={`period-${card.id}`} onChange={(period) => edit.onChange({ period })} />
         </div>
       )}
       <Origin card={card} onAnalysis={edit ? null : onAnalysis} />
@@ -278,6 +340,7 @@ function ChartCard({ card, marked, edit, onAnalysis }) {
         <div>
           <h3>{chart.title}</h3>
           {chart.caption && <p className="muted small">{chart.caption}</p>}
+          <Insight text={card.insight} />
         </div>
         {edit && <CardTools name={chart.title} edit={edit} />}
       </div>
@@ -287,6 +350,7 @@ function ChartCard({ card, marked, edit, onAnalysis }) {
           <div className="editor-grid">
             <Brief card={card} onChange={edit.onChange} />
           </div>
+          <PeriodChoice period={card.period} name={`period-${card.id}`} onChange={(period) => edit.onChange({ period })} />
         </ChartEditor>
       )}
       <Origin card={card} onAnalysis={edit ? null : onAnalysis}>
@@ -315,14 +379,25 @@ function CardTools({ name, edit }) {
   );
 }
 
-/** What the insight of a card should look at; the daily refresh (step 4) writes the insights. */
+/** The short text about the newest numbers of a card. */
+function Insight({ text }) {
+  if (!text) return null;
+  return (
+    <p className="dash-insight small">
+      <SparkIcon size={15} />
+      <span>{text}</span>
+    </p>
+  );
+}
+
+/** What the insight of a card should look at. */
 function Brief({ card, onChange }) {
   return (
     <label>
       <span className="label">Brief for its insight</span>
       <input value={card.brief} maxLength={300} placeholder="e.g. Compare the weekends"
         onChange={(event) => onChange({ brief: event.target.value })} />
-      <span className="muted small">Saved for the daily insights, which are not available yet.</span>
+      <span className="muted small">Its next daily insight looks at this.</span>
     </label>
   );
 }
@@ -339,13 +414,20 @@ function RemovedCard({ name, size = 'number', onKeep }) {
   );
 }
 
-/** Where a card comes from: its data source, the day of its numbers, its analysis (onAnalysis null: no link). */
+/** Where a card comes from: its data source, the days it covers, its analysis (onAnalysis null: no link). */
 function Origin({ card, onAnalysis, children }) {
+  const { period } = card;
+  const kept = period.mode === 'rolling' ? 'Kept up to date' : 'Stays as it is';
   return (
     <div className="dash-origin small">
-      <span className="muted" title="Data source, and when the numbers were calculated">
-        {card.dataset_name} · {formatDay(card.data_at)}
+      <span className="muted" title={`${kept}. Calculated ${formatMoment(card.data_at)}.`}>
+        {card.dataset_name} · {periodText(period) || formatDay(card.data_at)}
       </span>
+      {card.refresh_error && (
+        <span className="dash-stale" title={card.refresh_error}>
+          <AlertIcon size={14} /> Not updated: {card.refresh_error}
+        </span>
+      )}
       <span className="dash-links">
         {children}
         {card.analysis_title === null && <span className="muted">Analysis deleted</span>}

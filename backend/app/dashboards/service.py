@@ -6,40 +6,47 @@
     view(id)                                 the cards, placed by layout.py
     results(id)                              the charts and numbers "Add chart" offers
     edit(id, title=..., cards=[...])         a save of the Edit mode: everything, or nothing
+    period_of(run_id, chart=spec)            the days a result covers, and whether they can move
 
 A card is a copy: the chart or number, the SQL that ran and the rows it draws are read from
 the recorded results of the run (app.run_steps) and stored with the card. So a dashboard
 opens without a query and without an AI call, and a later edit of the report, or deleting
 the analysis, does not change it. Code checks that a chart can be drawn from the stored
 rows: the browser says which result to add, never what its numbers are. An edit on the
-dashboard is kept beside the copy (CardEdit) and goes through the same check.
+dashboard is kept beside the copy (CardEdit) and goes through the same check. So are the
+newer numbers of the daily refresh (refresh.py); cards.py puts the three together.
 
 Every card names its own data source, so one dashboard can mix several.
 """
 
+import datetime as dt
 import logging
 import re
 from collections.abc import Sequence
+from typing import Any
 from uuid import UUID
 
 from app.datasets import DatasetCatalog
-from app.history import DashboardCard, DashboardNotFoundError, RunNotFoundError, RunRepository
+from app.history import DashboardCard, DashboardNotFoundError, Run, RunNotFoundError, RunRepository
 from app.models.agent_outputs import ChartSpec, Metric, QueryOutput, SqlAnalysisResult
 from app.models.enums import RunStatus
 from app.reports import ReportNotAvailableError, build_report_content, check_chart
 
+from .cards import FRESH_FOR, Card, Rolling, describe_period, read_cards, read_rolling
 from .layout import arrange
 from .models import (
     AvailableResults,
     CardChange,
     CardContent,
     CardEdit,
+    CardPeriod,
     CardSize,
     ChartResult,
     DashboardCardView,
     DashboardSummary,
     DashboardView,
     NumberResult,
+    PeriodMode,
     RunResults,
 )
 
@@ -68,22 +75,26 @@ class DashboardService:
 
     def view(self, dashboard_id: UUID) -> DashboardView:
         dashboard = self._repository.get_dashboard(dashboard_id)
-        cards = self._repository.list_dashboard_cards(dashboard_id)
-        edits = [_edit_of(card) for card in cards]
-        contents = [edit.apply(CardContent.model_validate(card.content)) for card, edit in zip(cards, edits)]
-        names = {dataset: self._datasets.name_of(dataset) for dataset in {card.dataset for card in cards}}
+        cards = self._cards(dashboard_id)
+        names = {dataset: self._datasets.name_of(dataset) for dataset in {card.row.dataset for card in cards}}
+        now = dt.datetime.now(dt.UTC)
+        asked = dashboard.insights_at
         return DashboardView(
             id=dashboard.id, title=dashboard.title, created_at=dashboard.created_at, updated_at=dashboard.updated_at,
-            cards=[_show(cards[i], contents[i], edits[i].brief, size, names[cards[i].dataset]) for i, size in arrange(contents)],
+            refreshed_at=max((card.result.tried_at for card in cards if card.result), default=None),
+            refresh_due=any(card.refresh_due(now) for card in cards),
+            insights_due=(asked is None or now - asked >= FRESH_FOR) and any(card.insight_due for card in cards),
+            cards=[_show(cards[i], size, names[cards[i].row.dataset])
+                   for i, size in arrange([card.shown for card in cards])],
         )
 
     def create(self, title: str, run_id: UUID | None = None, *, chart: ChartSpec | None = None,
-               metric: str | None = None) -> DashboardView:
+               metric: str | None = None, period: PeriodMode | None = None) -> DashboardView:
         """A new dashboard. With a run: together with its first card, or not at all."""
         with self._repository.together():
             dashboard = self._repository.create_dashboard(title)
             if run_id is not None:
-                self.add_card(dashboard.id, run_id, chart=chart, metric=metric)
+                self.add_card(dashboard.id, run_id, chart=chart, metric=metric, period=period)
         logger.info("Dashboard %s created", dashboard.id)
         return self.view(dashboard.id)
 
@@ -96,14 +107,13 @@ class DashboardService:
         with self._repository.together():
             if title is not None:
                 self._repository.rename_dashboard(dashboard_id, title)
-            stored = {card.id: card for card in self._repository.list_dashboard_cards(dashboard_id)} if cards else {}
+            stored = {card.id: card for card in self._cards(dashboard_id)} if cards else {}
             for change in cards:
                 card = stored.get(change.id)
                 if card is None:
                     raise DashboardNotFoundError("A card you changed is not on this dashboard any more.")
-                edit = _changed(card, change)
                 self._repository.edit_dashboard_card(
-                    dashboard_id, card.id, edit.model_dump(mode="json") if edit != CardEdit() else None)
+                    dashboard_id, card.id, _stored(_changed(card, change)))
             for card_id in remove:
                 self._repository.remove_dashboard_card(dashboard_id, card_id)
         logger.info("Dashboard %s edited: %d cards changed, %d removed", dashboard_id, len(cards), len(remove))
@@ -145,11 +155,35 @@ class DashboardService:
         self._repository.hide_dashboard(dashboard_id)
 
     def add_card(self, dashboard_id: UUID, run_id: UUID, *, chart: ChartSpec | None = None,
-                 metric: str | None = None) -> DashboardCard:
+                 metric: str | None = None, period: PeriodMode | None = None) -> DashboardCard:
         """Copy a chart, or a key number by its name, from a finished run.
 
+        period: a person's choice to keep it up to date or as it is; None: code decides.
         Raises also CardNotPossibleError and DashboardCardExistsError.
         """
+        run, content, rolling = self._result(run_id, chart, metric)
+        if period == "rolling" and rolling.why_not:
+            raise CardNotPossibleError(f"This cannot be kept up to date. {rolling.why_not}")
+        edit = CardEdit(period=period if period != rolling.default else None)
+        card = self._repository.add_dashboard_card(
+            dashboard_id, run, "chart" if chart else "number", content.model_dump(mode="json"), max_cards=MAX_CARDS,
+            edit=_stored(edit))
+        logger.info("Dashboard %s: %s card added from run %s (dataset %s)", dashboard_id, card.kind, run_id, run.dataset)
+        return card
+
+    def period_of(self, run_id: UUID, *, chart: ChartSpec | None = None, metric: str | None = None) -> CardPeriod:
+        """What add_card() would do with the period of this result. Raises what add_card() raises."""
+        run, content, rolling = self._result(run_id, chart, metric)
+        return describe_period(rolling, "fixed" if rolling.why_not else rolling.default, rolling.data_end)
+
+    def remove_card(self, dashboard_id: UUID, card_id: UUID) -> None:
+        self._repository.remove_dashboard_card(dashboard_id, card_id)
+
+    def _cards(self, dashboard_id: UUID) -> list[Card]:
+        return read_cards(self._repository.list_dashboard_cards(dashboard_id), self._repository, self._datasets)
+
+    def _result(self, run_id: UUID, chart: ChartSpec | None, metric: str | None) -> tuple[Run, CardContent, Rolling]:
+        """The named result of a finished run, checked, and whether it can be kept up to date."""
         run = self._repository.get_run(run_id)
         if run is None:
             raise RunNotFoundError(f"Run {run_id} not found.")
@@ -157,43 +191,50 @@ class DashboardService:
         if run.status not in (RunStatus.COMPLETED, RunStatus.NEEDS_REVIEW) or report.analysis is None:
             raise CardNotPossibleError("Only the results of a finished analysis can be added.")
         content = _chart_content(chart, report.analysis) if chart else _number_content(metric or "", report.analysis)
-        card = self._repository.add_dashboard_card(
-            dashboard_id, run, "chart" if chart else "number", content.model_dump(mode="json"), max_cards=MAX_CARDS)
-        logger.info("Dashboard %s: %s card added from run %s (dataset %s)", dashboard_id, card.kind, run_id, run.dataset)
-        return card
-
-    def remove_card(self, dashboard_id: UUID, card_id: UUID) -> None:
-        self._repository.remove_dashboard_card(dashboard_id, card_id)
+        origin = self._repository.origins_of_runs([run_id]).get(run_id)
+        return run, content, read_rolling(content, run.dataset, origin, self._datasets)
 
 
-def _edit_of(card: DashboardCard) -> CardEdit:
-    return CardEdit.model_validate(card.edit or {})
+def _stored(edit: CardEdit) -> dict[str, Any] | None:
+    """An edit for the database; None when nothing is different from the card as it was added."""
+    return edit.model_dump(mode="json") if edit != CardEdit() else None
 
 
-def _changed(card: DashboardCard, change: CardChange) -> CardEdit:
+def _changed(card: Card, change: CardChange) -> CardEdit:
     """The edit of a card after a change, checked. A card that looks as it was added again has none."""
-    content, edit = CardContent.model_validate(card.content), _edit_of(card)
+    content, edit = card.content, card.edit
     if (change.chart is not None and content.chart is None) or (change.title is not None and content.metric is None):
         raise CardNotPossibleError("A chart card takes a chart, a number card a title.")
     if change.chart is not None:
-        chart = check_chart(change.chart, [content.query], f'"{change.chart.title}"')
+        chart = check_chart(change.chart, [card.now.query], f'"{change.chart.title}"')
+        # A title or explanation that was not touched is the one the page showed, maybe one of
+        # the insights: it does not become the person's own.
+        before, shown = edit.chart or content.chart, card.shown.chart
+        chart = chart.model_copy(update={
+            name: getattr(before, name) for name in ("title", "caption") if getattr(chart, name) == getattr(shown, name)})
         edit = edit.model_copy(update={"chart": chart if chart != content.chart else None})
     if change.title is not None:
         title = " ".join(change.title.split())
         if not title:
             raise CardNotPossibleError("The name of a number is empty.")
-        edit = edit.model_copy(update={"title": title if title != content.metric.description else None})
+        edit = edit.model_copy(update={"title": title if title != card.now.metric.description else None})
     if change.brief is not None:
         edit = edit.model_copy(update={"brief": change.brief.strip()})
+    if change.period is not None:
+        if change.period == "rolling" and card.rolling.why_not:
+            raise CardNotPossibleError(f"This card cannot be kept up to date. {card.rolling.why_not}")
+        edit = edit.model_copy(update={"period": change.period if change.period != card.rolling.default else None})
     return edit
 
 
-def _show(card: DashboardCard, content: CardContent, brief: str, size: CardSize,
-          dataset_name: str) -> DashboardCardView:
+def _show(card: Card, size: CardSize, dataset_name: str) -> DashboardCardView:
+    row, shown = card.row, card.shown
     return DashboardCardView(
-        id=card.id, kind=card.kind, size=size, chart=content.chart, metric=content.metric, query=content.query,
-        brief=brief, dataset=card.dataset, dataset_name=dataset_name, data_at=card.data_at,
-        analysis_id=card.analysis_id, analysis_title=card.analysis_title, run_id=card.run_id,
+        id=card.id, kind=row.kind, size=size, chart=shown.chart, metric=shown.metric, query=shown.query,
+        brief=card.edit.brief, insight=card.insight_text, period=card.period(),
+        refresh_error=card.result.error if card.result and card.mode == "rolling" else None,
+        dataset=row.dataset, dataset_name=dataset_name, data_at=card.data_at,
+        analysis_id=row.analysis_id, analysis_title=row.analysis_title, run_id=row.run_id,
     )
 
 

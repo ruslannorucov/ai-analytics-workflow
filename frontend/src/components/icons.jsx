@@ -135,6 +135,12 @@ export const RunAgainIcon = (p) => (
     <path d="M3 12a9 9 0 1 0 2.6-6.4L3 8M3 3v5h5" />
   </Svg>
 );
+export const RefreshIcon = (p) => (
+  <Svg {...p}>
+    <path d="M20 11a8 8 0 0 0-14.3-4L3.5 9M3.5 4v5h5M4 13a8 8 0 0 0 14.3 4l2.2-2M20.5 20v-5h-5" />
+  </Svg>
+);
+
 export const StopIcon = (p) => (
   <Svg {...p}>
     <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" />

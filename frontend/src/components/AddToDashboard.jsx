@@ -1,9 +1,10 @@
-import { createContext, useContext, useState } from 'react';
+import { createContext, useContext, useEffect, useState } from 'react';
 
-import { addDashboardCard, createDashboard, deleteDashboard, removeDashboardCard } from '../api/client';
+import { addDashboardCard, createDashboard, deleteDashboard, getCardPeriod, removeDashboardCard } from '../api/client';
 import Dialog from './Dialog';
 import { NEEDS_CODE } from './format';
 import { CheckIcon, PlusIcon } from './icons';
+import PeriodChoice from './PeriodChoice';
 
 /** open(card, label): asks which dashboard a result goes to. App provides it for every report. */
 export const AddToDashboardContext = createContext(null);
@@ -30,7 +31,8 @@ export function AddToDashboardButton({ card, label, small = false }) {
 /**
  * "Add to dashboard": the list of all dashboards, whatever data they show, and a new one.
  * Choosing one adds the result at once; the server copies it from the run and code places
- * it, so nothing else is asked. Undo takes it off again.
+ * it. Whether it is kept up to date is decided too; the choice is shown and can be changed
+ * before. Undo takes it off again.
  */
 export function AddToDashboardDialog({ card, label, dashboards, onChanged, onOpen, onClose }) {
   const [naming, setNaming] = useState(dashboards.length === 0); // the name of a new dashboard is asked
@@ -38,6 +40,18 @@ export function AddToDashboardDialog({ card, label, dashboards, onChanged, onOpe
   const [sending, setSending] = useState(false);
   const [error, setError] = useState(null);
   const [added, setAdded] = useState(null); // { id, title, cardId }; cardId null: the dashboard was created for it
+  const [period, setPeriod] = useState(null); // CardPeriod; null: not known (yet), then the server's choice counts
+
+  useEffect(() => {
+    let current = true;
+    getCardPeriod(card)
+      .then((found) => current && setPeriod(found))
+      .catch(() => {}); // adding works without it
+    return () => {
+      current = false;
+    };
+  }, [card]);
+  const chosen = period?.can_roll ? { ...card, period: period.mode } : card;
 
   const act = async (call) => {
     setSending(true);
@@ -51,11 +65,11 @@ export function AddToDashboardDialog({ card, label, dashboards, onChanged, onOpe
       setSending(false);
     }
   };
-  const addTo = (item) => act(async () => ({ ...item, cardId: (await addDashboardCard(item.id, card)).id }));
+  const addTo = (item) => act(async () => ({ ...item, cardId: (await addDashboardCard(item.id, chosen)).id }));
   const create = (event) => {
     event.preventDefault();
     act(async () => {
-      const made = await createDashboard(title.trim(), card);
+      const made = await createDashboard(title.trim(), chosen);
       return { id: made.id, title: made.title, cardId: null };
     });
   };
@@ -78,6 +92,7 @@ export function AddToDashboardDialog({ card, label, dashboards, onChanged, onOpe
         </>
       ) : (
         <>
+          {period && <PeriodChoice period={period} name="new-card-period" onChange={(mode) => setPeriod({ ...period, mode })} />}
           {dashboards.length > 0 && (
             <ul className="pick-list" aria-label="Your dashboards">
               {dashboards.map((item) => (

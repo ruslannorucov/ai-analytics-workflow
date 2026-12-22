@@ -12,6 +12,7 @@ Life of a run (Phase 3 uses the first and the read methods; Phases 4-5 the rest)
     append_event at every step, so the UI can replay the run later.
 """
 
+import datetime as dt
 import json
 import logging
 import threading
@@ -45,6 +46,7 @@ from .models import (
     Run,
     RunEvent,
     RunOfAnalysis,
+    RunOrigin,
     RunStep,
     Upload,
 )
@@ -61,10 +63,10 @@ _ANALYSIS_COLUMNS = "id, title, brief, dataset, kind, created_at, dashboard, das
 _UPLOAD_COLUMNS = "id, name, filename, size_bytes, profile, data_bytes, created_at"
 _EDIT_COLUMNS = "run_id, version, charts, source, created_at"
 _FINAL_COLUMNS = "analysis_id, version, run_ids, content, source, model, created_at"
-_DASHBOARD_COLUMNS = """d.id, d.title, d.created_at, d.updated_at,
+_DASHBOARD_COLUMNS = """d.id, d.title, d.created_at, d.updated_at, d.insights_at,
     (SELECT count(*) FROM app.dashboard_cards c WHERE c.dashboard_id = d.id) AS card_count"""
-_CARD_COLUMNS = """c.id, c.dashboard_id, c.analysis_id, c.run_id, c.dataset, c.kind, c.content, c.edit, c.data_at,
-    c.position, c.created_at, CASE WHEN a.hidden_at IS NULL THEN a.title END AS analysis_title"""
+_CARD_COLUMNS = """c.id, c.dashboard_id, c.analysis_id, c.run_id, c.dataset, c.kind, c.content, c.edit, c.result, c.insight,
+    c.data_at, c.position, c.created_at, CASE WHEN a.hidden_at IS NULL THEN a.title END AS analysis_title"""
 _MESSAGE_COLUMNS = "id, analysis_id, seq, role, kind, content, run_id, details, model, total_tokens, created_at"
 TITLE_LENGTH = 120
 _EVENT_COLUMNS = "id, run_id, seq, event_type, node_id, payload, created_at"
@@ -396,7 +398,7 @@ class RunRepository:
         with self._transaction() as conn:
             row = conn.execute(
                 text("INSERT INTO app.dashboards (title) VALUES (:title) "
-                     "RETURNING id, title, created_at, updated_at, 0 AS card_count"),
+                     "RETURNING id, title, created_at, updated_at, insights_at, 0 AS card_count"),
                 {"title": title},
             ).one()
         return Dashboard.model_validate(row)
@@ -441,13 +443,13 @@ class RunRepository:
         return [DashboardCard.model_validate(row) for row in rows]
 
     def add_dashboard_card(self, dashboard_id: UUID, run: Run, kind: str, content: dict[str, Any], *,
-                           max_cards: int) -> DashboardCard:
-        """Put a result of a finished run on a dashboard, after its other cards.
+                           max_cards: int, edit: dict[str, Any] | None = None) -> DashboardCard:
+        """Put a result of a finished run on a dashboard, after its other cards. edit: what the person chose with it.
 
         Raises DashboardNotFoundError, DashboardCardExistsError and DashboardFullError.
         """
         values = {"dashboard": dashboard_id, "run": run.id, "analysis": run.analysis_id, "dataset": run.dataset,
-                  "kind": kind, "content": _json(content), "data_at": run.finished_at}
+                  "kind": kind, "content": _json(content), "edit": _json(edit), "data_at": run.finished_at}
         with self._transaction() as conn:
             _change_dashboard(conn, dashboard_id)  # also locks it: one card at a time gets the next position
             count, same = conn.execute(
@@ -463,8 +465,9 @@ class RunRepository:
                 text(
                     f"""WITH c AS (
                         INSERT INTO app.dashboard_cards
-                            (dashboard_id, analysis_id, run_id, dataset, kind, content, data_at, position)
-                        SELECT :dashboard, :analysis, :run, :dataset, :kind, CAST(:content AS jsonb), :data_at,
+                            (dashboard_id, analysis_id, run_id, dataset, kind, content, edit, data_at, position)
+                        SELECT :dashboard, :analysis, :run, :dataset, :kind, CAST(:content AS jsonb),
+                               CAST(:edit AS jsonb), :data_at,
                                COALESCE(max(position), 0) + 1
                         FROM app.dashboard_cards WHERE dashboard_id = :dashboard RETURNING *)
                     SELECT {_CARD_COLUMNS} FROM c JOIN app.analyses a ON a.id = c.analysis_id"""
@@ -495,6 +498,68 @@ class RunRepository:
             ).one_or_none()
             if found is None:
                 raise DashboardNotFoundError(f"Card {card_id} is not on this dashboard.")
+
+    # The daily refresh (app/dashboards/refresh.py). None of it counts as a change of the
+    # dashboard: the list stays in the order in which people worked on them.
+
+    def origins_of_runs(self, run_ids: Collection[UUID]) -> dict[UUID, RunOrigin]:
+        """What was asked in these runs, and the newest day of their data at that time (from the activity log)."""
+        with self._transaction() as conn:
+            rows = conn.execute(
+                text("""SELECT r.id AS run_id, r.question, (
+                            SELECT e.payload ->> 'message' FROM app.run_events e
+                            WHERE e.run_id = r.id AND e.event_type = 'log'
+                              AND e.payload ->> 'message' LIKE '%latest day with data is%'
+                            ORDER BY e.seq DESC LIMIT 1) AS coverage
+                        FROM app.runs r WHERE r.id = ANY(:ids)"""),
+                {"ids": list(run_ids)},
+            ).all()
+        return {row.run_id: RunOrigin.model_validate(row) for row in rows}
+
+    def claim_dashboard_refresh(self, dashboard_id: UUID, *, stale_minutes: int) -> bool:
+        """Start a refresh, unless one is running. One that runs for longer than stale_minutes has died."""
+        return self._claim(dashboard_id, "refresh_started_at", dt.timedelta(minutes=stale_minutes))
+
+    def end_dashboard_refresh(self, dashboard_id: UUID) -> None:
+        with self._transaction() as conn:
+            conn.execute(text("UPDATE app.dashboards SET refresh_started_at = NULL WHERE id = :id"), {"id": dashboard_id})
+
+    def claim_dashboard_insights(self, dashboard_id: UUID, *, every: dt.timedelta) -> bool:
+        """Take the turn to write insights: False when they were asked for less than `every` ago."""
+        return self._claim(dashboard_id, "insights_at", every)
+
+    def set_dashboard_insights_at(self, dashboard_id: UUID, at: dt.datetime) -> None:
+        with self._transaction() as conn:
+            conn.execute(text("UPDATE app.dashboards SET insights_at = :at WHERE id = :id"),
+                         {"id": dashboard_id, "at": at})
+
+    def _claim(self, dashboard_id: UUID, column: str, every: dt.timedelta) -> bool:
+        with self._transaction() as conn:
+            return conn.execute(
+                text(f"UPDATE app.dashboards SET {column} = now() WHERE id = :id AND hidden_at IS NULL "
+                     f"AND ({column} IS NULL OR {column} <= now() - CAST(:every AS interval)) RETURNING id"),
+                {"id": dashboard_id, "every": every},
+            ).one_or_none() is not None
+
+    def save_card_result(self, card_id: UUID, result: dict[str, Any]) -> None:
+        """The refreshed numbers of a card; a card that was removed meanwhile is no error."""
+        with self._transaction() as conn:
+            conn.execute(text("UPDATE app.dashboard_cards SET result = CAST(:value AS jsonb) WHERE id = :id"),
+                         {"id": card_id, "value": _json(result)})
+
+    def save_card_insight(self, card_id: UUID, insight: dict[str, Any]) -> None:
+        with self._transaction() as conn:
+            conn.execute(text("UPDATE app.dashboard_cards SET insight = CAST(:value AS jsonb) WHERE id = :id"),
+                         {"id": card_id, "value": _json(insight)})
+
+    def add_insight_call(self, dashboard_id: UUID, model: str, prompt_tokens: int, completion_tokens: int) -> None:
+        """Count the tokens of the LLM call that wrote the insights of a dashboard."""
+        with self._transaction() as conn:
+            conn.execute(
+                text("INSERT INTO app.dashboard_insight_calls (dashboard_id, model, prompt_tokens, completion_tokens) "
+                     "VALUES (:id, :model, :prompt, :completion)"),
+                {"id": dashboard_id, "model": model, "prompt": prompt_tokens, "completion": completion_tokens},
+            )
 
     def dashboards_with(self, analysis_id: UUID) -> list[DashboardRef]:
         """The dashboards that show a result of this analysis, by name."""
@@ -699,7 +764,7 @@ class RunRepository:
         raise RunStillActiveError(f"Run {run_id} has not finished yet.")
 
     def tokens_used_today(self, exclude_run: UUID | None = None) -> int:
-        """Tokens used since midnight UTC by all runs and chat answers (for the daily budget).
+        """Tokens used since midnight UTC by all runs, chat answers and dashboard insights (for the daily budget).
 
         exclude_run: leave out a run whose own tokens the caller counts separately.
         """
@@ -710,6 +775,8 @@ class RunRepository:
                     "SELECT (SELECT COALESCE(sum(total_tokens), 0) FROM app.runs "
                     f"        WHERE created_at >= {today} AND id IS DISTINCT FROM :exclude)"
                     " + (SELECT COALESCE(sum(total_tokens), 0) FROM app.analysis_messages "
+                    f"   WHERE created_at >= {today})"
+                    " + (SELECT COALESCE(sum(total_tokens), 0) FROM app.dashboard_insight_calls "
                     f"   WHERE created_at >= {today})"
                 ),
                 {"exclude": exclude_run},

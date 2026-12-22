@@ -1,7 +1,7 @@
 // Dashboards without React: the open one, long lists, and how a card is described.
 // Every number and the place of every card come from the server.
 
-import { humanize } from '../components/format';
+import { formatDate, humanize } from '../components/format';
 
 /** The open "dashboard" while a new one gets its name (#dashboard=new). */
 export const NEW_DASHBOARD = 'new';
@@ -26,6 +26,27 @@ export function summary(cards) {
   return `${what} from ${count(new Set(cards.map((card) => card.dataset)).size, 'data source')}`;
 }
 
+// -- the period of a card (CardPeriod of the server) ---------------------------------------------
+
+/** "1 Sep – 30 Nov 2026", "up to 30 Nov 2026", or '' when the days are not known. */
+export function periodText({ start, end }) {
+  if (!end) return start ? `from ${formatDate(start)}` : '';
+  if (!start) return `up to ${formatDate(end)}`;
+  if (start === end) return formatDate(end);
+  const [from, to] = [formatDate(start), formatDate(end)];
+  return `${from.slice(-4) === to.slice(-4) ? from.slice(0, -5) : from} – ${to}`;
+}
+
+/** What each choice means for this card, with its real dates. */
+export function periodHints(period) {
+  const now = periodText(period);
+  const next = period.next && `Once the data reaches ${formatDate(period.next.data_end)}: ${periodText(period.next)}.`;
+  return {
+    rolling: ['Refreshed every day.', next].filter(Boolean).join(' '),
+    fixed: now ? `Stays ${now}.` : 'Its numbers do not change.',
+  };
+}
+
 /**
  * The first `limit` items of a long list, and the open one when it is further down.
  * One item more than the limit is shown too: "Show all" would take its place.
@@ -40,7 +61,7 @@ export function shortList(items, limit, activeId, all = false) {
 
 export const newDraft = (view) => ({ title: view.title, cards: {}, removed: [] });
 
-/** The draft with a change of one card: { chart }, { title } (of a number) or { brief }. */
+/** The draft with a change of one card: { chart }, { title } (of a number), { brief } or { period: mode }. */
 export const changeCard = (draft, id, change) => ({
   ...draft,
   cards: { ...draft.cards, [id]: { ...draft.cards[id], ...change } },
@@ -55,6 +76,7 @@ export function draftCard(card, draft) {
     chart: change.chart ?? card.chart,
     metric: change.title === undefined ? card.metric : { ...card.metric, description: change.title },
     brief: change.brief ?? card.brief,
+    period: change.period ? { ...card.period, mode: change.period } : card.period,
   };
 }
 
@@ -62,11 +84,12 @@ export function draftCard(card, draft) {
 export function draftChanges(view, draft) {
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const cards = view.cards.filter((card) => !draft.removed.includes(card.id)).flatMap((card) => {
-    const { chart, title, brief } = draft.cards[card.id] ?? {};
+    const { chart, title, brief, period } = draft.cards[card.id] ?? {};
     const change = {
       ...(chart && !same(chart, card.chart) && { chart }),
       ...(title !== undefined && title !== card.metric.description && { title }),
       ...(brief !== undefined && brief !== card.brief && { brief }),
+      ...(period && period !== card.period.mode && { period }),
     };
     return Object.keys(change).length > 0 ? [{ id: card.id, ...change }] : [];
   });

@@ -124,6 +124,14 @@ export const deleteDashboard = (id) => request(`/dashboards/${id}`, { method: 'D
 /** Copy a result of a finished run to a dashboard; returns { id } of the new card. */
 export const addDashboardCard = (id, card) =>
   request(`/dashboards/${id}/cards`, { method: 'POST', body: JSON.stringify(card) });
+/** The days a result would cover and whether they can move with the data (nothing is added). */
+export const getCardPeriod = (card) => request('/dashboards/period', { method: 'POST', body: JSON.stringify(card) });
+/** Today's numbers for the cards that are due; force: for all of them now. Returns the dashboard. */
+export const refreshDashboard = (id, force = false) =>
+  request(`/dashboards/${id}/refresh${force ? '?force=true' : ''}`, { method: 'POST' });
+/** Then the short texts about the changed numbers (one AI call): { dashboard, error }. */
+export const writeInsights = (id, force = false) =>
+  request(`/dashboards/${id}/insights${force ? '?force=true' : ''}`, { method: 'POST' });
 export const removeDashboardCard = (id, cardId) => request(`/dashboards/${id}/cards/${cardId}`, { method: 'DELETE' });
 
 /** The chat of a dashboard: { items: [messages, oldest first] }. */

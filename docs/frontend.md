@@ -142,6 +142,10 @@ data" and "Open analysis", which opens the calculation it came from. The charts 
   top, in reach while scrolling. Changes show at once but are only a draft
   (`state/dashboard.js`): leaving the page without "Save" drops them. The form of a chart is the
   `ChartEditor` of the reports.
+- **New numbers.** The page shows what is stored at once. When the server says that numbers or
+  insights are due, it asks for them in the background and replaces the cards. The arrow next to
+  "Updated ..." does it now. "Add to dashboard" and "Edit" show the choice "Keep up to date" or
+  "Keep as it is" (`PeriodChoice.jsx`) for a result whose period can move.
 - **Deleting an analysis** first says which dashboards show its results.
 - **Chat.** The robot button opens the same `ChatPanel` as in an analysis, with its own words.
   Under an answer are its sources: a card scrolls into view and is marked for a moment, an
@@ -230,6 +234,7 @@ frontend/
       DashboardPage.jsx an open dashboard: its cards, the Edit mode and its chat
       AddToDashboard.jsx the buttons on a report and the dialog with the dashboards
       AddChart.jsx      the dialog with the results of all analyses, or of one
+      PeriodChoice.jsx  does the period of a card move or stay
       ChartEditor.jsx   the edit form of one chart (report and dashboard)
       Dialog.jsx        a modal window
       DataTable.jsx     the rows behind a chart
