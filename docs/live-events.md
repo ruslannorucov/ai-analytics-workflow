@@ -52,12 +52,12 @@ with the `Last-Event-ID` header or `?after=<seq>`.
 | `awaiting_approval` | `orchestrator` | `kind` = `plan_approval`, `attempt`, `max_attempts`, `plan` (objective, steps, required_views, assumptions), `route`, `cannot_do` |
 | `awaiting_approval` | `sql_analysis` | `kind` = `sql_approval`, `attempt`, `max_attempts`, `approach`, `validation`, `queries` (guarded SQL) |
 | `approval_received` | `orchestrator` or `sql_analysis` | `approved`, `feedback` |
-| `node_completed` | node | `status` (`completed` or `needs_review`), `summary`, `tokens`, `output` |
+| `node_completed` | node | `status` (`completed` or `needs_review`), `summary`, `tokens`, `output`; a step kept from an earlier run also has `reused_from` (that run's id), `input`, `approved` and 0 tokens |
 | `node_failed` | node | `status` (`failed`, `rejected` or `cancelled`), `error`, `summary`, `tokens`, `output` |
 | `node_skipped` | node | `label`, `status` (`skipped`), `summary` (why: not in the plan's route, or the run ended before it) |
 | `data_passed` | source node | `edge_id`, `source`, `target`, `label`, `summary` |
 | `cancel_requested` | none | empty: someone pressed Stop on a working run; the step in progress still has to end |
-| `run_completed` | none | `status`, `error`, `duration_ms`, `total_tokens`; the stream ends after it |
+| `run_completed` | none | `status`, `error`, `duration_ms`, `total_tokens`, `continue_from` (the step a run without a result can continue from, or null); the stream ends after it |
 
 ## Background execution
 
@@ -98,6 +98,27 @@ because the backend said so, and `run_completed` with status `cancelled` ends th
 A stop that arrives when the last step has already finished comes too late: the run
 completes normally.
 
+## Continue from the failed step
+
+LangGraph saves a checkpoint after every step. When a run fails or is stopped after
+at least one agent finished, its checkpoints are kept and `run_completed` names the
+step to continue from (`continue_from`). `POST /runs/{id}/retry` with
+`{"from_failed_step": true}` then:
+
+1. records a new run (history is append-only, the old run stays as it ended);
+2. copies the state from the checkpoint before that step into the new run
+   (`WorkflowRunner.copy_progress`);
+3. records the finished steps again as `node_completed` with `reused_from`, so the
+   workflow shows them as done and says where they come from;
+4. starts the graph at the step that did not finish.
+
+The kept steps cost no tokens and are not approved again: the plan or SQL is exactly
+the one a person approved. A step that was stopped halfway starts from its beginning,
+so SQL that was written but not finished is written, and approved, again.
+The kept checkpoints are deleted when the next run of the analysis starts, or after 14
+days (`CONTINUE_DAYS`, checked when the API starts). After that only "Run again" from the
+start is left.
+
 ## Server restarts
 
 Since M0 the API saves checkpoints in PostgreSQL (`app.checkpoints`, migration
@@ -105,7 +126,8 @@ Since M0 the API saves checkpoints in PostgreSQL (`app.checkpoints`, migration
 sleeping free instance. When the decision arrives, the new process rebuilds the
 run's tools (LLM client, recorder, token budget) from the run history and
 continues from the checkpoint; the browser sees the same events as without a
-restart. Checkpoints are deleted when the run ends.
+restart. Checkpoints are deleted when the run ends with a
+result; those of a run that failed or was stopped are kept for a while (above).
 
 At startup the API still marks runs left `pending` or `running` as `failed` with
 `node_failed` / `run_completed` events (they were executing in the stopped

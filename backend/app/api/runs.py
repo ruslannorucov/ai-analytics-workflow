@@ -19,7 +19,7 @@ from app.workflow.runner import RunNotCancellableError, RunNotResumableError
 
 from .analyses import check_request
 from .deps import AnalystChatDep, DatasetsDep, RunExecutorDep, RunRepositoryDep, SettingsDep, require_access_code
-from .schemas import RunCreate, RunDetail, RunList
+from .schemas import RunCreate, RunDetail, RunList, RunRetry
 
 router = APIRouter(prefix="/runs", tags=["runs"])
 
@@ -137,16 +137,18 @@ def cancel_run(run_id: UUID, runs: RunRepositoryDep, executor: RunExecutorDep) -
     responses={
         401: {"description": "This demo needs an access code (DEMO_ACCESS_CODE is set)."},
         404: {"description": "No such run."},
-        409: {"description": "The run has a result, or another run of the analysis is still working."},
+        409: {"description": "A run of the analysis is still working, or the run cannot continue at its failed step."},
     },
 )
-def retry_run(run_id: UUID, response: Response, chat: AnalystChatDep) -> Run:
-    """Run a failed, cancelled or rejected run again: a new run of the same analysis with the same task.
+def retry_run(run_id: UUID, response: Response, chat: AnalystChatDep, body: RunRetry | None = None) -> Run:
+    """Run an ended run again: a new run of the same analysis with the same task.
 
-    The old run stays in the history. The new one asks for the same approvals.
+    The old run stays in the history with its result. The new one asks for the same approvals. With
+    from_failed_step it reuses the steps that finished and starts at the one that did not
+    (409 when that is not possible any more).
     """
     try:
-        run = chat.retry_run(run_id)
+        run = chat.retry_run(run_id, from_failed_step=bool(body and body.from_failed_step))
     except (AnalysisBusyError, RetryNotPossibleError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
     response.headers["Location"] = f"/runs/{run.id}"

@@ -2,6 +2,7 @@ import { useState } from 'react';
 
 import { sendApproval } from '../api/client';
 import { ReviewIcon } from './icons';
+import QueryBlock from './QueryBlock';
 
 const AGENT_NAMES = { sql_analysis: 'SQL Agent', insight: 'Insight Agent' };
 
@@ -55,13 +56,7 @@ export default function ApprovalCard({ runId, approval }) {
             {approval.approach && <p className="approach">{approval.approach}</p>}
 
             {approval.queries.map((query, index) => (
-              <div key={index} className="query">
-                <div className="query-purpose">
-                  {count > 1 && <span className="query-no">{index + 1}</span>}
-                  {query.purpose}
-                </div>
-                <pre className="code">{query.sql}</pre>
-              </div>
+              <QueryBlock key={index} number={count > 1 ? index + 1 : null} purpose={query.purpose} sql={query.sql} />
             ))}
           </>
         )}

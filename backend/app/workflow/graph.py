@@ -137,10 +137,7 @@ def _agent_node(agent: Agent, outgoing: list[WorkflowEdge], definition: Workflow
         if getattr(result, "capability_gaps", None):
             ctx.recorder.capability_gaps(node_id, result.capability_gaps)
         if update.get("route"):
-            for skipped in definition.nodes:
-                if skipped.id.value not in update["route"]:
-                    reason = SKIPPED_NO_FILE if skipped.id is NodeId.EXCEL else SKIPPED_BY_PLAN
-                    ctx.recorder.node_skipped(skipped.id.value, reason)
+            record_skipped(ctx.recorder, update["route"], definition)
         edge = next_edge(node_id, outgoing, {**state, **update})
         if edge is not None:
             ctx.recorder.data_passed(edge, result)
@@ -148,6 +145,13 @@ def _agent_node(agent: Agent, outgoing: list[WorkflowEdge], definition: Workflow
 
     node.__name__ = node_id
     return node
+
+
+def record_skipped(recorder: RunRecorder, route: list[str], definition: WorkflowDefinition) -> None:
+    """The nodes outside the route of a run are skipped."""
+    for node in definition.nodes:
+        if node.id.value not in route:
+            recorder.node_skipped(node.id.value, SKIPPED_NO_FILE if node.id is NodeId.EXCEL else SKIPPED_BY_PLAN)
 
 
 def _start(definition: WorkflowDefinition):

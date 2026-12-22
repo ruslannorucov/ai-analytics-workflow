@@ -43,7 +43,7 @@ def get_analyst_chat(
     settings: SettingsDep, runs: RunRepositoryDep, datasets: DatasetsDep, executor: RunExecutorDep
 ) -> AnalystChat:
     """The analysis chat; a calculation it starts goes to the same background executor as every run."""
-    return AnalystChat(settings, runs, datasets, start_run=executor.start)
+    return AnalystChat(settings, runs, datasets, start_run=executor.start, progress=executor.runner)
 
 
 AnalystChatDep = Annotated[AnalystChat, Depends(get_analyst_chat)]

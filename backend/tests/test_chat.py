@@ -8,11 +8,13 @@ from app.chat import (
     AnalysisBusyError,
     AnalystChat,
     ChatDecision,
+    EditNotPossibleError,
     NotEnoughResultsError,
     OfferNotOpenError,
     RetryNotPossibleError,
 )
 from app.chat.final_report import FinalReportText
+from app.chat.service import current_messages
 from app.chat.context import context_text, load_calculations
 from app.history import RunNotFoundError
 from app.llm import LlmError
@@ -397,8 +399,8 @@ def test_run_a_calculation_again(chat, repository, status):
     assert message.details == {"task": task, "title": "SP late rate", "retry_of": str(calculation.run_id)}
     assert repository.get_run(calculation.run_id).status is status  # the old run stays as it was
     repository.finish_run(run.id, RunStatus.FAILED, error="stopped in test")
-    with pytest.raises(RetryNotPossibleError):
-        c.service.retry_run(first.id)  # it has a result
+    assert c.service.retry_run(first.id).question == BRIEF  # a run with a result too; it keeps the result
+    assert repository.get_run(first.id).status is RunStatus.COMPLETED
 
 
 def test_run_the_main_analysis_again(chat, repository):
@@ -411,3 +413,59 @@ def test_run_the_main_analysis_again(chat, repository):
     repository.finish_run(again.id, RunStatus.FAILED, error="stopped in test")
     with pytest.raises(RunNotFoundError):
         c.service.retry_run(uuid.uuid4())
+
+
+# -- editing ----------------------------------------------------------------------------
+
+def test_an_edited_question_replaces_the_newest_one(chat, repository):
+    analysis, _ = finished_analysis(repository)
+    c = chat(ChatDecision(action="answer", reply="Hello."),
+             ChatDecision(action="offer_calculation", reply="Shall I?", task="Late rate by state in SP.", title="SP"),
+             ChatDecision(action="answer", reply="In March."), ChatDecision(action="answer", reply="In May."))
+    hi, _ = c.reply(analysis.id, "Hi")
+    first, offer = c.reply(analysis.id, "When was the pick?")
+    with pytest.raises(EditNotPossibleError):  # not the newest question
+        c.service.reply(analysis.id, "Hello", edit_of=hi.id)
+
+    second, answer = c.service.reply(analysis.id, "When was the peak?", edit_of=first.id)
+    assert second.details == {"edit_of": first.id} and answer.content == "In March."
+    prompt = c.llm.calls_for("ChatDecision")[-1]["user"]
+    assert "pick" not in prompt and "Shall I?" not in prompt and "user: Hi\nassistant: Hello.\n\n" in prompt
+    with pytest.raises(OfferNotOpenError):  # replaced with its question
+        c.service.accept_offer(analysis.id, offer.id)
+
+    third, _ = c.service.reply(analysis.id, "And the lowest?", edit_of=second.id)  # an edit can be edited
+    with pytest.raises(EditNotPossibleError):
+        c.service.reply(analysis.id, "Again", edit_of=first.id)
+    messages = repository.list_messages(analysis.id)
+    assert len(messages) == 8  # nothing is deleted
+    assert [m.id for m in current_messages(messages)] == [m.id for m in messages[:2] + messages[6:]]
+    assert messages[6].id == third.id
+
+
+def test_a_question_written_by_a_button_cannot_be_edited(chat, repository):
+    analysis, _ = finished_analysis(repository)
+    add_result(repository, analysis)
+    c = chat(reports=[FINAL])
+    asked, _ = c.service.combine(analysis.id)
+    with pytest.raises(EditNotPossibleError):
+        c.service.reply(analysis.id, "Something else", edit_of=asked.id)
+
+
+def test_a_changed_brief_starts_a_new_run(chat, repository):
+    analysis, first = finished_analysis(repository)
+    c = chat()
+    run = c.service.change_brief(analysis.id, "[test] Why did late deliveries fall in 2017?")
+    assert (run.seq, run.trigger, run.question) == (2, "initial", "[test] Why did late deliveries fall in 2017?")
+    assert c.started == [run.id] and repository.get_run(first.id).question == BRIEF
+    changed = repository.get_analysis(analysis.id)
+    assert changed.brief == changed.title == run.question
+    with pytest.raises(AnalysisBusyError):
+        c.service.change_brief(analysis.id, BRIEF)
+    repository.finish_run(run.id, RunStatus.FAILED, error="stopped in test")
+
+    repository.rename_analysis(analysis.id, "[test] My name")
+    c.service.change_brief(analysis.id, "[test] Something else")
+    assert repository.get_analysis(analysis.id).title == "[test] My name"  # a name of the user's own stays
+    with pytest.raises(RunNotFoundError):
+        c.service.change_brief(uuid.uuid4(), BRIEF)

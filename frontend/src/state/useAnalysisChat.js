@@ -5,8 +5,8 @@ import { mergeMessages } from './chat';
 
 /**
  * The chat of one analysis: its messages, and send() that asks the analyst.
- * While the answer is on its way, `pending` is { text }: the user's words, shown at once
- * (null when a recorded question is tried again: it is in the chat already).
+ * While the answer is on its way, `pending` is { text, editOf }: the user's words, shown at once
+ * (text null when a recorded question is tried again: it is in the chat already).
  */
 export function useAnalysisChat(analysisId) {
   const [messages, setMessages] = useState([]);
@@ -43,19 +43,20 @@ export function useAnalysisChat(analysisId) {
    * Returns the answer message, or null when the question was not accepted.
    * runId: the result tab open on screen. offerId: press "Calculate" on that offer
    * instead; combine: press "Combine results" instead (text is what the chat shows);
-   * retryId: try the question behind that error message again (text is null).
+   * retryId: try the question behind that error message again (text is null);
+   * editOf: the message id of the newest question, which text replaces.
    */
   const send = useCallback(
-    async (text, { runId = null, offerId = null, combine = false, retryId = null } = {}) => {
+    async (text, { runId = null, offerId = null, combine = false, retryId = null, editOf = null } = {}) => {
       const id = analysisId;
-      setPending({ text });
+      setPending({ text, editOf });
       setError(null);
       try {
         let page;
         if (combine) page = await combineResults(id);
         else if (retryId != null) page = await retryMessage(id, retryId, runId);
         else if (offerId != null) page = await acceptOffer(id, offerId);
-        else page = await sendMessage(id, text, runId);
+        else page = await sendMessage(id, text, runId, editOf);
         if (current.current !== id) return null;
         setMessages((now) => mergeMessages(now, page.items));
         setNeedsCode(false);
@@ -63,7 +64,7 @@ export function useAnalysisChat(analysisId) {
         return page.items.at(-1) ?? null;
       } catch (err) {
         if (current.current !== id) return null;
-        unsent.current = [text, { runId, offerId, combine, retryId }];
+        unsent.current = [text, { runId, offerId, combine, retryId, editOf }];
         if (err.status === 401) {
           setAccessCode('');
           setNeedsCode(true);

@@ -7,6 +7,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 from app.history import Analysis, AnalysisMessage, AnalysisSummary, CapabilityGapRecord, Run, RunStep, Upload
+from app.history.repository import TITLE_LENGTH
 from app.models.agent_outputs import ChartSpec
 from app.reports import MAX_EDIT_CHARTS
 
@@ -37,6 +38,22 @@ class AnalysisCreate(BaseModel):
     )
 
 
+class AnalysisUpdate(BaseModel):
+    title: str = Field(min_length=1, max_length=TITLE_LENGTH, description="A new name for the analysis.",
+                       examples=["Khatai: October drop"])
+
+
+class BriefUpdate(BaseModel):
+    brief: str = Field(min_length=3, description="The changed brief. A new run plans from it.")
+
+
+class RunRetry(BaseModel):
+    from_failed_step: bool = Field(
+        default=False,
+        description="Reuse the steps that finished and start at the one that did not (run_completed.continue_from).",
+    )
+
+
 class AnalysisCreated(Analysis):
     run: Run  # the first run, already started
 
@@ -59,6 +76,9 @@ class MessageCreate(BaseModel):
     )
     run_id: UUID | None = Field(
         default=None, description="The run whose tab is open on screen: what \"this chart\" refers to."
+    )
+    edit_of: int | None = Field(
+        default=None, description="The id of your newest question, when this text replaces it."
     )
 
 

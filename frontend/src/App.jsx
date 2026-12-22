@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   cancelRun,
+  changeBrief,
   createAnalysis,
   deleteAnalysis,
   deleteUpload,
@@ -14,6 +15,7 @@ import {
   listAnalyses,
   listDatasets,
   listUploads,
+  renameAnalysis,
   retryRun,
   setAccessCode,
   uploadFile,
@@ -175,9 +177,9 @@ export default function App() {
   );
 
   const askAnalyst = useCallback(
-    async (text) => {
+    async (text, editOf = null) => {
       openChat();
-      afterAnswer(await sendToChat(text, { runId: finalOpen ? null : runId }));
+      afterAnswer(await sendToChat(text, { runId: finalOpen ? null : runId, editOf }));
     },
     [openChat, sendToChat, afterAnswer, runId, finalOpen],
   );
@@ -209,15 +211,33 @@ export default function App() {
     [analysisId, refreshAnalysis],
   );
   // A new run of the same analysis: the newest one, so it is what the middle shows.
+  const showNewRun = useCallback(() => {
+    setPickedRunId(null);
+    refreshAnalysis(analysisId);
+    refreshAnalyses();
+    reloadChat();
+  }, [analysisId, refreshAnalysis, refreshAnalyses, reloadChat]);
   const runAgain = useCallback(
-    async (id) => {
-      await retryRun(id);
-      setPickedRunId(null);
-      refreshAnalysis(analysisId);
-      refreshAnalyses();
-      reloadChat();
+    async (id, { fromFailedStep = false } = {}) => {
+      await retryRun(id, fromFailedStep);
+      showNewRun();
     },
-    [analysisId, refreshAnalysis, refreshAnalyses, reloadChat],
+    [showNewRun],
+  );
+  const planAgain = useCallback(
+    async (brief) => {
+      await changeBrief(analysisId, brief);
+      showNewRun();
+    },
+    [analysisId, showNewRun],
+  );
+  const rename = useCallback(
+    async (title) => {
+      const renamed = await renameAnalysis(analysisId, title);
+      setAnalysis((current) => (current?.id === renamed.id ? { ...current, ...renamed } : current));
+      refreshAnalyses();
+    },
+    [analysisId, refreshAnalyses],
   );
 
   const showRun = useCallback((id) => {
@@ -406,6 +426,7 @@ export default function App() {
           theme={theme}
           onTheme={setTheme}
           onMenu={() => setSideOpen(true)}
+          onRename={analysis?.id === analysisId && analysisId ? rename : null}
         />
         {!analysisId && (
           <NewAnalysis
@@ -449,6 +470,7 @@ export default function App() {
             onOpenChat={chatOpen ? null : openChat}
             onStop={stopRun}
             onRunAgain={busy ? null : runAgain}
+            onChangeBrief={busy ? null : planAgain}
           />
         )}
         {analysisId && !chatOpen && (

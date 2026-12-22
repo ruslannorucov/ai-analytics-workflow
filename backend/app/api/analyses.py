@@ -18,12 +18,12 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
-from app.chat import AnalysisBusyError, NotEnoughResultsError, OfferNotOpenError, RetryNotPossibleError
+from app.chat import AnalysisBusyError, EditNotPossibleError, NotEnoughResultsError, OfferNotOpenError, RetryNotPossibleError
 from app.chat.context import load_calculations
 from app.chat.final_report import build_final_content, sections_of
 from app.config import Settings
 from app.datasets import DatasetCatalog, UnknownDatasetError
-from app.history import RunNotFoundError, RunStillActiveError
+from app.history import Analysis, Run, RunNotFoundError, RunStillActiveError
 from app.reports import EXPORT_FORMATS, ExportFormat, export_final
 
 from .deps import (
@@ -40,6 +40,8 @@ from .schemas import (
     AnalysisCreated,
     AnalysisDetail,
     AnalysisList,
+    AnalysisUpdate,
+    BriefUpdate,
     FinalReportSection,
     FinalReportView,
     MessageCreate,
@@ -50,9 +52,8 @@ from .schemas import (
 router = APIRouter(prefix="/analyses", tags=["analyses"])
 
 
-def check_request(text: str, model: str | None, dataset: str | None, settings: Settings,
-                  datasets: DatasetCatalog) -> tuple[str, str, str]:
-    """Validate a brief or question with its model and dataset; return them cleaned (or 422)."""
+def check_text_length(text: str, settings: Settings) -> str:
+    """A brief or question without outer whitespace (or 422)."""
     text = text.strip()
     if len(text) < 3:
         raise HTTPException(status_code=422, detail="The question is empty.")
@@ -60,6 +61,13 @@ def check_request(text: str, model: str | None, dataset: str | None, settings: S
         raise HTTPException(
             status_code=422, detail=f"The question is longer than {settings.max_question_length} characters."
         )
+    return text
+
+
+def check_request(text: str, model: str | None, dataset: str | None, settings: Settings,
+                  datasets: DatasetCatalog) -> tuple[str, str, str]:
+    """Validate a brief or question with its model and dataset; return them cleaned (or 422)."""
+    text = check_text_length(text, settings)
     model = model or settings.available_models[0]
     if model not in settings.available_models:
         raise HTTPException(
@@ -98,7 +106,7 @@ def list_analyses(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
 ) -> AnalysisList:
-    """Most recently active analyses first, each with the status of its latest run."""
+    """Most recently active analyses first, each with the status of its main result."""
     return AnalysisList(items=runs.list_analyses(limit=limit, offset=offset), limit=limit, offset=offset)
 
 
@@ -109,6 +117,54 @@ def get_analysis(analysis_id: UUID, runs: RunRepositoryDep) -> AnalysisDetail:
     if analysis is None:
         raise HTTPException(status_code=404, detail=f"Analysis {analysis_id} not found.")
     return AnalysisDetail(**analysis.model_dump(), runs=runs.list_analysis_runs(analysis_id))
+
+
+@router.patch(
+    "/{analysis_id}",
+    response_model=Analysis,
+    dependencies=[Depends(require_access_code)],
+    responses={
+        401: {"description": "This demo needs an access code (DEMO_ACCESS_CODE is set)."},
+        404: {"description": "No such analysis."},
+    },
+)
+def rename_analysis(analysis_id: UUID, body: AnalysisUpdate, runs: RunRepositoryDep) -> Analysis:
+    """Give the analysis another name in the list."""
+    title = " ".join(body.title.split())
+    if not title:
+        raise HTTPException(status_code=422, detail="The name is empty.")
+    try:
+        return runs.rename_analysis(analysis_id, title)
+    except RunNotFoundError:
+        raise HTTPException(status_code=404, detail=f"Analysis {analysis_id} not found.") from None
+
+
+@router.put(
+    "/{analysis_id}/brief",
+    response_model=Run,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_access_code)],
+    responses={
+        401: {"description": "This demo needs an access code (DEMO_ACCESS_CODE is set)."},
+        404: {"description": "No such analysis."},
+        409: {"description": "A run of the analysis is still working."},
+    },
+)
+def change_brief(analysis_id: UUID, body: BriefUpdate, response: Response, settings: SettingsDep,
+                 chat: AnalystChatDep) -> Run:
+    """Change the brief and plan again: returns the new run, which waits for the plan approval as usual.
+
+    The earlier runs stay in the analysis with the question they answered.
+    """
+    brief = check_text_length(body.brief, settings)
+    try:
+        run = chat.change_brief(analysis_id, brief)
+    except RunNotFoundError:
+        raise HTTPException(status_code=404, detail=f"Analysis {analysis_id} not found.") from None
+    except AnalysisBusyError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    response.headers["Location"] = f"/runs/{run.id}"
+    return run
 
 
 @router.delete(
@@ -148,7 +204,7 @@ def list_messages(analysis_id: UUID, runs: RunRepositoryDep) -> MessageList:
     responses={
         401: {"description": "This demo needs an access code (DEMO_ACCESS_CODE is set)."},
         404: {"description": "No such analysis."},
-        409: {"description": "A run of the analysis is still working."},
+        409: {"description": "A run of the analysis is still working, or edit_of is not your newest question."},
     },
 )
 def post_message(analysis_id: UUID, body: MessageCreate, settings: SettingsDep, chat: AnalystChatDep) -> MessageList:
@@ -159,7 +215,8 @@ def post_message(analysis_id: UUID, body: MessageCreate, settings: SettingsDep, 
     new run started: follow it at /runs/{run_id}/events and approve its SQL),
     chart_edit (a report's charts changed: details.run_id and version, or
     details.error), new_analysis (a new analysis is suggested, with a ready brief in
-    details) or error. run_id in the body: the tab open on screen.
+    details) or error. run_id in the body: the tab open on screen. edit_of: this text
+    replaces your newest question; the old one stays recorded, marked as replaced.
     Takes a few seconds: one LLM call.
     """
     text = body.text.strip()
@@ -170,10 +227,10 @@ def post_message(analysis_id: UUID, body: MessageCreate, settings: SettingsDep, 
             status_code=422, detail=f"The message is longer than {settings.max_question_length} characters."
         )
     try:
-        return MessageList(items=chat.reply(analysis_id, text, body.run_id))
+        return MessageList(items=chat.reply(analysis_id, text, body.run_id, body.edit_of))
     except RunNotFoundError:
         raise HTTPException(status_code=404, detail=f"Analysis {analysis_id} not found.") from None
-    except AnalysisBusyError as exc:
+    except (AnalysisBusyError, EditNotPossibleError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
 
 

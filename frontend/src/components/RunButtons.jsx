@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-import { statusInfo } from './format';
+import { shortName, statusInfo } from './format';
 import { RunAgainIcon, StopIcon } from './icons';
 
 /** Sends an action once at a time and keeps its error. */
@@ -60,16 +60,38 @@ export function RunStatusButton({ status, stopping, onStop }) {
   );
 }
 
-/** Runs a failed, stopped or rejected run again, as a new run with the same question. */
-export function RunAgainButton({ onRunAgain, className = 'btn btn-small' }) {
+/** Runs an ended run again, as a new run with the same question. The old one keeps its tab and its result. */
+export function RunAgainButton({ onRunAgain, className = 'btn btn-small', label = 'Run again', title }) {
   const { sent, error, press } = useAction(onRunAgain);
   return (
     <>
-      <button type="button" className={className} disabled={sent} onClick={press}>
+      <button type="button" className={className} disabled={sent} onClick={press} title={title}>
         <RunAgainIcon size={15} />
-        {sent ? 'Starting…' : 'Run again'}
+        {sent ? 'Starting…' : label}
       </button>
       <ActionError error={error} />
     </>
+  );
+}
+
+/** Both ways to repeat a run without a result: at the step that did not finish (when possible), or from the start. */
+export function RepeatRunButtons({ continueFrom, onRunAgain, small = false }) {
+  const size = small ? 'btn-small' : '';
+  return (
+    <div className="actions">
+      {continueFrom && (
+        <RunAgainButton
+          onRunAgain={() => onRunAgain({ fromFailedStep: true })}
+          className={`btn btn-primary ${size}`}
+          label={`Continue from ${shortName(continueFrom)}`}
+          title="The steps that finished are kept and not run again"
+        />
+      )}
+      <RunAgainButton
+        onRunAgain={() => onRunAgain()}
+        className={`btn ${continueFrom ? '' : 'btn-primary'} ${size}`}
+        label={continueFrom ? 'Run again from the start' : 'Run again'}
+      />
+    </div>
   );
 }

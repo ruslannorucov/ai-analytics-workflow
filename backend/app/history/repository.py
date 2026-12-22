@@ -28,6 +28,7 @@ from sqlalchemy.engine import Connection, make_url
 from sqlalchemy.exc import ArgumentError, DBAPIError, OperationalError, SQLAlchemyError
 
 from app.llm.pricing import ModelPrice
+from app.models.agent_outputs import UNANSWERABLE
 from app.models.enums import FINAL_RUN_STATUSES, FINAL_STEP_STATUSES, RunStatus, StepStatus
 
 from .models import (
@@ -128,24 +129,64 @@ class RunRepository:
         return Analysis.model_validate(row) if row else None
 
     def list_analyses(self, limit: int = 20, offset: int = 0) -> list[AnalysisSummary]:
-        """Most recently active first, each with the status of its latest visible run."""
+        """Most recently active first, each with the status of its main result (see AnalysisSummary)."""
+        # The Orchestrator said the data cannot answer it: recorded as failed, shown as "not possible".
+        not_possible = """(r.status = 'failed' AND EXISTS (
+            SELECT 1 FROM app.run_steps s WHERE s.run_id = r.id AND s.node_id = 'orchestrator'
+              AND s.output ->> 'summary' = :unanswerable)) AS not_possible"""
         with self._transaction() as conn:
             rows = conn.execute(
                 text(
-                    """SELECT a.id, a.title, a.brief, a.dataset, a.kind, a.created_at,
-                              last.status, last.created_at AS updated_at, last.run_count
+                    f"""SELECT a.id, a.title, a.brief, a.dataset, a.kind, a.created_at,
+                              shown.status, shown.not_possible, last.created_at AS updated_at, last.run_count,
+                              CASE WHEN shown.status NOT IN ('completed', 'needs_review')
+                                     OR last.status IN ('completed', 'needs_review') THEN NULL
+                                   WHEN last.not_possible THEN 'not_possible' ELSE last.status END AS last_problem
                     FROM app.analyses a
                     JOIN LATERAL (
-                        SELECT r.status, r.created_at, count(*) OVER () AS run_count
+                        SELECT r.id, r.status, r.created_at, count(*) OVER () AS run_count, {not_possible}
                         FROM app.runs r WHERE r.analysis_id = a.id AND r.hidden_at IS NULL
                         ORDER BY r.seq DESC LIMIT 1
                     ) last ON true
+                    JOIN LATERAL (
+                        SELECT r.id, r.status, {not_possible}
+                        FROM app.runs r WHERE r.analysis_id = a.id AND r.hidden_at IS NULL
+                        ORDER BY {_not_final('r.status')} DESC, r.status IN ('completed', 'needs_review') DESC,
+                                 r.trigger = 'initial' DESC, r.seq DESC LIMIT 1
+                    ) shown ON true
                     WHERE a.hidden_at IS NULL
                     ORDER BY last.created_at DESC, a.id LIMIT :limit OFFSET :offset"""
                 ),
-                {"limit": limit, "offset": offset},
+                {"limit": limit, "offset": offset, "unanswerable": UNANSWERABLE},
             ).all()
         return [AnalysisSummary.model_validate(row) for row in rows]
+
+    def rename_analysis(self, analysis_id: UUID, title: str) -> Analysis:
+        return self._update_analysis(analysis_id, title=title)
+
+    def change_brief(self, analysis_id: UUID, brief: str, model: str) -> Run:
+        """Give the analysis a new brief and record a run that plans from it. Earlier runs keep their question.
+
+        The title follows the brief, unless the user gave the analysis a name of its own.
+        """
+        with self.together():
+            analysis = self.get_analysis(analysis_id)
+            if analysis is None:
+                raise RunNotFoundError(f"Analysis {analysis_id} not found.")
+            named = analysis.title != analysis_title(analysis.brief)
+            self._update_analysis(analysis_id, title=analysis.title if named else analysis_title(brief), brief=brief)
+            return self.create_run(brief, model, analysis_id=analysis_id, trigger="initial")
+
+    def _update_analysis(self, analysis_id: UUID, *, title: str, brief: str | None = None) -> Analysis:
+        with self._transaction() as conn:
+            row = conn.execute(
+                text("UPDATE app.analyses SET title = :title, brief = COALESCE(:brief, brief) "
+                     f"WHERE id = :id AND hidden_at IS NULL RETURNING {_ANALYSIS_COLUMNS}"),
+                {"id": analysis_id, "title": title, "brief": brief},
+            ).one_or_none()
+        if row is None:
+            raise RunNotFoundError(f"Analysis {analysis_id} not found.")
+        return Analysis.model_validate(row)
 
     def list_analysis_runs(self, analysis_id: UUID) -> list[Run]:
         """The visible runs of an analysis, in order (seq)."""
@@ -445,6 +486,16 @@ class RunRepository:
                 ),
                 {"exclude": exclude_run},
             ).scalar_one()
+
+    def runs_with_old_checkpoints(self, days: int) -> list[UUID]:
+        """Ended runs whose saved progress nobody needs any more: removed from the history, or older than `days`."""
+        with self._transaction() as conn:
+            return list(conn.execute(
+                text("SELECT r.id FROM app.runs r WHERE r.finished_at IS NOT NULL "
+                     "AND (r.hidden_at IS NOT NULL OR r.finished_at < now() - make_interval(days => :days)) "
+                     "AND EXISTS (SELECT 1 FROM app.checkpoints c WHERE c.thread_id = r.id::text)"),
+                {"days": days},
+            ).scalars())
 
     def list_runs_with_status(self, status: RunStatus) -> list[Run]:
         """Every run in `status`, hidden or not, oldest first (for startup recovery)."""

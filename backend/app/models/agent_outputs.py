@@ -29,6 +29,9 @@ from app.datasource import QueryResult
 
 from .enums import NodeId
 
+# Summary of a plan that says no: the data cannot answer the question (not an error of the run).
+UNANSWERABLE = "The question cannot be answered with the approved data."
+
 # A value that is safe to store as JSON, show in the UI and put in an LLM prompt.
 JsonScalar = str | int | float | bool | None
 

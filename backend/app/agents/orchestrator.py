@@ -35,7 +35,14 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.datasets import describe_coverage
 from app.datasource import DataSourceError
-from app.models.agent_outputs import AgentStatus, AnalysisPlan, CapabilityGap, NextAction, OrchestratorOutput
+from app.models.agent_outputs import (
+    UNANSWERABLE,
+    AgentStatus,
+    AnalysisPlan,
+    CapabilityGap,
+    NextAction,
+    OrchestratorOutput,
+)
 from app.models.enums import NodeId
 
 from .base import Agent
@@ -43,8 +50,6 @@ from .context import AgentContext
 from .language import ANSWER_IN_QUESTION_LANGUAGE
 from .state import ApprovalDecision, WorkflowState
 
-# Summary of a plan that says no: the data cannot answer the question (not an error of the run).
-UNANSWERABLE = "The question cannot be answered with the approved data."
 NODE = NodeId.ORCHESTRATOR
 
 

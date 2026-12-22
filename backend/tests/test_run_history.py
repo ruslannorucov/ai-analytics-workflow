@@ -11,6 +11,7 @@ from sqlalchemy import text
 
 from app.history import RunHistoryError, RunNotFoundError, RunStillActiveError
 from app.models.agent_outputs import OrchestratorOutput
+from app.models.agent_outputs import UNANSWERABLE
 from app.models.enums import NodeId, RunStatus, StepStatus
 
 PLAN_OUTPUT = OrchestratorOutput(
@@ -157,6 +158,42 @@ def test_analysis_with_runs_in_order(repository):
 
     with pytest.raises(RunNotFoundError):
         repository.create_run("[test] Orphan", "test-model", analysis_id=uuid.uuid4())
+
+
+def test_an_analysis_is_shown_by_its_main_result(repository):
+    analysis, main = repository.create_analysis("[test] Main result", "test-model")
+
+    def shown():
+        [item] = [a for a in repository.list_analyses(limit=100) if a.id == analysis.id]
+        return item.status.value, item.not_possible, item.last_problem
+
+    def chat_run(status, summary=None):
+        run = repository.create_run("[test] More", "test-model", analysis_id=analysis.id, trigger="chat")
+        if summary:
+            step = repository.start_step(run.id, NodeId.ORCHESTRATOR)
+            repository.finish_step(step.id, StepStatus.FAILED, output={"summary": summary})
+        repository.finish_run(run.id, status)
+
+    repository.finish_run(main.id, RunStatus.FAILED, error="stopped in test")
+    assert shown() == ("failed", False, None)
+    again = repository.create_run("[test] Main result", "test-model", analysis_id=analysis.id)
+    assert shown() == ("pending", False, None)  # a run that works comes first
+    repository.finish_run(again.id, RunStatus.NEEDS_REVIEW)
+    assert shown() == ("needs_review", False, None)
+    chat_run(RunStatus.CANCELLED)
+    assert shown() == ("needs_review", False, "cancelled")
+    chat_run(RunStatus.FAILED, UNANSWERABLE)
+    assert shown() == ("needs_review", False, "not_possible")
+    chat_run(RunStatus.COMPLETED)
+    assert shown() == ("needs_review", False, None)
+
+
+def test_an_analysis_the_data_cannot_answer_is_not_possible(repository, run):
+    step = repository.start_step(run.id, NodeId.ORCHESTRATOR)
+    repository.finish_step(step.id, StepStatus.FAILED, output={"summary": UNANSWERABLE})
+    repository.finish_run(run.id, RunStatus.FAILED, error="No weather data.")
+    [item] = [a for a in repository.list_analyses(limit=100) if a.id == run.analysis_id]
+    assert item.status is RunStatus.FAILED and item.not_possible and item.last_problem is None
 
 
 def test_run_without_analysis_gets_one(repository, run):

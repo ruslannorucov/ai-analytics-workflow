@@ -38,7 +38,7 @@ def result_message(run: Run, status: RunStatus, insight: InsightOutput | None, e
 
 def post_calculation_result(
     repository: RunRepository, run: Run, status: RunStatus, insight: InsightOutput | None, error: str | None,
-    *, unanswerable: bool = False,
+    *, unanswerable: bool = False, continue_from: str | None = None,
 ) -> None:
     """Add the result of a chat calculation to the chat of its analysis. Never raises."""
     if run.trigger != "chat" or run.analysis_id is None:
@@ -48,6 +48,8 @@ def post_calculation_result(
         details = {"result_of": run.seq, "status": status.value}
         if unanswerable:
             details["unanswerable"] = True
+        if continue_from:
+            details["continue_from"] = continue_from
         repository.add_message(run.analysis_id, "assistant", kind, content, run_id=run.id, details=details)
     except Exception:  # the run itself is recorded; the chat simply misses this message
         logger.warning("Could not post the result of run %s in its chat", run.id, exc_info=True)

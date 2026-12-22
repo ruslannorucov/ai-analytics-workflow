@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 
-import { FINAL_TAB, retryKind, runLabel, takenOffers, unanswerableRuns, unmatchedNumbers } from '../state/chat';
+import {
+  chatItems, continueNode, editableQuestion, FINAL_TAB, retryKind, runLabel, takenOffers, unanswerableRuns, unmatchedNumbers,
+} from '../state/chat';
 import { FINAL_RUN_STATUSES } from '../state/runState';
+import CopyButton from './CopyButton';
 import { localTimes } from './format';
-import { CloseIcon, RobotIcon, SendIcon } from './icons';
-import { RunAgainButton, RunStatusButton } from './RunButtons';
+import { CloseIcon, EditIcon, RobotIcon, SendIcon } from './icons';
+import { RepeatRunButtons, RunStatusButton } from './RunButtons';
 import StatusPill from './StatusPill';
 
 /**
@@ -25,6 +28,10 @@ export default function ChatPanel({
   const { messages, pending, error, needsCode } = chat;
   const notPossible = unanswerableRuns(messages);
   const taken = takenOffers(messages);
+  // While an edited question is on its way, the old one is folded already.
+  const edit = pending?.editOf != null && { id: 'pending', details: { edit_of: pending.editOf } };
+  const items = chatItems(edit ? [...messages, edit] : messages).filter((item) => item !== edit);
+  const editable = editableQuestion(items);
 
   useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' });
@@ -78,25 +85,33 @@ export default function ChatPanel({
             )}
           </div>
         )}
-        {messages.map((message) =>
-          message.role === 'user' ? (
-            <div key={message.id} className="bubble-user chat-text">
-              {message.content}
-            </div>
+        {items.map((item) =>
+          item.replaced ? (
+            <details key={item.id} className="chat-replaced">
+              <summary>Replaced by your edit</summary>
+              {item.replaced.map((message) => (
+                <p key={message.id} className="chat-text small">
+                  <b>{message.role === 'user' ? 'You' : 'Analyst'}:</b> {message.content}
+                </p>
+              ))}
+            </details>
+          ) : item.role === 'user' ? (
+            <Question key={item.id} text={item.content} editable={item.id === editable?.id && !busy && !pending}
+              onEdit={(text) => onSend(text, item.id)} />
           ) : (
             <AnalystMessage
-              key={message.id}
-              message={message}
+              key={item.id}
+              message={item}
               runs={runs}
               notPossible={notPossible}
               shownRunId={shownRunId}
-              declined={declined.has(message.id)}
+              declined={declined.has(item.id)}
               messages={messages}
-              taken={taken.has(message.id)}
+              taken={taken.has(item.id)}
               locked={busy || Boolean(pending)}
-              onDecline={() => setDeclined((now) => new Set(now).add(message.id))}
-              onAccept={() => onAccept(message)}
-              onRetry={() => onRetry(message)}
+              onDecline={() => setDeclined((now) => new Set(now).add(item.id))}
+              onAccept={() => onAccept(item)}
+              onRetry={() => onRetry(item)}
               onStop={onStop}
               onRunAgain={onRunAgain}
               onShowRun={onShowRun}
@@ -166,6 +181,54 @@ export default function ChatPanel({
   );
 }
 
+/** A question of the user; the newest one can be edited and sent again. */
+function Question({ text, editable, onEdit }) {
+  const [draft, setDraft] = useState(null); // null: not editing
+  if (draft === null || !editable) {
+    return (
+      <div className="chat-question">
+        <div className="bubble-user chat-text">{text}</div>
+        {editable && (
+          <button type="button" className="icon-btn icon-btn-small" title="Edit and send again"
+            aria-label="Edit your question" onClick={() => setDraft(text)}>
+            <EditIcon size={15} />
+          </button>
+        )}
+      </div>
+    );
+  }
+  const send = (event) => {
+    event.preventDefault();
+    if (!draft.trim()) return;
+    onEdit(draft.trim());
+    setDraft(null);
+  };
+  return (
+    <form className="chat-edit" onSubmit={send}>
+      <textarea
+        className="field"
+        rows={3}
+        maxLength={2000}
+        value={draft}
+        autoFocus
+        aria-label="Edit your question"
+        onChange={(event) => setDraft(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) send(event);
+          if (event.key === 'Escape') {
+            event.stopPropagation(); // the chat stays open
+            setDraft(null);
+          }
+        }}
+      />
+      <div className="actions">
+        <button type="submit" className="btn btn-primary btn-small" disabled={!draft.trim()}>Send</button>
+        <button type="button" className="btn btn-small" onClick={() => setDraft(null)}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
 function AnalystMessage({
   message, runs, messages, notPossible, shownRunId, declined, taken, locked, onDecline, onAccept, onRetry, onStop,
   onRunAgain, onShowRun, onNewAnalysis,
@@ -195,7 +258,18 @@ function AnalystMessage({
           Try again
         </button>
       )}
-      {again === 'run' && <RunAgainButton onRunAgain={() => onRunAgain(message.run_id)} />}
+      {again === 'run' && (
+        <RepeatRunButtons
+          small
+          continueFrom={continueNode(runs.find((r) => r.id === message.run_id), runs, message.details.continue_from)}
+          onRunAgain={(options) => onRunAgain(message.run_id, options)}
+        />
+      )}
+      {message.kind === 'answer' && hasResult && (
+        <div className="chat-tools">
+          <CopyButton text={message.content} what="this answer" />
+        </div>
+      )}
       {message.kind === 'calculation' && (
         <CalculationCard
           message={message}
