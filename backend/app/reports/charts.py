@@ -15,8 +15,8 @@ import re
 from reportlab.graphics.charts.barcharts import HorizontalBarChart, VerticalBarChart
 from reportlab.graphics.charts.legends import Legend
 from reportlab.graphics.charts.linecharts import HorizontalLineChart
-from reportlab.graphics.widgets.markers import makeMarker
 from reportlab.graphics.shapes import Drawing, String
+from reportlab.graphics.widgets.markers import makeMarker
 from reportlab.lib import colors
 
 from app.models.agent_outputs import ChartSpec, JsonScalar, QueryOutput
@@ -130,6 +130,13 @@ def chart_caption(spec: ChartSpec, query: QueryOutput) -> str:
     rows, total = chart_rows(spec, query)
     shown = f"first {len(rows)} of {total:,} rows" if len(rows) < total else f"{total:,} rows"
     return f"Source: {query.purpose} ({shown}). Values: {', '.join(_humanize(c) for c in spec.y)}."
+
+
+def chart_series(spec: ChartSpec, query: QueryOutput) -> tuple[list[str], list[tuple[str, list[float | None]]]]:
+    """The category labels and the (name, values) of each series: what PowerPoint and Excel draw natively."""
+    rows, _ = chart_rows(spec, query)
+    labels = _labels([row.get(spec.x) for row in rows])
+    return labels, [(_humanize(c), [_number(row.get(c)) for row in rows]) for c in spec.y]
 
 
 # -- helpers ----------------------------------------------------------------------------------

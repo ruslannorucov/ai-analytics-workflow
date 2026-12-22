@@ -17,7 +17,7 @@ backend/app/
                      GET and POST /analyses/{id}/messages (the analysis chat, M1 PR 5)
     runs.py          POST /runs, GET /runs, GET /runs/{id}, POST /runs/{id}/approval
     reports.py       GET, PUT, DELETE /runs/{id}/report/charts, POST .../undo (chart edits, M1 PR 7b),
-                     GET /runs/{id}/report.pdf
+                     GET /runs/{id}/report.{pdf,pptx,xlsx}
     events.py        GET /runs/{id}/events (SSE, Phase 5)
   workflow/          workflow definition, LangGraph graph, runner, background executor
   models/            statuses, node ids and structured agent outputs
@@ -57,12 +57,13 @@ from the code, where every endpoint can be tried from the browser.
 | `POST /analyses/{id}/messages/{message_id}/accept` | The "Calculate" button of an `offer`: starts the offered calculation without an LLM call. Returns the user's yes and the `calculation` answer. Needs the access code. | 201, 401, 404, 409 a run still working or the offer was taken already |
 | `GET /analyses/{id}/final-report` | The newest final report: `version`, `source` (`button` or `chat`), `model`, `content` (the Report Agent's `headline`, `summary`, `takeaways` with the calculations they rest on, `recommendations`, `next_questions` and the `number_check` of each), `sections` (one per result: `run_id`, `seq`, `question`, `status`, its `report`, `analysis`, `plan` and `quality` as they are now; charts from `/runs/{run_id}/report/charts`) and `new_results` (results newer than this version). See [agents.md](agents.md#report-agent-the-final-report-m1-pr-7d). | 200, 404 none yet |
 | `POST /analyses/{id}/final-report` | The "Combine results" button: the Report Agent writes a new version (one LLM call). Returns the request and the `final_report` answer as chat messages. Needs the access code. | 201, 401, 404, 409 a run still working or fewer than two results |
+| `GET /analyses/{id}/final-report.{format}` | The newest final report as a `pdf`, `pptx` or `xlsx` file, each result as it is now. No LLM call. | 200, 404 none yet, 422 another format |
 | `DELETE /analyses/{id}` | Removes the analysis and its runs from the history (hidden, like `DELETE /runs/{id}`). | 204, 404, 409 a run still working |
 | `POST /runs` | Records a new run and starts it in the background. The run gets an analysis of its own, with the question as the brief (same as `POST /analyses`). Body: `{"question": "...", "model": null, "dataset": null}` (empty = the default). An unknown model or dataset is a 422. Returns the run with status `pending` and a `Location` header at once. | 201, 422 invalid input, 503 database down |
 | `GET /runs?limit=20&offset=0` | Most recent runs first (limit 1 to 100). | 200 |
 | `GET /runs/{id}` | One run with its steps (`steps` fills as agents run). | 200, 404, 422 not a UUID |
 | `GET /runs/{id}/events` | Live events of the run over SSE, from the start (or after `Last-Event-ID` / `?after=`) to `run_completed`. A finished run is replayed. See [live-events.md](live-events.md). | 200 `text/event-stream`, 404 |
-| `GET /runs/{id}/report.pdf` | The run's report as a PDF download, with the edited charts. See "Report PDF" below. | 200 `application/pdf`, 404, 409 no report |
+| `GET /runs/{id}/report.{format}` | The run's report as a file, with the edited charts: `pdf`, `pptx` (PowerPoint) or `xlsx` (Excel). See "Report exports" below. | 200, 404, 409 no report, 422 another format |
 | `GET /runs/{id}/report/charts` | The charts the report shows (`charts`), the agents' charts (`original`) and the saved edit shown (`version`, 0 = none). See "Report chart edits" below. | 200, 404, 409 no report |
 | `PUT /runs/{id}/report/charts` | Saves edited charts as a new version. Body: `{"charts": [...], "base_version": 0, "source": "panel"}`, at most 4 charts. Needs the access code. | 200, 401, 404, 409 no report or changed since `base_version`, 422 a chart cannot be drawn (reason in `detail`) |
 | `POST /runs/{id}/report/charts/undo` | Back to the version before the newest one. Needs the access code. | 200, 401, 404, 409 |
@@ -212,7 +213,30 @@ token budget, and the writer role keeps having no DELETE privilege. A run that i
 still working answers `409`. With `DEMO_ACCESS_CODE` set it needs the
 `X-Access-Code` header, like asking a question.
 
-## Report PDF
+## Report exports
+
+The Export menu offers three files, each a snapshot of the report as it is now
+(with edited charts), built from the run history only (no LLM call, no new query;
+`app/reports/exports.py`):
+
+| Format | What it holds | Built with |
+|---|---|---|
+| `pdf` | The report to read, share and print (below) | ReportLab |
+| `pptx` | 16:9 slides in the same order: title, summary with key numbers, one slide per figure (the slide title is the chart's message; the chart is a native PowerPoint chart, editable there), findings, recommendations, possible causes, how it was made | python-pptx (`app/reports/slides.py`) |
+| `xlsx` | Report sheet (the text), Metrics (values as numbers), one sheet per query with its rows as an Excel table and the report's figures for it as native Excel charts, SQL, Data quality, About | openpyxl (`app/reports/workbook.py`) |
+
+The Excel data sheets hold the rows the run kept (up to 400 per query, the rows it
+charted), not every row of a large result; each sheet says "first N of M rows" and
+the SQL sheet has the query to get them all. Text that starts with `=`, `+`, `-` or
+`@` is stored as text, never as a formula (no formula injection from the data).
+
+A final report (`GET /analyses/{id}/final-report.{format}`) has the same three
+formats: the Report Agent's summary, takeaways and recommendations first, then
+each result (in PowerPoint after a divider slide; in Excel as `R1 ...`, `R2 ...`
+sheets with a Result column in Metrics, SQL and Data quality), then the appendix.
+Figures are numbered across the results.
+
+### The PDF
 
 `GET /runs/{id}/report.pdf` returns the Insight Agent's report as a file
 (`Content-Disposition: attachment`, named `analytics-report-<date>-<run>.pdf`).

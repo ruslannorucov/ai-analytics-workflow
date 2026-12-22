@@ -65,6 +65,34 @@ class ReportContent:
         return key_metrics(self.insight, self.analysis)
 
 
+@dataclass(frozen=True)
+class FinalSection:
+    """One result of a final report: its number, its tab name and its report as it is now."""
+
+    seq: int
+    label: str
+    content: ReportContent
+
+
+@dataclass(frozen=True)
+class FinalReportContent:
+    """What goes into a final report's exports: the Report Agent's text and each result's report."""
+
+    analysis_id: UUID
+    brief: str
+    dataset_name: str
+    version: int
+    created_at: dt.datetime
+    model: str
+    headline: str
+    summary: str
+    takeaways: list[tuple[str, list[int]]]  # statement, the result numbers it rests on
+    recommendations: list[str]
+    next_questions: list[str]
+    unmatched: list[str]  # numbers of the Report Agent's text that our code found nowhere in the results
+    sections: list[FinalSection]
+
+
 def build_report_content(
     run: Run, steps: list[RunStep], dataset_name: str | None = None, edit: ReportEdit | None = None
 ) -> ReportContent:

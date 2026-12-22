@@ -24,3 +24,5 @@ reportlab>=5.1,<5.2
 # queried with DuckDB, an in-process analytical SQL engine (no server)
 duckdb>=2.0,<2.1
 openpyxl>=3.1,<3.2
+# M1 PR 7e: report export to PowerPoint with native (editable) charts; Excel export uses openpyxl above
+python-pptx>=1.0.2,<1.1

@@ -123,7 +123,10 @@ export const undoReportCharts = (runId) => request(`/runs/${runId}/report/charts
 export const resetReportCharts = (runId) => request(`/runs/${runId}/report/charts`, { method: 'DELETE' });
 
 /** URL of the run's report as a PDF file (a plain link: the browser downloads it). */
-export const reportPdfUrl = (runId) => `${BASE}/runs/${runId}/report.pdf`;
+/** A report as a file to download: format pdf, pptx (PowerPoint) or xlsx (Excel). */
+export const reportFileUrl = (runId, format) => `${BASE}/runs/${runId}/report.${format}`;
+/** The newest final report of an analysis as a file. */
+export const finalReportFileUrl = (analysisId, format) => `${BASE}/analyses/${analysisId}/final-report.${format}`;
 
 /** URL of the run's live event stream (Server-Sent Events). */
 export const runEventsUrl = (runId) => `${BASE}/runs/${runId}/events`;

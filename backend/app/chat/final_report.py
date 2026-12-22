@@ -119,3 +119,46 @@ def sections_of(calculations: list[Calculation], run_ids: list) -> tuple[list[Ca
     """(the results of the final report as they are now, in its order; newer results it does not have yet)."""
     by_id = {c.run.id: c for c in results(calculations)}
     return [by_id[i] for i in run_ids if i in by_id], [c for c in results(calculations) if c.run.id not in run_ids]
+
+
+def result_label(run, messages) -> str:
+    """A result's name, as on its tab: the chat's short title for a calculation, else its question."""
+    for message in messages:
+        if message.kind == "calculation" and message.run_id == run.id and (message.details or {}).get("title"):
+            return message.details["title"]
+    return run.question
+
+
+def build_final_content(repository, analysis: Analysis, final, dataset_name: str):
+    """The final report as its exports need it: the stored text and each result's report as it is now."""
+    from app.reports.content import (
+        FinalReportContent,
+        FinalSection,
+        ReportNotAvailableError,
+        build_report_content,
+    )
+
+    runs = {run.id: run for run in repository.list_analysis_runs(analysis.id)}
+    messages = repository.list_messages(analysis.id)
+    sections = []
+    for run_id in final.run_ids:
+        run = runs.get(run_id)
+        if run is None:  # removed since
+            continue
+        try:
+            content = build_report_content(run, repository.list_steps(run.id), dataset_name,
+                                           repository.latest_report_edit(run.id))
+        except ReportNotAvailableError:
+            continue
+        sections.append(FinalSection(seq=run.seq, label=result_label(run, messages), content=content))
+    text = final.content
+    checks = text.get("number_check", {})
+    unmatched = [n for c in [checks.get("headline"), checks.get("summary"), *checks.get("takeaways", [])] if c
+                 for n in c.get("unmatched", [])]
+    return FinalReportContent(
+        analysis_id=analysis.id, brief=analysis.brief, dataset_name=dataset_name, version=final.version,
+        created_at=final.created_at, model=final.model, headline=text["headline"], summary=text["summary"],
+        takeaways=[(t["statement"], list(t.get("calculations", []))) for t in text.get("takeaways", [])],
+        recommendations=list(text.get("recommendations", [])), next_questions=list(text.get("next_questions", [])),
+        unmatched=list(dict.fromkeys(unmatched)), sections=sections,
+    )

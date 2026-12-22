@@ -429,3 +429,30 @@ def test_final_report(client, db_settings, repository, datasets, executor):
 
 def test_final_report_needs_the_access_code(locked_client):
     assert locked_client.post(f"/analyses/{uuid.uuid4()}/final-report").status_code == 401
+
+
+def test_report_exports(client, repository):
+    run = _finished_report_run(repository)
+    for fmt, media in [("pptx", "presentationml.presentation"), ("xlsx", "spreadsheetml.sheet")]:
+        response = client.get(f"/runs/{run.id}/report.{fmt}")
+        assert response.status_code == 200 and response.headers["content-type"].endswith(media)
+        assert f'.{fmt}"' in response.headers["content-disposition"] and response.content.startswith(b"PK")
+    assert client.get(f"/runs/{run.id}/report.docx").status_code == 422
+
+
+def test_final_report_exports(client, db_settings, repository, datasets, executor):
+    llm = FakeLlm({"FinalReportText": [FINAL]})
+    chat = AnalystChat(db_settings, repository, datasets, start_run=executor.start, llm_factory=lambda m, b: llm)
+    client.app.dependency_overrides[get_analyst_chat] = lambda: chat
+    try:
+        analysis, _ = finished_analysis(repository)
+        add_result(repository, analysis)
+        url = f"/analyses/{analysis.id}/final-report"
+        assert client.get(f"{url}.pdf").status_code == 404
+        client.post(url)
+        pdf = client.get(f"{url}.pdf")
+        assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF-") and "-v1.pdf" in pdf.headers["content-disposition"]
+        for fmt in ("pptx", "xlsx"):
+            assert client.get(f"{url}.{fmt}").content.startswith(b"PK")
+    finally:
+        client.app.dependency_overrides.pop(get_analyst_chat)

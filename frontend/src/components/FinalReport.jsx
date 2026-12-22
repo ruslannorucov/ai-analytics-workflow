@@ -1,4 +1,6 @@
+import { finalReportFileUrl } from '../api/client';
 import { runLabel } from '../state/chat';
+import ExportMenu from './ExportMenu';
 import { evidenceText, DataQuality } from './Report';
 import ReportCharts from './ReportCharts';
 import { AlertIcon, CheckIcon } from './icons';
@@ -17,7 +19,7 @@ function unmatched(content) {
  * The final report of an analysis, laid out like one report (answer first): the Report
  * Agent's overall answer, takeaways and recommendations; then each result's own report
  * as it is now (its charts are the same live, editable charts as in its tab); then one
- * appendix with how each result was made. Export comes with the Export menu (PR 7e).
+ * appendix with how each result was made. Export: the newest version as PDF, PowerPoint or Excel.
  */
 export default function FinalReport({
   final, analysis, dataset, messages, chartRevisions, editable, onOpenRun, onCombine,
@@ -41,6 +43,7 @@ export default function FinalReport({
           <p className="report-subtitle">{analysis?.brief}</p>
           <p className="muted small">{meta.filter(Boolean).join(' · ')}</p>
         </div>
+        <ExportMenu url={(format) => finalReportFileUrl(final.analysisId, format)} what="the final report" />
       </header>
 
       {final.new_results.length > 0 && (
