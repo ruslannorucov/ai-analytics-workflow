@@ -1,6 +1,7 @@
 """Request and response bodies of the API (the stored records live in app/history/models.py)."""
 
-from typing import Literal
+import datetime as dt
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -120,3 +121,31 @@ class HealthResponse(BaseModel):
 
 class UploadList(BaseModel):
     items: list[Upload]
+
+
+class FinalReportSection(BaseModel):
+    """One result of the final report: its run's report as it is now (charts: GET /runs/{id}/report/charts)."""
+
+    run_id: UUID
+    seq: int
+    question: str
+    status: str
+    report: dict[str, Any] = Field(description="The Insight Agent's report (InsightReport).")
+    analysis: dict[str, Any] | None = Field(description="The SQL results and metrics (SqlAnalysisResult).")
+    plan: dict[str, Any] | None = Field(description="The approved plan (AnalysisPlan).")
+    quality: dict[str, Any] | None = Field(description="The Data Quality Agent's checks (QualityReport).")
+
+
+class FinalReportView(BaseModel):
+    """The newest final report of an analysis: the Report Agent's text, then one section per result."""
+
+    version: int
+    created_at: dt.datetime
+    source: str = Field(description="button or chat")
+    model: str
+    content: dict[str, Any] = Field(
+        description="headline, summary, takeaways [{statement, calculations}], recommendations, next_questions, "
+                    "number_check {headline, summary, takeaways}."
+    )
+    sections: list[FinalReportSection]
+    new_results: list[UUID] = Field(description="Results that finished after this version: combine again to add them.")

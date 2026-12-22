@@ -11,6 +11,8 @@
                                         when it ends its result is posted here (results.py)
                     edit_charts:        the chart list is checked by code and saved as a
                                         new version of that report (source "chat")
+                    combine_results:    the Report Agent writes the final report over all
+                                        results (final_report.py); combine() is the button
                     suggest_new_analysis: recorded with the suggested brief
 
 While a run of the analysis is still working the chat waits (AnalysisBusyError):
@@ -33,6 +35,8 @@ from app.reports.edits import ReportEditError, check_edit
 
 from .agent import NODE, ChatDecision, decide
 from .context import Calculation, context_text, evidence, load_calculations
+from .final_report import MIN_RESULTS, results, write_final_report
+from .final_report import NODE as REPORT_NODE
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +47,10 @@ LlmFactory = Callable[[str, TokenBudget], StructuredLlm]
 
 class AnalysisBusyError(Exception):
     """A run of the analysis has not finished yet."""
+
+
+class NotEnoughResultsError(Exception):
+    """A final report needs at least two results with a report."""
 
 
 class OfferNotOpenError(Exception):
@@ -76,14 +84,9 @@ class AnalystChat:
         context = context_text(analysis, calculations, self._dataset_name(analysis.dataset),
                                self._data_notes(analysis.dataset), open_seq)
 
-        budget = TokenBudget(
-            max_tokens_per_run=self.settings.llm_max_tokens_per_run,
-            daily_token_limit=self.settings.llm_daily_token_limit,
-            used_today=self.repository.tokens_used_today(),
-        )
         llm = None
         try:
-            llm = self._llm_factory(model, budget)
+            llm = self._llm_factory(model, self._budget())
             decision = decide(llm, context, [(m.role, m.content) for m in history], text)
         except LlmError as exc:  # written for users, e.g. "Daily token limit ... is reached."
             logger.warning("Chat of analysis %s got no answer: %s", analysis_id, exc)
@@ -102,6 +105,8 @@ class AnalystChat:
             return [question, self._record(analysis_id, "offer", decision.reply, llm, model, details=details)]
         if decision.action == "edit_charts":
             return [question, self._edit_charts(analysis_id, decision, calculations, open_seq, llm, model)]
+        if decision.action == "combine_results":
+            return [question, self._combine(analysis, calculations, "chat", decision.reply, llm, model)]
         if decision.action == "suggest_new_analysis":
             details = {"brief": decision.new_analysis_brief}
             return [question, self._record(analysis_id, "new_analysis", decision.reply, llm, model, details=details)]
@@ -134,6 +139,57 @@ class AnalystChat:
                               details={"task": task, "title": title, "offer": message_id})
         self.start_run(run.id)
         return [question, answer]
+
+    def combine(self, analysis_id: UUID) -> list[AnalysisMessage]:
+        """The "Combine results" button: the Report Agent writes the final report (a new version).
+
+        Records the request and the answer in the chat, like a chat message would.
+        Raises RunNotFoundError, AnalysisBusyError and NotEnoughResultsError.
+        """
+        analysis, runs = self._ready(analysis_id)
+        calculations = load_calculations(self.repository, runs)
+        if len(results(calculations)) < MIN_RESULTS:
+            raise NotEnoughResultsError("A final report combines at least two results. Ask for another calculation first.")
+        model = runs[-1].model if runs else self.settings.llm_model
+        question = self.repository.add_message(analysis_id, "user", "question", "Combine the results into a final report.")
+        llm = None
+        try:
+            llm = self._llm_factory(model, self._budget())
+        except LlmError as exc:
+            return [question, self._record(analysis_id, "error", f"I could not write the final report: {exc}", llm, model)]
+        return [question, self._combine(analysis, calculations, "button", None, llm, model)]
+
+    def _combine(self, analysis, calculations: list[Calculation], source: str, reply: str | None, llm,
+                 model: str) -> AnalysisMessage:
+        """Write and save the final report; the answer announces it (or says why there is none)."""
+        combined = results(calculations)
+        if len(combined) < MIN_RESULTS:
+            text = ("There is one result so far, and its report already is the final report. "
+                    "Ask for another calculation first, then I can combine them.")
+            return self._record(analysis.id, "answer", text, llm, model)
+        try:
+            content = write_final_report(llm, analysis, combined, self._dataset_name(analysis.dataset),
+                                         self._data_notes(analysis.dataset))
+        except LlmError as exc:
+            logger.warning("Final report of analysis %s not written: %s", analysis.id, exc)
+            return self._record(analysis.id, "error", f"I could not write the final report: {exc}", llm, model)
+        except Exception as exc:
+            message = internal_error(logger, "The final report could not be written because of an internal error",
+                                     exc, log_message=f"Final report of analysis {analysis.id} failed")
+            return self._record(analysis.id, "error", message, llm, model)
+        final = self.repository.add_final_report(
+            analysis.id, [c.run.id for c in combined], content, source, getattr(llm, "model_name", model)
+        )
+        text = reply or f"I combined the {len(combined)} results into a final report."
+        details = {"version": final.version, "headline": content["headline"], "results": len(combined)}
+        return self._record(analysis.id, "final_report", text, llm, model, details=details)
+
+    def _budget(self) -> TokenBudget:
+        return TokenBudget(
+            max_tokens_per_run=self.settings.llm_max_tokens_per_run,
+            daily_token_limit=self.settings.llm_daily_token_limit,
+            used_today=self.repository.tokens_used_today(),
+        )
 
     def _ready(self, analysis_id: UUID):
         """The analysis and its runs, when no run is still working."""
@@ -181,7 +237,7 @@ class AnalystChat:
 
     def _record(self, analysis_id: UUID, kind: str, content: str, llm, model: str, *,
                 run_id: UUID | None = None, details: dict | None = None) -> AnalysisMessage:
-        usage = llm.usage_for(NODE) if llm is not None else TokenUsage()
+        usage = llm.usage_for(NODE) + llm.usage_for(REPORT_NODE) if llm is not None else TokenUsage()
         return self.repository.add_message(
             analysis_id, "assistant", kind, content, run_id=run_id, details=details,
             model=getattr(llm, "model_name", model), tokens=(usage.input_tokens, usage.output_tokens),

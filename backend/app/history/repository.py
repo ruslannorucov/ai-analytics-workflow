@@ -34,6 +34,7 @@ from .models import (
     AnalysisMessage,
     AnalysisSummary,
     CapabilityGapRecord,
+    FinalReport,
     ReportEdit,
     Run,
     RunEvent,
@@ -52,6 +53,7 @@ _STEP_COLUMNS = """id, run_id, node_id, attempt, status, started_at, finished_at
 _ANALYSIS_COLUMNS = "id, title, brief, dataset, kind, created_at"
 _UPLOAD_COLUMNS = "id, name, filename, size_bytes, profile, data_bytes, created_at"
 _EDIT_COLUMNS = "run_id, version, charts, source, created_at"
+_FINAL_COLUMNS = "analysis_id, version, run_ids, content, source, model, created_at"
 _MESSAGE_COLUMNS = "id, analysis_id, seq, role, kind, content, run_id, details, model, total_tokens, created_at"
 TITLE_LENGTH = 120
 _EVENT_COLUMNS = "id, run_id, seq, event_type, node_id, payload, created_at"
@@ -261,6 +263,38 @@ class RunRepository:
             ).one_or_none()
         if row is None:
             raise RunNotFoundError(f"Upload {upload_id} not found.")
+
+    # -- final reports --------------------------------------------------------------
+
+    def latest_final_report(self, analysis_id: UUID) -> FinalReport | None:
+        """The newest version of the analysis's final report (None: never combined)."""
+        with self._transaction() as conn:
+            row = conn.execute(
+                text(f"SELECT {_FINAL_COLUMNS} FROM app.final_reports WHERE analysis_id = :id "
+                     "ORDER BY version DESC LIMIT 1"),
+                {"id": analysis_id},
+            ).one_or_none()
+        return FinalReport.model_validate(row) if row else None
+
+    def add_final_report(self, analysis_id: UUID, run_ids: list[UUID], content: JsonInput, source: str,
+                         model: str) -> FinalReport:
+        """Save the next version of the final report."""
+        with self._transaction() as conn:
+            found = conn.execute(  # one version at a time per analysis
+                text("SELECT 1 FROM app.analyses WHERE id = :id FOR UPDATE"), {"id": analysis_id}
+            ).one_or_none()
+            if found is None:
+                raise RunNotFoundError(f"Analysis {analysis_id} not found.")
+            row = conn.execute(
+                text(
+                    "INSERT INTO app.final_reports (analysis_id, version, run_ids, content, source, model) "
+                    "SELECT :id, coalesce(max(version), 0) + 1, :run_ids, CAST(:content AS jsonb), :source, :model "
+                    f"FROM app.final_reports WHERE analysis_id = :id RETURNING {_FINAL_COLUMNS}"
+                ),
+                {"id": analysis_id, "run_ids": list(run_ids), "content": _json(content), "source": source,
+                 "model": model},
+            ).one()
+        return FinalReport.model_validate(row)
 
     # -- report edits ---------------------------------------------------------------
 

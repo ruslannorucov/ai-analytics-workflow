@@ -4,7 +4,8 @@ import uuid
 
 import pytest
 
-from app.chat import AnalysisBusyError, AnalystChat, ChatDecision, OfferNotOpenError
+from app.chat import AnalysisBusyError, AnalystChat, ChatDecision, NotEnoughResultsError, OfferNotOpenError
+from app.chat.final_report import FinalReportText
 from app.chat.context import context_text, load_calculations
 from app.history import RunNotFoundError
 from app.llm import LlmError
@@ -25,6 +26,18 @@ BRIEF = "[test] Why did late deliveries rise in 2018?"
 def finished_analysis(repository, brief=BRIEF):
     """An analysis whose first run finished with a plan, SQL results and a report."""
     analysis, run = repository.create_analysis(brief, "test-model")
+    _finish(repository, run)
+    return analysis, run
+
+
+def add_result(repository, analysis, task="Late delivery rate by state in 2018."):
+    """Another finished calculation of the analysis (as if asked for in the chat)."""
+    run = repository.create_run(task, "test-model", analysis_id=analysis.id, trigger="chat")
+    _finish(repository, run)
+    return run
+
+
+def _finish(repository, run):
     outputs = [
         OrchestratorOutput(status="completed", summary="Plan.", next_action="continue", payload=PLAN),
         SqlAnalysisOutput(status="completed", summary="Ran.", next_action="continue", payload=ANALYSIS),
@@ -34,14 +47,13 @@ def finished_analysis(repository, brief=BRIEF):
         step = repository.start_step(run.id, output.agent.value)
         repository.finish_step(step.id, StepStatus.COMPLETED, output=output.model_dump(mode="json"))
     repository.finish_run(run.id, RunStatus.COMPLETED)
-    return analysis, run
 
 
 class Chat:
     """AnalystChat with a fake LLM; remembers the runs it started."""
 
-    def __init__(self, settings, repository, datasets, *decisions):
-        self.llm = FakeLlm({"ChatDecision": list(decisions)})
+    def __init__(self, settings, repository, datasets, *decisions, reports=()):
+        self.llm = FakeLlm({"ChatDecision": list(decisions), "FinalReportText": list(reports)})
         self.started = []
         self.models = []
         self.service = AnalystChat(settings, repository, datasets, start_run=self.started.append,
@@ -57,7 +69,7 @@ class Chat:
 
 @pytest.fixture
 def chat(db_settings, repository, datasets):
-    return lambda *decisions: Chat(db_settings, repository, datasets, *decisions)
+    return lambda *decisions, reports=(): Chat(db_settings, repository, datasets, *decisions, reports=reports)
 
 
 def test_answer_from_the_stored_results_with_a_number_check(chat, repository):
@@ -250,3 +262,59 @@ def test_a_yes_in_the_chat_carries_out_the_offer(chat, repository):
     repository.finish_run(answer.run_id, RunStatus.FAILED, error="stopped in test")
     with pytest.raises(OfferNotOpenError):
         c.service.accept_offer(analysis.id, offer.id)
+
+
+FINAL = FinalReportText(
+    headline="Late deliveries peaked at 21.4% in March 2018, and 99% of it is unexplained.",
+    summary="The late rate peaked in March.\n\nBy state, the picture is the same.",
+    takeaways=[{"statement": "March was the worst month.", "calculations": [1, 2, 2, 9]}],
+    recommendations=["Review carrier capacity before March."],
+)
+
+
+@pytest.mark.parametrize("words", ["combine everything into one report", "hamısını birləşdir", "yekun hesabat hazırla"])
+def test_combine_in_the_chat_writes_the_final_report(chat, repository, words):
+    analysis, first = finished_analysis(repository)
+    second = add_result(repository, analysis)
+    c = chat(ChatDecision(action="combine_results", reply="I am putting both results in a final report."),
+             reports=[FINAL])
+    _, answer = c.reply(analysis.id, words)
+
+    assert (answer.kind, answer.content) == ("final_report", "I am putting both results in a final report.")
+    assert answer.details == {"version": 1, "headline": FINAL.headline, "results": 2}
+    assert answer.total_tokens == 240  # the chat's decision and the Report Agent's text
+    final = repository.latest_final_report(analysis.id)
+    assert (final.version, final.source, final.run_ids) == (1, "chat", [first.id, second.id])
+    assert final.content["takeaways"][0]["calculations"] == [1, 2]  # unknown and repeated numbers dropped
+    check = final.content["number_check"]
+    assert check["headline"]["checked"] == ["21.4"] and check["headline"]["unmatched"] == ["99"]
+    assert len(check["takeaways"]) == 1
+
+    prompt = c.llm.calls_for("FinalReportText")[0]
+    assert prompt["node"] == "report_agent" and "Calculation 2" in prompt["user"] and BRIEF in prompt["user"]
+
+
+def test_combine_needs_two_results(chat, repository):
+    analysis, _ = finished_analysis(repository)
+    c = chat(ChatDecision(action="combine_results", reply="Combining."))
+    _, answer = c.reply(analysis.id, "make the final report")
+    assert answer.kind == "answer" and "one result so far" in answer.content
+    assert repository.latest_final_report(analysis.id) is None and c.llm.calls_for("FinalReportText") == []
+    with pytest.raises(NotEnoughResultsError):
+        c.service.combine(analysis.id)
+    assert len(repository.list_messages(analysis.id)) == 2  # the button recorded nothing
+
+
+def test_the_combine_button_adds_a_version(chat, repository):
+    analysis, _ = finished_analysis(repository)
+    add_result(repository, analysis)
+    c = chat(reports=[FINAL, LlmError("Daily token limit of 10 tokens is reached."), FINAL])
+    question, answer = c.service.combine(analysis.id)
+    assert (question.role, question.content) == ("user", "Combine the results into a final report.")
+    assert answer.kind == "final_report" and answer.details["version"] == 1 and answer.total_tokens == 120
+    assert c.llm.calls_for("ChatDecision") == []  # the button needs no chat decision
+
+    _, failed = c.service.combine(analysis.id)
+    assert failed.kind == "error" and "Daily token limit" in failed.content
+    _, again = c.service.combine(analysis.id)
+    assert again.details["version"] == 2 and repository.latest_final_report(analysis.id).source == "button"

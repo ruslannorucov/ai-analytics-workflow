@@ -24,7 +24,7 @@ import Header from './components/Header';
 import NewAnalysis from './components/NewAnalysis';
 import { Notice } from './components/Notice';
 import Sidebar from './components/Sidebar';
-import { invitationSeen, invitationText, isAnalysisBusy, markInvitationSeen } from './state/chat';
+import { FINAL_TAB, invitationSeen, invitationText, isAnalysisBusy, markInvitationSeen } from './state/chat';
 import { analysisHash, parseHash } from './state/location';
 import { buildRunState, FINAL_RUN_STATUSES, insightReport } from './state/runState';
 import { useAnalysisChat } from './state/useAnalysisChat';
@@ -112,6 +112,7 @@ export default function App() {
 
   const runs = analysis?.id === analysisId ? analysis.runs : [];
   const runId = (runs.some((r) => r.id === pickedRunId) ? pickedRunId : runs.at(-1)?.id) ?? null;
+  const finalOpen = pickedRunId === FINAL_TAB && runs.length > 0; // the final report instead of a run
 
   const stream = useRunStream(runId);
   const replay = useReplay(stream.events, runId);
@@ -153,10 +154,14 @@ export default function App() {
 
   // A calculation from the chat is the newest run: show it in the middle, where its SQL waits
   // for approval (on a phone the chat covers the screen, so it steps aside).
-  // A chart the chat changed: show that report, where the change is.
-  const { send: sendToChat, accept: acceptInChat, unlock: unlockChatCode } = chat;
+  // A chart the chat changed: show that report, where the change is. A final report: show it.
+  const { send: sendToChat, accept: acceptInChat, combine: combineInChat, unlock: unlockChatCode } = chat;
   const afterAnswer = useCallback(
     (answer) => {
+      if (answer?.kind === 'final_report') {
+        setPickedRunId(FINAL_TAB);
+        return;
+      }
       if (answer?.kind === 'chart_edit' && answer.run_id && answer.details?.version != null) {
         setPickedRunId(answer.run_id);
         return;
@@ -173,10 +178,16 @@ export default function App() {
   const askAnalyst = useCallback(
     async (text) => {
       openChat();
-      afterAnswer(await sendToChat(text, runId));
+      afterAnswer(await sendToChat(text, { runId: finalOpen ? null : runId }));
     },
-    [openChat, sendToChat, afterAnswer, runId],
+    [openChat, sendToChat, afterAnswer, runId, finalOpen],
   );
+
+  // The button answers in the chat too (and asks for the access code there).
+  const combineResults = useCallback(async () => {
+    openChat();
+    afterAnswer(await combineInChat());
+  }, [openChat, combineInChat, afterAnswer]);
 
   const acceptOffer = useCallback(async (offer) => afterAnswer(await acceptInChat(offer)), [acceptInChat, afterAnswer]);
 
@@ -400,6 +411,8 @@ export default function App() {
             analysis={analysis}
             runId={runId}
             onPickRun={setPickedRunId}
+            finalOpen={finalOpen}
+            onCombine={busy || replay.replaying ? null : combineResults}
             state={state}
             workflow={runWorkflow}
             stream={stream}
@@ -426,7 +439,7 @@ export default function App() {
           key={analysisId}
           chat={chat}
           runs={runs}
-          shownRunId={runId}
+          shownRunId={finalOpen ? null : runId}
           busy={busy}
           invitation={invitationText(report)}
           suggestions={replay.replaying ? [] : (report?.follow_up_questions ?? [])}

@@ -81,6 +81,18 @@ the latest by default; with more than one, chips above the canvas pick another.
 The page scrolls to the plan or SQL card when one opens, and to the result when
 the run ends, but not when an analysis that had already ended is opened.
 
+## Final report (M1 PR 7d)
+
+With two or more results, "Combine results" appears at the end of the result tabs
+(or say it in the chat, in any words). The Report Agent's final report opens in its
+own "Final report" tab: the overall answer, key takeaways (each links to the results
+it rests on), recommendations, then one section per result (its headline, answer,
+figures and findings, with "Open this result"), questions to ask next, and one
+appendix with the approach, data quality and SQL of each result. Its figures are the
+results' own live charts: an edit here is an edit in that result's tab. When newer
+results finish, a note and the button offer "Update final report" (a new version).
+Export comes with the Export menu (PR 7e).
+
 ## Analysis chat (M1 PR 5)
 
 A round robot button sits at the bottom right of an open analysis. When a run
@@ -99,6 +111,7 @@ the right and hides while the chat is open.
 | `calculation` | A card with the calculation's number, status and task; when it ends, its result (the report's headline and answer) follows as a new message with "Show the full report". The new run becomes the shown run (the middle follows it; its SQL waits for approval there); "Show this calculation" brings it back later. On a phone the chat steps aside |
 | `offer` | New numbers are needed: a card "Not calculated yet: ..." with the task, "Calculate" (starts it with no LLM call, `POST .../messages/{id}/accept`) and "No, thanks". A yes in the chat does the same. Once taken, the card says so and the calculation card follows |
 | `chart_edit` | The chat changed a report's charts ("make it a bar chart"): a card "Charts changed · Version n" with the tab's name. The middle switches to that report and reads its charts again (Undo and Reset under the charts work as for a panel edit). Each message sends the open tab (`run_id`), so "this chart" means the chart on screen. A change the code refused is a plain answer that says why |
+| `final_report` | The results were combined: a card "Final report · Version n" with its headline and "Show the final report". The middle opens the final report |
 | `new_analysis` | A card with the suggested brief: "Start a new analysis" opens the new analysis screen with it filled in, "No, continue here" keeps the chat going |
 | `error` | The reason (e.g. the daily token limit), in red |
 
@@ -152,7 +165,8 @@ frontend/
       SqlDetails.jsx    guard checks, attempts, SQL that ran
       Notice.jsx        one-line messages
       ChatLauncher.jsx  the robot button and its invitation bubble
-      ChatPanel.jsx     the analysis chat: messages, offer, calculation, chart change and new analysis cards, input
+      ChatPanel.jsx     the analysis chat: messages, offer, calculation, chart change, final report and new analysis cards, input
+      FinalReport.jsx   the final report: overall answer, takeaways, one section per result (live charts), appendix
 ```
 
 ## Run it

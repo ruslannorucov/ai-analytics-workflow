@@ -44,7 +44,7 @@ class AnalysisMessage(_Record):
     analysis_id: UUID
     seq: int
     role: str  # user | assistant
-    kind: str  # question | answer | clarification | calculation | new_analysis | error
+    kind: str  # question | answer | clarification | offer | calculation | chart_edit | final_report | new_analysis | error
     content: str
     run_id: UUID | None  # the calculation this message started
     details: dict[str, Any] | None
@@ -62,6 +62,18 @@ class Upload(_Record):
     size_bytes: int
     profile: dict[str, Any]  # tables, columns, masked personal data (app/uploads/store.py)
     data_bytes: int
+    created_at: dt.datetime
+
+
+class FinalReport(_Record):
+    """A version of the final report of an analysis (app.final_reports): the Report Agent's text."""
+
+    analysis_id: UUID
+    version: int
+    run_ids: list[UUID]  # the results it combines, in section order
+    content: dict[str, Any]  # FinalReportText (app/reports/final.py)
+    source: str  # button | chat
+    model: str
     created_at: dt.datetime
 
 

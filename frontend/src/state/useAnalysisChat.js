@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { acceptOffer, isValidAccessCode, listMessages, sendMessage, setAccessCode } from '../api/client';
+import { acceptOffer, combineResults, isValidAccessCode, listMessages, sendMessage, setAccessCode } from '../api/client';
 import { mergeMessages } from './chat';
 
 /**
@@ -40,15 +40,19 @@ export function useAnalysisChat(analysisId) {
 
   /**
    * Returns the answer message, or null when the question was not accepted.
-   * runId: the result tab open on screen. offerId: press "Calculate" on that offer instead.
+   * runId: the result tab open on screen. offerId: press "Calculate" on that offer
+   * instead; combine: press "Combine results" instead (text is what the chat shows).
    */
   const send = useCallback(
-    async (text, runId = null, offerId = null) => {
+    async (text, { runId = null, offerId = null, combine = false } = {}) => {
       const id = analysisId;
       setPending(text);
       setError(null);
       try {
-        const page = offerId != null ? await acceptOffer(id, offerId) : await sendMessage(id, text, runId);
+        let page;
+        if (combine) page = await combineResults(id);
+        else if (offerId != null) page = await acceptOffer(id, offerId);
+        else page = await sendMessage(id, text, runId);
         if (current.current !== id) return null;
         setMessages((now) => mergeMessages(now, page.items));
         setNeedsCode(false);
@@ -56,7 +60,7 @@ export function useAnalysisChat(analysisId) {
       } catch (err) {
         if (current.current !== id) return null;
         if (err.status === 401) {
-          refused.current = [text, runId, offerId];
+          refused.current = [text, { runId, offerId, combine }];
           setAccessCode('');
           setNeedsCode(true);
           setError('Asking the analyst on this demo needs an access code.');
@@ -89,7 +93,9 @@ export function useAnalysisChat(analysisId) {
   );
 
   /** The "Calculate" button of an offer (no LLM call); returns the calculation message. */
-  const accept = useCallback((offer) => send('Yes, calculate it.', null, offer.id), [send]);
+  const accept = useCallback((offer) => send('Yes, calculate it.', { offerId: offer.id }), [send]);
+  /** The "Combine results" button: the Report Agent writes the final report; returns its message. */
+  const combine = useCallback(() => send('Combine the results into a final report.', { combine: true }), [send]);
 
-  return { messages, pending, error, needsCode, send, accept, unlock, reload };
+  return { messages, pending, error, needsCode, send, accept, combine, unlock, reload };
 }

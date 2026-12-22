@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
-import { runLabel, takenOffers, unanswerableRuns, unmatchedNumbers } from '../state/chat';
+import { FINAL_TAB, runLabel, takenOffers, unanswerableRuns, unmatchedNumbers } from '../state/chat';
 import { CloseIcon, RobotIcon, SendIcon } from './icons';
 import StatusPill from './StatusPill';
 
@@ -187,6 +187,18 @@ function AnalystMessage({
       )}
       {message.kind === 'chart_edit' && message.details?.version != null && (
         <ChartEditCard message={message} runs={runs} messages={messages} shownRunId={shownRunId} onShowRun={onShowRun} />
+      )}
+      {message.kind === 'final_report' && (
+        <div className="chat-card">
+          <div className="row-gap">
+            <span className="label">Final report</span>
+            <span className="edited-tag">Version {message.details?.version}</span>
+          </div>
+          <p className="chat-text small">{message.details?.headline}</p>
+          <button type="button" className="btn btn-small" onClick={() => onShowRun(FINAL_TAB)}>
+            Show the final report
+          </button>
+        </div>
       )}
       {message.kind === 'new_analysis' && (
         <div className="chat-card">

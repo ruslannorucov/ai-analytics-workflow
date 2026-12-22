@@ -201,6 +201,7 @@ message -> recorded (question)
            offer_calculation     -> "not calculated yet, shall I?", recorded as an offer
            calculate             -> new run of the same analysis (trigger "chat"), started
            edit_charts           -> checked by code, saved as a new report version
+           combine_results       -> the Report Agent writes the final report (below)
            suggest_new_analysis  -> recorded with a ready brief; the user decides
 ```
 
@@ -259,6 +260,39 @@ message -> recorded (question)
 | `app/chat/context.py` | The analysis as text for the agent; metrics and queries for the number check |
 | `app/chat/service.py` | `AnalystChat.reply()`: record, decide, carry out the action; `accept_offer()` |
 | `app/chat/results.py` | The result of a finished chat calculation, posted in the chat |
+| `app/chat/final_report.py` | Report Agent: `FinalReportText`, the prompt, `write_final_report()` |
+
+## Report Agent: the final report (M1 PR 7d)
+
+An analysis grows by calculations from its chat, each with its own report (a result
+tab). The Report Agent brings them together in one final report. It runs when the
+user asks for it in the chat, in any words or language ("combine everything",
+"hamısını birləşdir", "yekun hesabat hazırla", "сделай итоговый отчёт": the chat agent
+recognises the intent, not a phrase), or presses "Combine results" (`POST
+/analyses/{id}/final-report`, no chat decision needed).
+
+```
+all finished results with a report (at least 2)
+  -> context: the same text the chat agent reads (plans, SQL results, metrics,
+     data quality, reports, charts)
+  -> one structured LLM call: FinalReportText {headline, summary, takeaways
+     [{statement, calculations}], recommendations, next_questions}
+  -> number check of the headline, summary and each takeaway (number_check.py)
+  -> app.final_reports (a new version) + a final_report chat message (its tokens)
+```
+
+- **It writes only what no single report has.** The overall answer (BLUF: answer
+  first), takeaways across results (each names the calculations it rests on;
+  unknown numbers are dropped), recommendations and open questions. The sections
+  below it are each result's own report, read from the run history when the report
+  is shown, so a chart edit in a result tab shows in the final report too (and the
+  other way round).
+- **Numbers come from code**, as everywhere: the agent may quote only stored numbers,
+  and our code marks the ones it cannot find.
+- **Versions.** Each combine adds a version; the newest is shown. When results finish
+  after it, `new_results` lists them and the interface offers "Update final report".
+- **Combining separate analyses** (several briefs in one report) is the Dashboards
+  stage, not this.
 
 ## Excel Agent (M1 PR 6)
 

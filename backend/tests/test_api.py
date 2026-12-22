@@ -12,7 +12,7 @@ from app.main import create_app
 from app.models.agent_outputs import InsightOutput, OrchestratorOutput, SqlAnalysisOutput
 from app.models.enums import RunStatus, StepStatus
 from fakes import FakeLlm
-from test_chat import finished_analysis
+from test_chat import FINAL, add_result, finished_analysis
 from test_reports import ANALYSIS, PLAN, REPORT
 
 QUESTION = "[test] Analyze why customer delivery delays increased during the last three months."
@@ -394,3 +394,38 @@ def test_analysis_chat_needs_the_access_code(locked_client):
     assert locked_client.post(url, json={"text": "Hello?"}).status_code == 401  # before the analysis is looked up
     assert locked_client.post(f"{url}/1/accept").status_code == 401
     assert locked_client.get(url).status_code == 404  # reading stays open
+
+
+def test_final_report(client, db_settings, repository, datasets, executor):
+    llm = FakeLlm({"FinalReportText": [FINAL]})
+    chat = AnalystChat(db_settings, repository, datasets, start_run=executor.start, llm_factory=lambda m, b: llm)
+    client.app.dependency_overrides[get_analyst_chat] = lambda: chat
+    try:
+        analysis, first = finished_analysis(repository)
+        url = f"/analyses/{analysis.id}/final-report"
+        assert client.get(url).status_code == 404
+        refused = client.post(url)
+        assert refused.status_code == 409 and "at least two results" in refused.json()["detail"]
+
+        second = add_result(repository, analysis)
+        response = client.post(url)
+        assert response.status_code == 201
+        _, answer = response.json()["items"]
+        assert answer["kind"] == "final_report" and answer["details"]["version"] == 1
+
+        view = client.get(url).json()
+        assert (view["version"], view["source"], view["new_results"]) == (1, "button", [])
+        assert view["content"]["headline"] == FINAL.headline
+        assert [s["seq"] for s in view["sections"]] == [1, 2]
+        assert view["sections"][1]["run_id"] == str(second.id) and view["sections"][0]["report"]["headline"]
+        assert view["sections"][0]["analysis"]["queries"][0]["columns"] == ["month", "late_pct"]
+
+        third = add_result(repository, analysis, "Late rate by seller in 2018.")
+        assert client.get(url).json()["new_results"] == [str(third.id)]  # combine again to add it
+        assert client.post(f"/analyses/{uuid.uuid4()}/final-report").status_code == 404
+    finally:
+        client.app.dependency_overrides.pop(get_analyst_chat)
+
+
+def test_final_report_needs_the_access_code(locked_client):
+    assert locked_client.post(f"/analyses/{uuid.uuid4()}/final-report").status_code == 401

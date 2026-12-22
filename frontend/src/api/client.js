@@ -82,6 +82,10 @@ export const sendMessage = (analysisId, text, runId = null) =>
 /** The "Calculate" button of an offer: starts the offered calculation. */
 export const acceptOffer = (analysisId, messageId) =>
   request(`/analyses/${analysisId}/messages/${messageId}/accept`, { method: 'POST' });
+/** The newest final report of an analysis (404: never combined). */
+export const getFinalReport = (analysisId) => request(`/analyses/${analysisId}/final-report`);
+/** The "Combine results" button: a new version of the final report; returns chat messages. */
+export const combineResults = (analysisId) => request(`/analyses/${analysisId}/final-report`, { method: 'POST' });
 
 /** Uploaded Excel/CSV files, newest first: { items: [{ id, name, filename, profile, ... }] }. */
 export const listUploads = () => request('/uploads');

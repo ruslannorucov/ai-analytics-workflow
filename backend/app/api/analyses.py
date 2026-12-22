@@ -8,19 +8,34 @@ answered like the SQL approval with POST /runs/{run_id}/approval.
 Every analysis has a chat (M1 PR 5): POST /analyses/{id}/messages asks the Analyst
 Chat Agent. When new numbers are needed it starts a calculation, a new run of the
 same analysis; GET /analyses/{id} returns every run in order.
+
+With two or more results, the Report Agent combines them into a final report
+(POST /analyses/{id}/final-report, or "combine everything" in the chat); GET returns
+the newest version with one section per result.
 """
 
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
-from app.chat import AnalysisBusyError, OfferNotOpenError
+from app.chat import AnalysisBusyError, NotEnoughResultsError, OfferNotOpenError
+from app.chat.context import load_calculations
+from app.chat.final_report import sections_of
 from app.config import Settings
 from app.datasets import DatasetCatalog, UnknownDatasetError
 from app.history import RunNotFoundError, RunStillActiveError
 
 from .deps import AnalystChatDep, DatasetsDep, RunExecutorDep, RunRepositoryDep, SettingsDep, require_access_code
-from .schemas import AnalysisCreate, AnalysisCreated, AnalysisDetail, AnalysisList, MessageCreate, MessageList
+from .schemas import (
+    AnalysisCreate,
+    AnalysisCreated,
+    AnalysisDetail,
+    AnalysisList,
+    FinalReportSection,
+    FinalReportView,
+    MessageCreate,
+    MessageList,
+)
 
 router = APIRouter(prefix="/analyses", tags=["analyses"])
 
@@ -173,4 +188,57 @@ def accept_offer(analysis_id: UUID, message_id: int, chat: AnalystChatDep) -> Me
     except RunNotFoundError:
         raise HTTPException(status_code=404, detail=f"Analysis {analysis_id} not found.") from None
     except (AnalysisBusyError, OfferNotOpenError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+
+
+@router.get(
+    "/{analysis_id}/final-report",
+    response_model=FinalReportView,
+    responses={404: {"description": "No such analysis, or its results were never combined."}},
+)
+def get_final_report(analysis_id: UUID, runs: RunRepositoryDep) -> FinalReportView:
+    """The newest final report: the Report Agent's text and each result's report as it is now."""
+    final = runs.latest_final_report(analysis_id)
+    if final is None:
+        raise HTTPException(status_code=404, detail="This analysis has no final report yet.")
+    calculations = load_calculations(runs, runs.list_analysis_runs(analysis_id))
+    sections, newer = sections_of(calculations, final.run_ids)
+    return FinalReportView(
+        version=final.version, created_at=final.created_at, source=final.source, model=final.model,
+        content=final.content, new_results=[c.run.id for c in newer],
+        sections=[
+            FinalReportSection(
+                run_id=c.run.id, seq=c.run.seq, question=c.run.question, status=c.run.status.value,
+                report=c.report.model_dump(mode="json"),
+                analysis=c.result.model_dump(mode="json") if c.result else None,
+                plan=c.plan.model_dump(mode="json") if c.plan else None,
+                quality=c.quality.model_dump(mode="json") if c.quality else None,
+            )
+            for c in sections
+        ],
+    )
+
+
+@router.post(
+    "/{analysis_id}/final-report",
+    response_model=MessageList,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_access_code)],
+    responses={
+        401: {"description": "This demo needs an access code (DEMO_ACCESS_CODE is set)."},
+        404: {"description": "No such analysis."},
+        409: {"description": "A run of the analysis is still working, or it has fewer than two results."},
+    },
+)
+def combine_results(analysis_id: UUID, chat: AnalystChatDep) -> MessageList:
+    """The "Combine results" button: the Report Agent writes a new version of the final report.
+
+    One LLM call, a few seconds. Returns the request and the answer as chat messages;
+    a final_report answer has the new version in details (read it with GET).
+    """
+    try:
+        return MessageList(items=chat.combine(analysis_id))
+    except RunNotFoundError:
+        raise HTTPException(status_code=404, detail=f"Analysis {analysis_id} not found.") from None
+    except (AnalysisBusyError, NotEnoughResultsError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None

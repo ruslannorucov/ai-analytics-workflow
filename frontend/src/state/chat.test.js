@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import {
   chartEditMark,
+  finalReportMark,
+  resultRuns,
   takenOffers,
   calculationSource,
   DEFAULT_INVITATION,
@@ -109,5 +111,29 @@ describe('chart edits and offers in the chat', () => {
   it('marks the newest saved chart change of a run, not a refused one', () => {
     expect(chartEditMark(messages, 'r1')).toBe(4);
     expect(chartEditMark(messages, 'r2')).toBe(0);
+  });
+});
+
+describe('the final report', () => {
+  it('marks the newest final report message', () => {
+    const messages = [
+      { id: 1, kind: 'final_report', details: { version: 1 } },
+      { id: 2, kind: 'answer' },
+      { id: 3, kind: 'final_report', details: { version: 2 } },
+    ];
+    expect(finalReportMark(messages)).toBe(3);
+    expect(finalReportMark([])).toBe(0);
+  });
+
+  it('combines only runs that ended with a report', () => {
+    const runs = [
+      { id: 'a', status: 'completed' },
+      { id: 'b', status: 'needs_review' },
+      { id: 'c', status: 'failed' },
+      { id: 'd', status: 'completed' },
+      { id: 'e', status: 'running' },
+    ];
+    const messages = [{ id: 9, run_id: 'd', details: { unanswerable: true } }];
+    expect(resultRuns(runs, messages).map((r) => r.id)).toEqual(['a', 'b']);
   });
 });
