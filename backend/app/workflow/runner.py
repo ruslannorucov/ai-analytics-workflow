@@ -23,8 +23,9 @@ continue and are marked failed at the next start (recover_interrupted_runs()).
 The terminal script and most tests use the in-memory checkpointer.
 
 Stopping (cancel()): a run that is queued or waits for approval holds no thread and
-ends at once. A run that is working gets its CancelToken set: a running SQL query is
-interrupted, an LLM call in flight finishes first, and then the run ends as cancelled.
+ends at once. A run that is working gets its CancelToken set and walks away from what it
+waits for: a running SQL query is interrupted, an LLM call in flight is abandoned (its
+tokens are still counted when it returns).
 """
 
 import functools
@@ -150,7 +151,10 @@ class WorkflowRunner:
             recorder.run_started(run.question, run.model)
             self._active[run_id] = cancel
         try:
-            ctx = self._context(run, recorder, cancel)
+            # Creating the LLM client can take seconds after a restart (its library loads): a stop does not wait.
+            ctx = cancel.wait_for(lambda: self._context(run, recorder, cancel))
+        except RunCancelledError:
+            return self._end(recorder, RunStatus.CANCELLED, error=STOPPED_ERROR)
         except Exception as exc:  # e.g. no API key: the run fails visibly instead of staying "running"
             if isinstance(exc, (LlmError, DatasetError)):  # written for users, e.g. "GEMINI_API_KEY is not set."
                 logger.error("Run %s could not start: %s", run_id, exc)
@@ -207,7 +211,7 @@ class WorkflowRunner:
 
     @_logs_tagged_with_run_id
     def cancel(self, run_id: UUID) -> None:
-        """Stop a run. Queued and paused runs end now; a working run ends when its current step lets go.
+        """Stop a run. Queued and paused runs end now; a working run ends a moment later, in its own thread.
 
         Asking twice is fine. Raises RunNotCancellableError when the run is not active.
         """
@@ -317,13 +321,15 @@ class WorkflowRunner:
             max_tokens_per_run=self.settings.llm_max_tokens_per_run,
             daily_token_limit=self.settings.llm_daily_token_limit,
             used_today=self.repository.tokens_used_today(exclude_run=run.id),
+            cancel=cancel,
         )
         for step in steps or []:  # tokens this run used before the restart still count
             budget.record(step.node_id, TokenUsage(step.prompt_tokens, step.completion_tokens))
         template = self.datasets.get(run.dataset)  # UnknownDatasetError when its template was removed
         return WorkflowContext(
             run_id=run.id,
-            llm=CancellableLlm(self._llm_factory(run.model, budget, recorder.llm_call), cancel),
+            llm=CancellableLlm(self._llm_factory(run.model, budget, recorder.llm_call), cancel,
+                               recorder.late_usage),
             data_source=self.datasets.data_source(template.id),
             dataset=template,
             activity=recorder,

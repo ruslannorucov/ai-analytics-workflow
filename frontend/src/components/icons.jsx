@@ -130,7 +130,7 @@ export const DownloadIcon = (p) => (
     <path d="M12 3v12M7 10l5 5 5-5M5 21h14" />
   </Svg>
 );
-export const ReplayIcon = (p) => (
+export const RunAgainIcon = (p) => (
   <Svg {...p}>
     <path d="M3 12a9 9 0 1 0 2.6-6.4L3 8M3 3v5h5" />
   </Svg>

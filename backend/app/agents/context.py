@@ -46,7 +46,7 @@ class AgentContext:
 
     def query(self, sql: str) -> QueryResult:
         """Run SQL for this run. Agents use this, not data_source.execute_query, so a stop reaches the query."""
-        return self.data_source.execute_query(sql, self.cancel)
+        return self.cancel.wait_for(lambda: self.data_source.execute_query(sql, self.cancel))
 
     def log(self, node_id: str, message: str, level: Literal["info", "warning"] = "info", **data: Any) -> None:
         self.activity.log(node_id, message, level, **data)

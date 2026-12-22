@@ -8,7 +8,7 @@ import { endedWithoutResult, FINAL_RUN_STATUSES, insightReport, isFinished, isUn
 import ApprovalCard from './ApprovalCard';
 import FinalReport from './FinalReport';
 import { localTimes, relativeDay } from './format';
-import { AlertIcon, ReplayIcon, StopIcon } from './icons';
+import { AlertIcon, StopIcon } from './icons';
 import { Notice } from './Notice';
 import Report from './Report';
 import { RunAgainButton } from './RunButtons';
@@ -21,15 +21,14 @@ import WorkflowCanvas from './WorkflowCanvas';
  * brief is built only from the events of the selected run.
  */
 export default function AnalysisView({
-  analysis, runId, onPickRun, finalOpen, onCombine, state, workflow, stream, replaying, dataset, onReplay,
-  onStopReplay, onFollowUp, messages, onOpenChat,
-  onStop, onRunAgain,
+  analysis, runId, onPickRun, finalOpen, onCombine, state, workflow, stream, dataset, onFollowUp, messages,
+  onOpenChat, onStop, onRunAgain,
 }) {
   const open = openApproval(state);
   const finished = isFinished(state);
 
   // Bring what needs you, and then the result, into view as they arrive. A run that had
-  // already ended when it was opened is replayed by the stream too: it does not scroll.
+  // already ended when it was opened also arrives as events: it does not scroll.
   const approvalRef = useRef(null);
   const resultRef = useRef(null);
   const endedBeforeOpen = FINAL_RUN_STATUSES.has(stream.run?.status);
@@ -51,15 +50,6 @@ export default function AnalysisView({
   return (
     <div className="main-scroll">
       <div className="main-col">
-        {replaying && (
-          <div className="replay-bar" role="status">
-            <ReplayIcon size={16} />
-            <span>Replaying the recorded events of this run</span>
-            <button type="button" className="link-btn" onClick={onStopReplay}>
-              Skip to the end
-            </button>
-          </div>
-        )}
         {stream.error && <Notice tone="bad">{stream.error}</Notice>}
         {stream.connection === 'reconnecting' && <Notice tone="wait">Connection lost. Reconnecting…</Notice>}
 
@@ -118,7 +108,6 @@ export default function AnalysisView({
             dataset={dataset}
             messages={messages}
             chartRevisions={(id) => chartEditMark(messages, id)}
-            editable={!replaying}
             onOpenRun={onPickRun}
             onCombine={canCombine ? onCombine : null}
           />
@@ -134,7 +123,7 @@ export default function AnalysisView({
         )}
 
         {!showFinal && (
-          <WorkflowCanvas key={runId} state={state} workflow={workflow} replaying={replaying} onStop={() => onStop(runId)} />
+          <WorkflowCanvas key={runId} state={state} workflow={workflow} onStop={() => onStop(runId)} />
         )}
 
         {!showFinal && state.approvals.length > 0 && (
@@ -142,7 +131,7 @@ export default function AnalysisView({
             {state.approvals.map((approval) =>
               approval === open ? (
                 <div key={approval.seq} ref={approvalRef}>
-                  <ApprovalCard runId={runId} approval={approval} replaying={replaying} />
+                  <ApprovalCard runId={runId} approval={approval} />
                 </div>
               ) : (
                 approval.decision && (
@@ -158,9 +147,7 @@ export default function AnalysisView({
             <Result
               state={state}
               dataset={dataset}
-              replaying={replaying}
               chartRevision={chartEditMark(messages, state.runId)}
-              onReplay={onReplay}
               onRunAgain={onRunAgain && (() => onRunAgain(runId))}
               onFollowUp={onFollowUp}
             />
@@ -212,14 +199,8 @@ function DecisionBubble({ decision, plan }) {
 }
 
 /** The end of the run: the full report and the SQL behind it, or why there is no answer. */
-function Result({ state, dataset, replaying, chartRevision, onReplay, onRunAgain, onFollowUp }) {
+function Result({ state, dataset, chartRevision, onRunAgain, onFollowUp }) {
   const report = insightReport(state);
-  const replayButton = !replaying && (
-    <button type="button" className="btn" onClick={onReplay}>
-      <ReplayIcon size={16} />
-      Replay run
-    </button>
-  );
 
   if (!report) {
     const message = {
@@ -229,7 +210,7 @@ function Result({ state, dataset, replaying, chartRevision, onReplay, onRunAgain
     // The data cannot answer it (e.g. masked names): an answer from the analyst, not an error.
     const notPossible = isUnanswerable(state);
     const tone = notPossible ? 'is-wait' : state.status === 'cancelled' ? '' : 'is-bad';
-    const canRunAgain = onRunAgain && !replaying && !notPossible && endedWithoutResult(state.status);
+    const canRunAgain = onRunAgain && !notPossible && endedWithoutResult(state.status);
     return (
       <section className="card result-empty" aria-label="Result">
         {notPossible && <div className="label">Not possible with this data</div>}
@@ -239,23 +220,24 @@ function Result({ state, dataset, replaying, chartRevision, onReplay, onRunAgain
           </span>
           <p className="answer-lead">{localTimes(message)}</p>
         </div>
-        <div className="actions">
-          {canRunAgain && <RunAgainButton key={state.runId} onRunAgain={onRunAgain} className="btn btn-primary" />}
-          {replayButton}
-        </div>
+        {canRunAgain && (
+          <div className="actions">
+            <RunAgainButton key={state.runId} onRunAgain={onRunAgain} className="btn btn-primary" />
+          </div>
+        )}
       </section>
     );
   }
 
   return (
     <section className="card stack-lg" aria-label="Result">
-      <Report state={state} dataset={dataset} editable={!replaying} chartRevision={chartRevision}>
+      <Report state={state} dataset={dataset} chartRevision={chartRevision}>
         <details className="disclosure">
           <summary>Queries (SQL)</summary>
           <SqlDetails state={state} />
         </details>
       </Report>
-      {report.follow_up_questions?.length > 0 && !replaying && (
+      {report.follow_up_questions?.length > 0 && (
         <div className="ask-next">
           <div className="muted small">Ask your analyst next</div>
           <div className="chips">
@@ -267,7 +249,6 @@ function Result({ state, dataset, replaying, chartRevision, onReplay, onRunAgain
           </div>
         </div>
       )}
-      <div className="actions">{replayButton}</div>
     </section>
   );
 }

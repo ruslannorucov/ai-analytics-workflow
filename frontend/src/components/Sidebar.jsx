@@ -9,7 +9,7 @@ import StatusPill from './StatusPill';
 const WORKING = new Set(['pending', 'running', 'awaiting_approval']);
 
 /**
- * Left column: new analysis, the analyses (each opens with its runs and can be replayed)
+ * Left column: new analysis, the analyses (each opens with its runs)
  * and the data sources (databases and uploaded files). Picking a data source chooses the
  * dataset of the next analysis.
  */

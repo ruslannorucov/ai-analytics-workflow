@@ -57,9 +57,8 @@ export function evidenceText(names, metrics) {
  * The Insight Agent's report in the same order as the PDF: the answer first (title, question,
  * key numbers, summary, figures, findings, recommendations, possible causes), then how it was
  * made (approach, calculations, data quality and limitations, the SQL, run details).
- * `editable`: the figures can be edited (not while a run is replayed).
  */
-export default function Report({ state, dataset, editable = false, chartRevision = 0, children }) {
+export default function Report({ state, dataset, chartRevision = 0, children }) {
   const report = insightReport(state);
 
   if (!report) {
@@ -132,7 +131,7 @@ export default function Report({ state, dataset, editable = false, chartRevision
         ))}
       </section>
 
-      {analysis && <ReportCharts runId={state.runId} analysis={analysis} editable={editable} revision={chartRevision} />}
+      {analysis && <ReportCharts runId={state.runId} analysis={analysis} revision={chartRevision} />}
 
       <section className="stack">
         <h3 className="label tone-text-ok">

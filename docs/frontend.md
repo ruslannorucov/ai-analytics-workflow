@@ -9,10 +9,10 @@ screen. Built with React and React Flow; it talks only to the FastAPI backend.
 | Sidebar      | Analysis (middle, scrolls)                  | Chat (opens with |
 | New analysis | brief, calculation chips, "from chat" bar   | the robot button)|
 | analyses     | workflow canvas: agents left to right,      | your analyst:    |
-|  (replay)    |   reviews below them; click = step details  | answers, asks    |
+|              |   reviews below them; click = step details  | answers, asks    |
 | data sources | your reviews: plan card, SQL card, decisions| back, starts a   |
 |              | result: full report, SQL behind it,         | calculation, may |
-|              |   PDF, Replay, "Ask your analyst next"      | suggest a new    |
+|              |   PDF, "Ask your analyst next"              | suggest a new    |
 |              |                                     (robot) | analysis         |
 +--------------+---------------------------------------------+------------------+
 ```
@@ -68,9 +68,7 @@ running total in SQL). Nothing depends on timers. The same function serves:
 - a live run (events arrive one by one over SSE),
 - a reconnect (the browser's `EventSource` sends `Last-Event-ID`; events already
   applied are skipped by their `seq`),
-- a past analysis from the list (the stream replays all recorded events at once),
-- "Replay run": the recorded events are fed in again one by one, with the pauses
-  shortened (150-900 ms), so a run that took minutes plays in seconds.
+- a past analysis from the list (the stream sends all recorded events at once).
 
 Approving or rejecting the plan or the SQL sends a POST, but the card stays until
 the `approval_received` event comes back: the screen never runs ahead of the backend.
@@ -96,8 +94,7 @@ results finish, a note and the button offer "Update final report" (a new version
 ## Analysis chat (M1 PR 5)
 
 A round robot button sits at the bottom right of an open analysis. When a run
-finishes while you watch (not when you open a finished analysis, not in a
-replay), the robot shakes three times; the first time in an analysis a bubble
+finishes while you watch (not when you open a finished analysis), the robot shakes three times; the first time in an analysis a bubble
 above it shows the Insight Agent's `chat_invitation`, in the language of the
 analysis ("Questions about this result? Ask your analyst." for older reports).
 The bubble shows once per analysis (remembered in this browser). With
@@ -128,9 +125,10 @@ then sends the question again.
 
 ## Stop and run again
 
-- **Stop** sits next to the status of the workflow, and on the calculation card in the
-  chat. A working run shows "Stopping" from the `cancel_requested` event until its
-  current step ends; then the step and the run show "Stopped".
+- The **status of a run that has not ended is also its stop button**: a turning ring,
+  "Working" (or "Queued", "Needs you") and a stop square, above the workflow and on the
+  calculation card in the chat. Pressing it stops the run: it shows "Stopping…" for a
+  moment, then the step and the run show "Stopped". A run that ended has a plain status.
 - **Run again** appears under a run that failed, was stopped or was rejected (not under
   "Not possible with this data": the same data gives the same answer) and in the chat
   under such a calculation. It starts a new run in its own tab; the tab of the old one
@@ -155,7 +153,6 @@ frontend/
       location.js       #analysis=<id> in the URL (older #run=<id> links still open), tested
       chat.js           chat rules without React: busy, invitation, message order, tested
       useAnalysisChat.js the chat of the open analysis: messages, send, access code
-      useReplay.js      replays recorded events
       useTheme.js       light/dark, remembered in localStorage
       useDataset.js     the dataset of the next analysis, remembered in localStorage
       workflow.js       workflow nodes in display order; the picture of one run (file or database), tested
@@ -169,7 +166,7 @@ frontend/
       FilePreview.jsx   an uploaded file: sheets, period, masked columns, remove
       AnalysisView.jsx  one analysis: brief, canvas, reviews, result
       WorkflowCanvas.jsx React Flow graph, the line on what happens now, step details
-      RunButtons.jsx    Stop and Run again
+      RunButtons.jsx    status with stop, Run again
       ApprovalCard.jsx  plan review and SQL review cards
       Report.jsx        the full report
       ReportCharts.jsx  figures of a report: draw, PNG, table view, edit panel, save, undo, reset
@@ -226,7 +223,7 @@ each with Chart.js (`ChartView.jsx`) from the run's stored query rows in the run
 state; `state/charts.js` holds the rules shared with the PDF (labels, bar limit,
 short numbers, source line). Each figure has a tooltip on hover, a legend only for
 2-3 series, "Show data" (its table view), "Download as PNG" (title, explanation
-and source drawn into the picture) and, outside replays, an edit button.
+and source drawn into the picture) and an edit button.
 
 **Editing.** The edit button opens a form under the figure: title, explanation,
 data (query), chart type, x column, values (number columns only), move up/down,

@@ -1,6 +1,8 @@
 """LLM layer: budget guard, structured calls, prices and the provider factory (no network)."""
 
 import datetime as dt
+import threading
+import time
 from decimal import Decimal
 
 import pytest
@@ -307,32 +309,74 @@ def test_when_every_model_is_out_the_first_one_free_again_is_named():
 
 # -- a stopped run --------------------------------------------------------------------
 
-def test_a_stopped_run_makes_no_new_call_and_counts_the_one_in_flight():
-    cancel = CancelToken()
+def _stoppable(model, cancel, late=None, **options):
+    client = LlmClient(model, _budget_of(cancel), model_name="stub", **options)
+    return CancellableLlm(client, cancel, late.append if late is not None else lambda usage: None)
 
-    class StopsDuringTheCall(StubChatModel):
-        def invoke(self, messages):
-            cancel.request()
-            return super().invoke(messages)
 
-    model = StopsDuringTheCall([(Answer(value=1), None)])
-    llm = CancellableLlm(LlmClient(model, _budget(), model_name="stub"), cancel)
-    with pytest.raises(RunCancelledError):
+def _budget_of(cancel):
+    return TokenBudget(max_tokens_per_run=1000, daily_token_limit=10_000, cancel=cancel)
+
+
+class WaitingModel(StubChatModel):
+    """A provider call that is in flight until the test lets it return."""
+
+    def __init__(self, answers):
+        super().__init__(answers)
+        self.called, self.release = threading.Event(), threading.Event()
+
+    def invoke(self, messages):
+        self.called.set()
+        assert self.release.wait(5)
+        return super().invoke(messages)
+
+
+def _stop_during_the_call(llm, model, cancel):
+    def stop():
+        assert model.called.wait(5)
+        cancel.request()
+        cancel.interrupt()
+
+    stopper = threading.Thread(target=stop)
+    stopper.start()
+    with pytest.raises(RunCancelledError):  # although the call has not returned
         llm.structured("insight", Answer, system="s", user="u")
-    assert llm.usage_for("insight").total_tokens == 50  # the provider bills it, so it counts
+    stopper.join(5)
+
+
+def _wait_until(condition):
+    deadline = time.monotonic() + 5
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert condition()
+
+
+def test_a_stopped_run_leaves_the_call_and_counts_it_later():
+    cancel, late = CancelToken(), []
+    model = WaitingModel([(Answer(value=1), None)])
+    llm = _stoppable(model, cancel, late)
+    _stop_during_the_call(llm, model, cancel)
+    assert llm.usage_for("insight").total_tokens == 0 and late == []
+    model.release.set()
+    _wait_until(lambda: late)
+    assert late == [TokenUsage(40, 10)]
+    assert llm.usage_for("insight").total_tokens == 0  # not counted twice
     with pytest.raises(RunCancelledError):
         llm.structured("insight", Answer, system="s", user="u")
     assert len(model.prompts) == 1
 
 
-def test_an_error_of_a_stopped_run_is_a_stop():
-    cancel = CancelToken()
+def test_an_abandoned_call_does_not_move_on_to_the_next_model():
+    cancel, fallback = CancelToken(), StubChatModel([(Answer(value=1), None)])
+    model = WaitingModel([BUSY])
+    llm = _stoppable(model, cancel, fallbacks=[("flash", fallback)])
+    _stop_during_the_call(llm, model, cancel)
+    model.release.set()
+    _wait_until(lambda: model.prompts and llm._in_flight is None)
+    assert fallback.prompts == []
 
-    class StopsThenFails(StubChatModel):
-        def invoke(self, messages):
-            cancel.request()
-            raise BUSY
 
-    llm = CancellableLlm(LlmClient(StopsThenFails([]), _budget(), model_name="stub"), cancel)
-    with pytest.raises(RunCancelledError):
+def test_errors_pass_through_when_the_run_goes_on():
+    llm = _stoppable(StubChatModel([BUSY]), CancelToken())
+    with pytest.raises(LlmCallError, match="overloaded"):
         llm.structured("insight", Answer, system="s", user="u")

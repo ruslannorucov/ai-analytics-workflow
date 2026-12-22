@@ -102,26 +102,76 @@ def test_a_paused_run_from_before_a_restart_can_be_stopped(make_runner, reposito
     assert run.status is RunStatus.CANCELLED and run.total_tokens == 240
 
 
-def test_a_stop_during_an_llm_call_ends_after_it(make_runner, repository):
+def test_a_stop_does_not_wait_for_the_llm(make_runner, repository):
     gate = Gate(PLAN)
     runner = make_runner(answers(plan=gate))
-    run = repository.create_run(QUESTION, "test-model")
+    run = repository.create_run(QUESTION, "gemini-flash-lite-latest")
     thread, results = in_thread(runner.start, run.id)
     assert gate.started.wait(10)
+    started = time.perf_counter()
     runner.cancel(run.id)
-    runner.cancel(run.id)  # pressing twice is fine
-    assert repository.get_run(run.id).status is RunStatus.RUNNING  # the call is still in flight
-    gate.release.set()
-    thread.join(10)
-
-    assert results[0].status is RunStatus.CANCELLED
-    run = repository.get_run(run.id)
-    assert run.status is RunStatus.CANCELLED and run.total_tokens == 120  # the finished call counts
-    assert events_of(repository, run.id) == [
+    thread.join(5)
+    assert results[0].status is RunStatus.CANCELLED and time.perf_counter() - started < 1
+    stopped = repository.get_run(run.id)
+    assert stopped.status is RunStatus.CANCELLED and stopped.total_tokens == 0  # the call is still in flight
+    events = [
         ("run_started", None), ("node_started", "orchestrator"), ("cancel_requested", None),
         ("node_failed", "orchestrator"), ("node_skipped", "excel"), ("node_skipped", "sql_analysis"),
         ("node_skipped", "data_quality"), ("node_skipped", "insight"), ("run_completed", None),
     ]
+    assert events_of(repository, run.id) == events
+    assert [e.seq for e in repository.list_events(run.id)] == list(range(1, len(repository.list_events(run.id)) + 1))
+
+    # The provider bills the call when it returns, so its tokens and cost are added to the run.
+    gate.release.set()
+    deadline = time.monotonic() + 5
+    while repository.get_run(run.id).total_tokens == 0 and time.monotonic() < deadline:
+        time.sleep(0.02)
+    late = repository.get_run(run.id)
+    assert late.total_tokens == 120 and late.cost_estimate_usd > 0
+    assert events_of(repository, run.id) == events  # nothing happens in the run any more
+
+
+def test_a_stop_does_not_wait_for_a_slow_start(db_settings, datasets, repository):
+    loading, release = threading.Event(), threading.Event()
+
+    def slow_factory(*args):  # e.g. the provider's library loads for the first time
+        loading.set()
+        release.wait(10)
+        return FakeLlm()
+
+    runner = WorkflowRunner(db_settings, datasets, repository, llm_factory=slow_factory)
+    run = repository.create_run(QUESTION, "test-model")
+    thread, results = in_thread(runner.start, run.id)
+    assert loading.wait(10)
+    runner.cancel(run.id)
+    thread.join(5)
+    release.set()
+    assert results[0].status is RunStatus.CANCELLED
+    assert events_of(repository, run.id) == [("run_started", None), ("cancel_requested", None), ("run_completed", None)]
+
+
+def test_a_database_that_ignores_the_cancel_does_not_hold_the_run():
+    token, release = CancelToken(), threading.Event()
+    outcome = []
+
+    def stubborn():
+        with token.stopping(lambda: time.sleep(1)):  # a cancel request that takes long and does nothing
+            release.wait(10)
+
+    def run():
+        with pytest.raises(RunCancelledError):
+            token.wait_for(stubborn)
+        outcome.append(time.perf_counter())
+
+    thread, _ = in_thread(run)
+    time.sleep(0.2)
+    started = time.perf_counter()
+    token.request()
+    token.interrupt()
+    thread.join(5)
+    release.set()
+    assert outcome[0] - started < 0.5
 
 
 def test_a_stop_just_before_the_pause_does_not_ask_for_approval(make_runner, repository):
@@ -217,8 +267,6 @@ def test_stop_and_run_again_over_the_api(live):
     assert live.post(f"/runs/{queued['id']}/cancel").json()["status"] == "cancelled"
     answer = live.post(f"/runs/{working['id']}/cancel")
     assert answer.status_code == 202 and answer.json()["status"] == "running"
-    assert live.post(f"/runs/{working['id']}/retry").status_code == 409  # still ending
-    gate.release.set()
     with live.stream("GET", f"/runs/{working['id']}/events") as response:
         events = list(sse_events(response.iter_lines()))
     assert "cancel_requested" in [e["event"] for e in events]
@@ -226,6 +274,7 @@ def test_stop_and_run_again_over_the_api(live):
     assert live.post(f"/runs/{working['id']}/cancel").status_code == 409
 
     wait_for_status(live, working["id"], "cancelled")
+    gate.release.set()
     again = live.post(f"/runs/{working['id']}/retry")
     assert again.status_code == 201 and again.headers["location"] == f"/runs/{again.json()['id']}"
     assert again.json()["analysis_id"] == working["analysis_id"] and again.json()["seq"] == 2

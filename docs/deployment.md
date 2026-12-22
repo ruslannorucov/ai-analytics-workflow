@@ -93,8 +93,8 @@ daily token limit. Set `DEMO_ACCESS_CODE` (a long one) to keep that for yourself
 - Asking a question (`POST /runs`) and answering the SQL approval
   (`POST /runs/{id}/approval`) then need the header `X-Access-Code`. A wrong or
   missing code gets 401, checked in constant time.
-- Everything else stays open: visitors can open past runs and replay them in the
-  workflow view, which costs no tokens. Good for a LinkedIn link.
+- Everything else stays open: visitors can open past analyses with their
+  workflow, report and SQL, which costs no tokens. Good for a LinkedIn link.
 - The web interface asks for the code the first time a question is refused and
   keeps it in that browser (localStorage).
 

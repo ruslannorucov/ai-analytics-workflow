@@ -75,7 +75,7 @@ from the code, where every endpoint can be tried from the browser.
 | `GET /uploads/{id}` | One upload with its profile. | 200, 404 |
 | `DELETE /uploads/{id}` | Removes the file from the list; analyses about it keep their results but cannot calculate again. Needs the access code. | 204, 401, 404 |
 | `POST /runs/{id}/approval` | Answers the approval the run waits for: its plan (`kind: plan_approval`) or its SQL (`sql_approval`). Body: `{"approved": true}` or `{"approved": false, "feedback": "..."}` (feedback = plan again / write new SQL with it; no feedback = reject and stop). The run continues in the background. | 202, 404, 409 not awaiting approval, 422 |
-| `POST /runs/{id}/cancel` | Stops a run. A queued or waiting run is `cancelled` in the answer; a working one is still `running` and ends when its current step lets go (see [live-events.md](live-events.md#stopping-a-run)). Asking twice is fine. Needs the access code. | 202, 401, 404, 409 already ended |
+| `POST /runs/{id}/cancel` | Stops a run. A queued or waiting run is `cancelled` in the answer; a working one is still `running` and ends a moment later (see [live-events.md](live-events.md#stopping-a-run)). Asking twice is fine. Needs the access code. | 202, 401, 404, 409 already ended |
 | `POST /runs/{id}/retry` | Runs a `failed`, `cancelled` or `rejected` run again: a new run of the same analysis with the same task and the same approvals. The old run stays. A chat calculation is announced in the chat. Needs the access code. | 201 with `Location`, 401, 404, 409 it has a result or another run still working |
 
 Errors always have the shape `{"detail": "..."}` and never contain SQL,

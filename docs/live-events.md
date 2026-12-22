@@ -81,13 +81,17 @@ the run does at that moment:
 | queued (`pending`) | Ends at once; its worker finds it cancelled and does nothing |
 | waiting for approval | Ends at once (no thread works on it), also when it was paused before a restart |
 | running SQL | The query is interrupted in the database, then the run ends (well under a second) |
-| waiting for the LLM | The call finishes first: it cannot be taken back and the provider bills it. Its tokens count, its answer is dropped |
+| waiting for the LLM | The run ends at once, without waiting for the answer. The call cannot be taken back: it ends by itself in the background, its answer is dropped, and its tokens are added to the run when it returns, because the provider bills them |
+| starting up (loading its tools) | Ends at once |
 
 Python cannot safely kill a thread, so the stop is cooperative (`app/cancellation.py`):
-each run has a `CancelToken`, a flag that the graph checks before every node, the LLM
-wrapper before and after every call, and the Data Source Layer before and during
-every query. The check raises `RunCancelledError`, which leaves the graph; the runner
-then ends the run: the open step becomes `cancelled`, the steps after it `skipped`.
+each run has a `CancelToken`, a flag that is checked before every node, LLM call and
+query. Slow work (an LLM call, a query, the start-up) goes through `token.wait_for(work)`:
+the work runs in a thread of its own while the run waits for its result **or** for the
+stop, whichever comes first. So the run never waits for a slow provider or a database
+that is slow to react to the cancel. A stop raises `RunCancelledError`, which leaves the
+graph; the runner then ends the run: the open step becomes `cancelled`, the steps after
+it `skipped`. All of this is written in one transaction.
 
 For a working run `cancel_requested` comes first, so the browser can say "Stopping"
 because the backend said so, and `run_completed` with status `cancelled` ends the stream.

@@ -14,6 +14,7 @@ Life of a run (Phase 3 uses the first and the read methods; Phases 4-5 the rest)
 
 import json
 import logging
+import threading
 from collections.abc import Collection, Iterator
 from contextlib import contextmanager
 from decimal import Decimal
@@ -94,6 +95,7 @@ class RunRepository:
             max_overflow=5,
             connect_args={"connect_timeout": 10, "application_name": "ai-analytics-workflow-api"},
         )
+        self._shared = threading.local()  # .conn: the connection of an open together() block of this thread
 
     def close(self) -> None:
         self._engine.dispose()
@@ -599,6 +601,27 @@ class RunRepository:
             )
         return step
 
+    def skip_steps(self, run_id: UUID, node_ids: list[str]) -> None:
+        """Record that nodes that never started will not run in this run, in one statement."""
+        with self._transaction() as conn:
+            conn.execute(
+                text("INSERT INTO app.run_steps (run_id, node_id, status, finished_at) "
+                     "SELECT :run_id, node_id, 'skipped', now() "
+                     "FROM unnest(CAST(:nodes AS text[])) WITH ORDINALITY AS n (node_id, position) ORDER BY position"),
+                {"run_id": run_id, "nodes": node_ids},
+            )
+
+    def add_late_usage(self, run_id: UUID, prompt_tokens: int, completion_tokens: int, cost: Decimal | None) -> None:
+        """Add the tokens of an LLM call that returned after its run was stopped (budget and cost)."""
+        with self._transaction() as conn:
+            conn.execute(
+                text("UPDATE app.runs SET prompt_tokens = prompt_tokens + :p, completion_tokens = completion_tokens + :c, "
+                     "total_tokens = total_tokens + :p + :c, "
+                     # still NULL: the run is just ending, and finish_run prices the new totals
+                     "cost_estimate_usd = cost_estimate_usd + COALESCE(CAST(:cost AS numeric), 0) WHERE id = :id"),
+                {"p": prompt_tokens, "c": completion_tokens, "cost": cost, "id": run_id},
+            )
+
     def skip_step(self, run_id: UUID, node_id: str) -> RunStep:
         """Record that a node will not run in this run (not in the plan, or the run ended first)."""
         with self._transaction() as conn:
@@ -670,6 +693,22 @@ class RunRepository:
             ).one()
         return RunEvent.model_validate(row)
 
+    def append_events(self, run_id: UUID, events: list[tuple[str, str | None, JsonInput]]) -> None:
+        """Store several events (type, node id, payload) in order, in one statement."""
+        rows = [{"type": kind, "node": node, "payload": to_jsonable_python(payload or {})} for kind, node, payload in events]
+        with self._transaction() as conn:
+            _lock_run(conn, run_id)
+            conn.execute(
+                text(
+                    """INSERT INTO app.run_events (run_id, seq, event_type, node_id, payload)
+                    SELECT :run_id, last.seq + e.position, e.event ->> 'type', e.event ->> 'node', e.event -> 'payload'
+                    FROM jsonb_array_elements(CAST(:events AS jsonb)) WITH ORDINALITY AS e (event, position),
+                         (SELECT COALESCE(max(seq), 0) AS seq FROM app.run_events WHERE run_id = :run_id) AS last
+                    ORDER BY e.position"""
+                ),
+                {"run_id": run_id, "events": json.dumps(rows, ensure_ascii=False)},
+            )
+
     def list_events(self, run_id: UUID, after_seq: int = 0) -> list[RunEvent]:
         """Events in order; after_seq lets a reconnecting client skip what it has seen."""
         with self._transaction() as conn:
@@ -687,11 +726,28 @@ class RunRepository:
     @contextmanager
     def _transaction(self) -> Iterator[Connection]:
         """One connection and one transaction; database errors become RunHistoryError."""
+        shared = getattr(self._shared, "conn", None)
+        if shared is not None:  # inside together(): that block commits
+            yield shared
+            return
         try:
             with self._engine.begin() as conn:
                 yield conn
         except SQLAlchemyError as exc:
             raise _translate(exc) from None
+
+    @contextmanager
+    def together(self) -> Iterator[None]:
+        """Every write of this thread in the block is one transaction: all of it is stored, or nothing.
+
+        Also faster on a distant database, which answers one commit instead of many.
+        """
+        with self._transaction() as conn:
+            self._shared.conn = conn
+            try:
+                yield
+            finally:
+                self._shared.conn = None
 
     def _update_run(self, run_id: UUID, assignments: str, condition: str, params: dict) -> Run:
         with self._transaction() as conn:

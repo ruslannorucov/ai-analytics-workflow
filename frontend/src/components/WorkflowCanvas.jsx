@@ -13,7 +13,7 @@ import {
 import { orderedNodes } from '../state/workflow';
 import { clock, formatCost, formatDuration, formatNumber, localTimes, shortName } from './format';
 import { CloseIcon, nodeIcon } from './icons';
-import { StopButton } from './RunButtons';
+import { RunStatusButton } from './RunButtons';
 import StatusPill from './StatusPill';
 import ValueView from './ValueView';
 
@@ -35,7 +35,7 @@ const NODE_SIZE = { width: 150, height: 136 };
  * Structure (nodes, edges, labels) comes from GET /workflow. Every state (colour,
  * ring, badge, moving edge) comes from runState, i.e. from recorded events.
  */
-export default function WorkflowCanvas({ state, workflow, replaying, onStop }) {
+export default function WorkflowCanvas({ state, workflow, onStop }) {
   const [selected, setSelected] = useState(null);
   const flowBox = useRef(null);
   const vertical = useNarrow(flowBox);
@@ -51,10 +51,7 @@ export default function WorkflowCanvas({ state, workflow, replaying, onStop }) {
     <section className="card stack" aria-label="Workflow">
       <div className="row-between">
         <div className="h3">Workflow</div>
-        <div className="row-gap">
-          <RunPill state={state} replaying={replaying} />
-          {!replaying && !isFinished(state) && <StopButton stopping={state.stopping} onStop={onStop} />}
-        </div>
+        <RunStatus state={state} onStop={onStop} />
       </div>
 
       <div className={`flow-box ${vertical ? 'is-vertical' : ''}`} ref={flowBox}>
@@ -103,11 +100,11 @@ function NowLine({ state }) {
     if (isUnanswerable(state)) title = 'Not possible with this data';
     line = [
       state.result?.total_tokens && `${formatNumber(state.result.total_tokens)} tokens`,
-      state.result?.cost_estimate_usd != null && `≈ ${formatCost(state.result.cost_estimate_usd)}`,
+      state.result?.cost_estimate_usd > 0 && `≈ ${formatCost(state.result.cost_estimate_usd)}`,
     ].filter(Boolean).join(' · ');
   } else if (state.stopping) {
     title = 'Stopping';
-    line = 'The step in progress finishes first';
+    line = 'Ending the run';
   } else if (active) {
     title = shortName(active);
     line = state.nodes[active].status === 'awaiting_approval' ? 'Waiting for your review below' : state.nodes[active].activity || 'Working…';
@@ -164,9 +161,10 @@ function FitViewOnResize({ boxRef, layout }) {
   return null;
 }
 
-function RunPill({ state, replaying }) {
+/** The time and the status of the run: a button that stops it while it works, a plain pill once it ended. */
+function RunStatus({ state, onStop }) {
   const [now, setNow] = useState(Date.now());
-  const running = state.startedAt && !isFinished(state) && !replaying;
+  const running = state.startedAt && !isFinished(state);
   useEffect(() => {
     if (!running) return undefined;
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -176,14 +174,15 @@ function RunPill({ state, replaying }) {
   let time = '';
   if (state.result?.duration_ms != null) time = formatDuration(state.result.duration_ms);
   else if (running) time = formatDuration(now - Date.parse(state.startedAt));
-  const status = state.status === 'pending' ? 'pending' : state.status;
   return (
-    <div className="row-gap">
+    <div className="row-gap wrap">
       {time && <span className="muted small tabular">{time}</span>}
-      {isUnanswerable(state) ? (
+      {!isFinished(state) ? (
+        <RunStatusButton status={state.status} stopping={state.stopping} onStop={onStop} />
+      ) : isUnanswerable(state) ? (
         <StatusPill status="skipped" label="Not possible" />
       ) : (
-        <StatusPill status={status} label={state.stopping ? 'Stopping' : status === 'pending' ? 'Queued' : undefined} />
+        <StatusPill status={state.status} />
       )}
     </div>
   );

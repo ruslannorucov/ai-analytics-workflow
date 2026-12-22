@@ -1,9 +1,10 @@
 import { useState } from 'react';
 
-import { ReplayIcon, StopIcon } from './icons';
+import { statusInfo } from './format';
+import { RunAgainIcon, StopIcon } from './icons';
 
-/** Runs an action once at a time and shows its error. */
-function ActionButton({ action, label, busyLabel, busy = false, icon: Icon, className = 'btn btn-small' }) {
+/** Sends an action once at a time and keeps its error. */
+function useAction(action) {
   const [sent, setSent] = useState(false);
   const [error, setError] = useState(null);
   const press = async () => {
@@ -16,28 +17,59 @@ function ActionButton({ action, label, busyLabel, busy = false, icon: Icon, clas
       setSent(false);
     }
   };
-  const working = busy || sent;
+  return { sent, error, press };
+}
+
+const ActionError = ({ error }) =>
+  error && (
+    <span className="error-text small" role="alert">
+      {error}
+    </span>
+  );
+
+/**
+ * The status of a run that has not ended, and the way to stop it, in one button: a turning
+ * ring (a still dot while the run waits for you), what the run is doing, and a stop square.
+ * Pressing it stops the run.
+ */
+export function RunStatusButton({ status, stopping, onStop }) {
+  const { sent, error, press } = useAction(onStop);
+  const ending = stopping || sent;
+  const info = statusInfo(status);
+  const label = ending ? 'Stopping…' : status === 'pending' ? 'Queued' : info.label;
   return (
     <>
-      <button type="button" className={className} disabled={working} onClick={press}>
-        <Icon size={15} />
-        {working ? busyLabel : label}
+      <button
+        type="button"
+        className={`run-status tone-${ending ? 'muted' : status === 'pending' ? 'run' : info.tone}`}
+        disabled={ending}
+        onClick={press}
+        title={ending ? undefined : 'Stop this run'}
+        aria-label={ending ? 'Stopping' : `${label}. Stop this run`}
+      >
+        {!ending && status === 'awaiting_approval' ? (
+          <i className="run-status-dot" aria-hidden="true" />
+        ) : (
+          <i className="run-status-ring" aria-hidden="true" />
+        )}
+        {label}
+        {!ending && <StopIcon size={16} />}
       </button>
-      {error && (
-        <span className="error-text small" role="alert">
-          {error}
-        </span>
-      )}
+      <ActionError error={error} />
     </>
   );
 }
 
-/** Stops a run. A working run ends when its current step lets go, so "Stopping…" can take a moment. */
-export const StopButton = ({ stopping, onStop }) => (
-  <ActionButton action={onStop} label="Stop" busyLabel="Stopping…" busy={stopping} icon={StopIcon} />
-);
-
 /** Runs a failed, stopped or rejected run again, as a new run with the same question. */
-export const RunAgainButton = ({ onRunAgain, className }) => (
-  <ActionButton action={onRunAgain} label="Run again" busyLabel="Starting…" icon={ReplayIcon} className={className} />
-);
+export function RunAgainButton({ onRunAgain, className = 'btn btn-small' }) {
+  const { sent, error, press } = useAction(onRunAgain);
+  return (
+    <>
+      <button type="button" className={className} disabled={sent} onClick={press}>
+        <RunAgainIcon size={15} />
+        {sent ? 'Starting…' : 'Run again'}
+      </button>
+      <ActionError error={error} />
+    </>
+  );
+}
