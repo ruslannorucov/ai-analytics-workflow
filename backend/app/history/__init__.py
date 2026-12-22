@@ -1,6 +1,17 @@
 """Workflow execution history (schema app): analyses, their chats, runs, steps and events."""
 
-from .models import Analysis, AnalysisMessage, AnalysisSummary, CapabilityGapRecord, Run, ReportEdit, RunEvent, RunStep, Upload
+from .models import (
+    Analysis,
+    AnalysisMessage,
+    AnalysisSummary,
+    CapabilityGapRecord,
+    FinalReport,
+    ReportEdit,
+    Run,
+    RunEvent,
+    RunStep,
+    Upload,
+)
 from .repository import (
     RunHistoryError,
     RunHistoryUnavailableError,
@@ -17,6 +28,7 @@ __all__ = [
     "AnalysisSummary",
     "CapabilityGapRecord",
     "Run",
+    "FinalReport",
     "ReportEdit",
     "ReportEditConflictError",
     "RunEvent",

@@ -1809,6 +1809,46 @@ code {
   font-size: 12px;
   font-weight: 600;
 }
+.result-tabs-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border-bottom: 1px solid var(--bd);
+}
+.result-tabs-bar .result-tabs {
+  flex: 1 1 auto;
+  min-width: 0;
+  border-bottom: 0;
+}
+.result-tabs-bar > .btn {
+  flex: 0 0 auto;
+}
+.result-tab-final {
+  color: var(--pr);
+  font-weight: 600;
+}
+
+/* -- final report ------------------------------------------------------------------------------- */
+.final-section {
+  padding-top: 20px;
+  border-top: 1px solid var(--bd);
+  scroll-margin-top: 16px;
+}
+.final-section-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.final-section-head .h3 {
+  margin: 2px 0;
+}
+.final-section-headline {
+  font-weight: 600;
+}
+.final-report .evidence .link-btn {
+  font-size: inherit;
+}
 
 /* -- report figures and their editor ------------------------------------------------------------ */
 .figure-head {

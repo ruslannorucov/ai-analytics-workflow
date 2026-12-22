@@ -52,6 +52,18 @@ export function chartEditMark(messages, runId) {
   return edits.at(-1)?.id ?? 0;
 }
 
+/** The tab of the final report (next to the result tabs, which are run ids). */
+export const FINAL_TAB = 'final';
+
+/** The newest final report message (its id, 0 for none): the final report is read again when this changes. */
+export const finalReportMark = (messages) => messages.filter((m) => m.kind === 'final_report').at(-1)?.id ?? 0;
+
+/** Runs that ended with a report the final report can combine. */
+export const resultRuns = (runs, messages) => {
+  const notPossible = unanswerableRuns(messages);
+  return runs.filter((run) => ['completed', 'needs_review'].includes(run.status) && !notPossible.has(run.id));
+};
+
 /** Numbers of an answer that our code found nowhere in the analysis. */
 export const unmatchedNumbers = (message) => message.details?.number_check?.unmatched ?? [];
 

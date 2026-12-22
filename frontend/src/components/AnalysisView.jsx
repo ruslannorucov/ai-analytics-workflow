@@ -1,8 +1,12 @@
 import { useEffect, useRef } from 'react';
 
-import { calculationSource, chartEditMark, runLabel } from '../state/chat';
+import {
+  calculationSource, chartEditMark, FINAL_TAB, finalReportMark, resultRuns, runLabel,
+} from '../state/chat';
+import { useFinalReport } from '../state/useFinalReport';
 import { FINAL_RUN_STATUSES, insightReport, isFinished, isUnanswerable, openApproval } from '../state/runState';
 import ApprovalCard from './ApprovalCard';
+import FinalReport from './FinalReport';
 import { relativeDay } from './format';
 import { AlertIcon, ReplayIcon } from './icons';
 import { Notice } from './Notice';
@@ -16,8 +20,8 @@ import WorkflowCanvas from './WorkflowCanvas';
  * brief is built only from the events of the selected run.
  */
 export default function AnalysisView({
-  analysis, runId, onPickRun, state, workflow, stream, replaying, dataset, onReplay, onStopReplay, onFollowUp,
-  messages, onOpenChat,
+  analysis, runId, onPickRun, finalOpen, onCombine, state, workflow, stream, replaying, dataset, onReplay,
+  onStopReplay, onFollowUp, messages, onOpenChat,
 }) {
   const open = openApproval(state);
   const finished = isFinished(state);
@@ -36,6 +40,12 @@ export default function AnalysisView({
 
   const runs = analysis?.runs ?? [];
   const shown = runs.find((run) => run.id === runId);
+  const results = resultRuns(runs, messages);
+  const { final } = useFinalReport(analysis?.id, finalReportMark(messages), results.map((r) => r.id).join());
+  const showFinal = finalOpen && final;
+  // The button: combine when there are two results and no final report, or newer results than it has.
+  const combineLabel = final ? (final.new_results.length > 0 ? 'Update final report' : null) : 'Combine results';
+  const canCombine = onCombine && results.length >= 2 && combineLabel;
   return (
     <div className="main-scroll">
       <div className="main-col">
@@ -60,25 +70,58 @@ export default function AnalysisView({
         </section>
 
         {runs.length > 1 && (
-          <div className="result-tabs" role="tablist" aria-label="Questions of this analysis">
-            {runs.map((run) => (
-              <button
-                type="button"
-                role="tab"
-                key={run.id}
-                className={`result-tab ${run.id === runId ? 'is-on' : ''}`}
-                aria-selected={run.id === runId}
-                onClick={() => onPickRun(run.id)}
-                title={run.question}
-              >
-                <span className="result-tab-num">{run.seq}</span>
-                {runLabel(run, messages)}
+          <div className="result-tabs-bar">
+            <div className="result-tabs" role="tablist" aria-label="Questions of this analysis">
+              {runs.map((run) => (
+                <button
+                  type="button"
+                  role="tab"
+                  key={run.id}
+                  className={`result-tab ${run.id === runId && !showFinal ? 'is-on' : ''}`}
+                  aria-selected={run.id === runId && !showFinal}
+                  onClick={() => onPickRun(run.id)}
+                  title={run.question}
+                >
+                  <span className="result-tab-num">{run.seq}</span>
+                  {runLabel(run, messages)}
+                </button>
+              ))}
+              {final && (
+                <button
+                  type="button"
+                  role="tab"
+                  className={`result-tab result-tab-final ${showFinal ? 'is-on' : ''}`}
+                  aria-selected={Boolean(showFinal)}
+                  onClick={() => onPickRun(FINAL_TAB)}
+                  title="All results in one report"
+                >
+                  Final report
+                </button>
+              )}
+            </div>
+            {canCombine && (
+              <button type="button" className="btn btn-small" onClick={onCombine}
+                title="The Report Agent puts every result into one final report">
+                {combineLabel}
               </button>
-            ))}
+            )}
           </div>
         )}
 
-        {shown?.trigger === 'chat' && (
+        {showFinal && (
+          <FinalReport
+            final={final}
+            analysis={analysis}
+            dataset={dataset}
+            messages={messages}
+            chartRevisions={(id) => chartEditMark(messages, id)}
+            editable={!replaying}
+            onOpenRun={onPickRun}
+            onCombine={canCombine ? onCombine : null}
+          />
+        )}
+
+        {!showFinal && shown?.trigger === 'chat' && (
           <FromChat
             run={shown}
             source={calculationSource(messages, shown.id)}
@@ -87,9 +130,9 @@ export default function AnalysisView({
           />
         )}
 
-        <WorkflowCanvas key={runId} state={state} workflow={workflow} replaying={replaying} />
+        {!showFinal && <WorkflowCanvas key={runId} state={state} workflow={workflow} replaying={replaying} />}
 
-        {state.approvals.length > 0 && (
+        {!showFinal && state.approvals.length > 0 && (
           <section className="stack" aria-label="Your reviews">
             {state.approvals.map((approval) =>
               approval === open ? (
@@ -105,7 +148,7 @@ export default function AnalysisView({
           </section>
         )}
 
-        {finished && (
+        {!showFinal && finished && (
           <div ref={resultRef}>
             <Result
               state={state}

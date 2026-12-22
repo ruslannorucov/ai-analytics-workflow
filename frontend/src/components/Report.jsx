@@ -9,7 +9,7 @@ import ReportCharts from './ReportCharts';
 
 
 /** The Data Quality Agent's checks: problems first, then how many passed. */
-function DataQuality({ report }) {
+export function DataQuality({ report }) {
   const problems = report.checks
     .filter((c) => c.status !== 'pass')
     .sort((a, b) => ['fail', 'warning', 'info'].indexOf(a.status) - ['fail', 'warning', 'info'].indexOf(b.status));
@@ -42,7 +42,7 @@ function numbersNote(check) {
 }
 
 /** Evidence names -> the metrics' plain descriptions, as in the PDF ("Highest monthly late rate"). */
-function evidenceText(names, metrics) {
+export function evidenceText(names, metrics) {
   const byName = new Map((metrics ?? []).map((m) => [m.name.toLowerCase(), m]));
   return names
     .map((name) => {

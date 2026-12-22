@@ -16,6 +16,8 @@ ChatDecision; our code carries out the action:
                           title, explanation, order, add or remove a chart): the new
                           chart list is checked by code and saved as a new version of
                           the report, like an edit in the panel (app/reports/edits.py)
+    combine_results       put every result of the analysis into one final report: the
+                          Report Agent (final_report.py) writes it with a second call
     suggest_new_analysis  the question is about something else entirely: offer a
                           new analysis with a ready brief (the user decides)
 """
@@ -29,7 +31,9 @@ from app.models.agent_outputs import ChartSpec
 
 NODE = "analyst_chat"  # name of the chat's LLM calls in the logs and the token accounting
 
-ChatAction = Literal["answer", "clarify", "offer_calculation", "calculate", "edit_charts", "suggest_new_analysis"]
+ChatAction = Literal[
+    "answer", "clarify", "offer_calculation", "calculate", "edit_charts", "combine_results", "suggest_new_analysis"
+]
 
 
 class ChatDecision(BaseModel):
@@ -112,6 +116,14 @@ Actions:
   change needs numbers the queries do not have, use offer_calculation instead. If it
   is unclear which chart or what change is meant, clarify. In reply, say in one
   sentence what you changed.
+- combine_results: the user wants all results of this analysis brought together in
+  one final, overall or summary report (whatever the words or language, e.g. "combine
+  everything", "put it all in one report", "make the final report", "hamısını
+  birləşdir", "yekun hesabat hazırla", "сделай итоговый отчёт"), or wants the final
+  report made again after new results. Not for a summary in the chat ("summarise the
+  results" is answer) and not for combining with another analysis (say that this
+  comes later with dashboards; answer). In reply, one sentence: you are putting the
+  results together in a final report.
 - clarify: the message can be read in more than one way that would change the
   answer, or it is too vague to act on. Ask one short question back.
 - suggest_new_analysis: only when the message is about a different subject that has
