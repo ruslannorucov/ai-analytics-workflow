@@ -21,8 +21,7 @@ from app.workflow.executor import RunExecutor
 from app.workflow.runner import WorkflowRunner
 from fakes import FakeLlm
 from test_chat import _finish, add_result, finished_analysis
-from test_dashboards import BARS, LINE, NUMBER, result_of
-from test_reports import REPORT
+from test_dashboards import BARS, LINE, NUMBER
 from test_workflow import PLAN as RUN_PLAN
 from test_workflow import QUESTION
 from test_workflow import REPORT as RUN_REPORT
