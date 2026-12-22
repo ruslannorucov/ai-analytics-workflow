@@ -4,9 +4,13 @@
                  -> context: the brief and every finished calculation of the analysis
                  -> agent.decide (one LLM call, counted in the daily token budget)
                  -> answer / clarify:   recorded with the number check of its numbers
+                    offer_calculation:  recorded as an offer; accept_offer() (the
+                                        "Calculate" button) or a "yes" in the chat starts it
                     calculate:          a new run of the analysis (trigger "chat") is
                                         recorded and started; its SQL waits for approval;
                                         when it ends its result is posted here (results.py)
+                    edit_charts:        the chart list is checked by code and saved as a
+                                        new version of that report (source "chat")
                     suggest_new_analysis: recorded with the suggested brief
 
 While a run of the analysis is still working the chat waits (AnalysisBusyError):
@@ -21,13 +25,14 @@ from uuid import UUID
 from app.agents.number_check import check_text
 from app.config import Settings
 from app.datasets import DatasetCatalog, UnknownDatasetError
-from app.history import AnalysisMessage, RunNotFoundError, RunRepository
+from app.history import AnalysisMessage, ReportEditConflictError, RunNotFoundError, RunRepository
 from app.llm import LlmError, StructuredLlm, TokenBudget, TokenUsage, create_llm_client
 from app.models.enums import FINAL_RUN_STATUSES
 from app.public_errors import internal_error
+from app.reports.edits import ReportEditError, check_edit
 
 from .agent import NODE, ChatDecision, decide
-from .context import context_text, evidence, load_calculations
+from .context import Calculation, context_text, evidence, load_calculations
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +43,10 @@ LlmFactory = Callable[[str, TokenBudget], StructuredLlm]
 
 class AnalysisBusyError(Exception):
     """A run of the analysis has not finished yet."""
+
+
+class OfferNotOpenError(Exception):
+    """The message is not an open calculation offer of this analysis (no offer, or already taken)."""
 
 
 class AnalystChat:
@@ -51,24 +60,21 @@ class AnalystChat:
         self.start_run = start_run
         self._llm_factory = llm_factory or (lambda model, budget: create_llm_client(settings, model, budget))
 
-    def reply(self, analysis_id: UUID, text: str) -> list[AnalysisMessage]:
+    def reply(self, analysis_id: UUID, text: str, open_run: UUID | None = None) -> list[AnalysisMessage]:
         """Record the user's message and the agent's answer (in that order) and return both.
 
+        open_run: the run whose tab the user has open (what "this chart" means).
         Raises RunNotFoundError (no such analysis) and AnalysisBusyError.
         """
-        analysis = self.repository.get_analysis(analysis_id)
-        if analysis is None:
-            raise RunNotFoundError(f"Analysis {analysis_id} not found.")
-        runs = self.repository.list_analysis_runs(analysis_id)
-        if any(run.status not in FINAL_RUN_STATUSES for run in runs):
-            raise AnalysisBusyError("The analysis is still working. Ask again when it has finished.")
+        analysis, runs = self._ready(analysis_id)
 
         history = self.repository.list_messages(analysis_id, limit=HISTORY_MESSAGES)
         question = self.repository.add_message(analysis_id, "user", "question", text)
         model = runs[-1].model if runs else self.settings.llm_model
         calculations = load_calculations(self.repository, runs)
+        open_seq = next((run.seq for run in runs if run.id == open_run), None)
         context = context_text(analysis, calculations, self._dataset_name(analysis.dataset),
-                               self._data_notes(analysis.dataset))
+                               self._data_notes(analysis.dataset), open_seq)
 
         budget = TokenBudget(
             max_tokens_per_run=self.settings.llm_max_tokens_per_run,
@@ -89,7 +95,13 @@ class AnalystChat:
 
         logger.info("Chat of analysis %s: %s", analysis_id, decision.action)
         if decision.action == "calculate":
-            return [question, self._start_calculation(analysis_id, decision, llm, model)]
+            offer = _open_offer(history)  # "yes" to the offer just made: carry it out
+            return [question, self._start_calculation(analysis_id, decision, llm, model, offer)]
+        if decision.action == "offer_calculation":
+            details = {"task": decision.task.strip(), "title": (decision.title or "").strip() or None}
+            return [question, self._record(analysis_id, "offer", decision.reply, llm, model, details=details)]
+        if decision.action == "edit_charts":
+            return [question, self._edit_charts(analysis_id, decision, calculations, open_seq, llm, model)]
         if decision.action == "suggest_new_analysis":
             details = {"brief": decision.new_analysis_brief}
             return [question, self._record(analysis_id, "new_analysis", decision.reply, llm, model, details=details)]
@@ -102,15 +114,70 @@ class AnalystChat:
         kind = "answer" if decision.action == "answer" else "clarification"
         return [question, self._record(analysis_id, kind, decision.reply, llm, model, details=details)]
 
-    def _start_calculation(self, analysis_id: UUID, decision: ChatDecision, llm, model: str) -> AnalysisMessage:
+    def accept_offer(self, analysis_id: UUID, message_id: int) -> list[AnalysisMessage]:
+        """The "Calculate" button of an offer: start the offered calculation, with no LLM call.
+
+        Records the user's yes and the calculation answer. Raises RunNotFoundError,
+        AnalysisBusyError and OfferNotOpenError.
+        """
+        _, runs = self._ready(analysis_id)
+        messages = self.repository.list_messages(analysis_id)
+        offer = next((m for m in messages if m.id == message_id and m.kind == "offer"), None)
+        if offer is None or any((m.details or {}).get("offer") == message_id for m in messages):
+            raise OfferNotOpenError("This offer is not open any more.")
+        task, title = offer.details["task"], offer.details.get("title")
+        model = runs[-1].model if runs else self.settings.llm_model
+        question = self.repository.add_message(analysis_id, "user", "question", "Yes, calculate it.")
+        run = self.repository.create_run(task, model, analysis_id=analysis_id, trigger="chat")
+        reply = f"Calculating {title or 'it'} now. You approve the SQL before it runs; the result comes back here."
+        answer = self._record(analysis_id, "calculation", reply, None, model, run_id=run.id,
+                              details={"task": task, "title": title, "offer": message_id})
+        self.start_run(run.id)
+        return [question, answer]
+
+    def _ready(self, analysis_id: UUID):
+        """The analysis and its runs, when no run is still working."""
+        analysis = self.repository.get_analysis(analysis_id)
+        if analysis is None:
+            raise RunNotFoundError(f"Analysis {analysis_id} not found.")
+        runs = self.repository.list_analysis_runs(analysis_id)
+        if any(run.status not in FINAL_RUN_STATUSES for run in runs):
+            raise AnalysisBusyError("The analysis is still working. Ask again when it has finished.")
+        return analysis, runs
+
+    def _start_calculation(self, analysis_id: UUID, decision: ChatDecision, llm, model: str,
+                           offer: AnalysisMessage | None = None) -> AnalysisMessage:
         """A new run of the same analysis; it plans without asking and waits for the SQL approval."""
         task = decision.task.strip()
         run = self.repository.create_run(task, model, analysis_id=analysis_id, trigger="chat")
         title = (decision.title or "").strip() or None
-        message = self._record(analysis_id, "calculation", decision.reply, llm, model, run_id=run.id,
-                               details={"task": task, "title": title})
+        details = {"task": task, "title": title} | ({"offer": offer.id} if offer else {})
+        message = self._record(analysis_id, "calculation", decision.reply, llm, model, run_id=run.id, details=details)
         self.start_run(run.id)
         return message
+
+    def _edit_charts(self, analysis_id: UUID, decision: ChatDecision, calculations: list[Calculation],
+                     open_seq: int | None, llm, model: str) -> AnalysisMessage:
+        """Save the agent's chart list as a new version of that report, after the same check as the panel."""
+        seq = decision.calculation or open_seq or max((c.run.seq for c in calculations if c.report), default=None)
+        calc = next((c for c in calculations if c.run.seq == seq and c.report and c.result), None)
+        if calc is None:
+            text = f"Calculation {seq} has no report whose charts I could change." if seq else \
+                "There is no report whose charts I could change yet."
+            return self._record(analysis_id, "chart_edit", text, llm, model, details={"error": text})
+        details = {"run_id": str(calc.run.id), "seq": calc.run.seq}
+        try:
+            charts = check_edit(decision.charts or [], calc.result.queries)
+            edit = self.repository.add_report_edit(
+                calc.run.id, [c.model_dump(mode="json") for c in charts], "chat", calc.edit_version
+            )
+        except (ReportEditError, ReportEditConflictError) as exc:
+            logger.info("Chat of analysis %s: chart edit refused: %s", analysis_id, exc)
+            text = f"I could not change the charts: {exc}"
+            return self._record(analysis_id, "chart_edit", text, llm, model, run_id=calc.run.id,
+                                details=details | {"error": str(exc)})
+        return self._record(analysis_id, "chart_edit", decision.reply, llm, model, run_id=calc.run.id,
+                            details=details | {"version": edit.version})
 
     def _record(self, analysis_id: UUID, kind: str, content: str, llm, model: str, *,
                 run_id: UUID | None = None, details: dict | None = None) -> AnalysisMessage:
@@ -133,3 +200,12 @@ class AnalystChat:
             return self.datasets.get(dataset_id).name
         except UnknownDatasetError:
             return dataset_id
+
+
+def _open_offer(history: list[AnalysisMessage]) -> AnalysisMessage | None:
+    """The offer the user answers now: the last assistant message, when it is an offer not taken yet."""
+    last = next((m for m in reversed(history) if m.role == "assistant"), None)
+    if last is None or last.kind != "offer":
+        return None
+    taken = any((m.details or {}).get("offer") == last.id for m in history)
+    return None if taken else last

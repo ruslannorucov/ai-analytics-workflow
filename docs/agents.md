@@ -192,11 +192,15 @@ stakeholder asks the analyst who did the work. Code: `app/chat/`.
 ```
 message -> recorded (question)
         -> context: the brief + every finished calculation of the analysis
-           (plan, SQL, sample rows, metrics, data quality problems, report)
-        -> one structured LLM call: ChatDecision {action, reply, task, cited, new_analysis_brief}
+           (plan, SQL, sample rows, column types, metrics, data quality problems,
+           report, the charts its report shows now) + which tab is open
+        -> one structured LLM call: ChatDecision {action, reply, task, title, cited,
+           calculation, charts, new_analysis_brief}
         -> answer                -> number check of the reply, recorded
            clarify               -> one question back, recorded
+           offer_calculation     -> "not calculated yet, shall I?", recorded as an offer
            calculate             -> new run of the same analysis (trigger "chat"), started
+           edit_charts           -> checked by code, saved as a new report version
            suggest_new_analysis  -> recorded with a ready brief; the user decides
 ```
 
@@ -208,8 +212,12 @@ message -> recorded (question)
   stored results. `check_text` (`number_check.py`) checks every number of an
   answer against the metrics and query rows it cites (or the whole analysis), the
   same check as for verified findings; the result is in `details.number_check`.
-- **New numbers are a new calculation.** When an answer needs a number that was
-  not calculated (another period, branch, breakdown), the agent writes a
+- **New numbers are offered first.** When an answer needs a number that was not
+  calculated (another period, branch, breakdown), the agent says so and offers the
+  calculation (`offer`, with the task in `details`). Nothing runs yet: the user
+  presses "Calculate" (`POST .../messages/{id}/accept`, no LLM call) or says yes in
+  the chat. When the user asks for a calculation outright ("calculate ..."), the
+  agent starts it at once. Either way the agent writes a
   self-contained task ("Compare Khatai branch net sales in October 2026 with
   September 2026" instead of "and for Khatai?"; the standalone question rewriting
   of conversational BI tools). The task becomes run 2, 3, ... of the analysis with
@@ -219,6 +227,15 @@ message -> recorded (question)
   (`app/chat/results.py`, called by the runner): the Insight Agent's headline and
   answer, linked to the run, so no extra LLM call is needed; a rejected or failed
   calculation says so there too.
+- **Charts can be changed in words.** "Make it a bar chart", "swap the two charts",
+  "call it ..." : the agent returns the complete new chart list of one calculation
+  (the open tab, unless the user names another). It may only use the queries and
+  columns of that calculation, so a chart edit never needs new SQL; if it does, the
+  agent offers a calculation instead. Our code checks the list with the same rules as
+  the edit panel (`check_edit`) and saves it as a new version of that report
+  (`app.report_edits`, `source: chat`), so Undo and Reset work the same way. A list
+  the code refuses is explained in the chat and nothing is saved. Unclear which chart
+  or what change: the agent asks.
 - **Masked data is a normal answer.** For an uploaded file, the agent reads which
   columns were masked (the file's data notes). A question that needs the real values
   (a person by name, a list of e-mails) gets a plain answer that the column is masked
@@ -240,7 +257,7 @@ message -> recorded (question)
 |---|---|
 | `app/chat/agent.py` | `ChatDecision`, the prompt, `decide()` |
 | `app/chat/context.py` | The analysis as text for the agent; metrics and queries for the number check |
-| `app/chat/service.py` | `AnalystChat.reply()`: record, decide, carry out the action |
+| `app/chat/service.py` | `AnalystChat.reply()`: record, decide, carry out the action; `accept_offer()` |
 | `app/chat/results.py` | The result of a finished chat calculation, posted in the chat |
 
 ## Excel Agent (M1 PR 6)

@@ -76,8 +76,12 @@ export const deleteAnalysis = (analysisId) => request(`/analyses/${analysisId}`,
 /** The chat of an analysis: { items: [messages, oldest first] }. */
 export const listMessages = (analysisId) => request(`/analyses/${analysisId}/messages`);
 /** Ask the analyst: returns { items: [your question, the answer] }, both recorded. */
-export const sendMessage = (analysisId, text) =>
-  request(`/analyses/${analysisId}/messages`, { method: 'POST', body: JSON.stringify({ text }) });
+/** runId: the result tab open on screen (what "this chart" means). */
+export const sendMessage = (analysisId, text, runId = null) =>
+  request(`/analyses/${analysisId}/messages`, { method: 'POST', body: JSON.stringify({ text, run_id: runId }) });
+/** The "Calculate" button of an offer: starts the offered calculation. */
+export const acceptOffer = (analysisId, messageId) =>
+  request(`/analyses/${analysisId}/messages/${messageId}/accept`, { method: 'POST' });
 
 /** Uploaded Excel/CSV files, newest first: { items: [{ id, name, filename, profile, ... }] }. */
 export const listUploads = () => request('/uploads');

@@ -4,11 +4,17 @@ import uuid
 
 import pytest
 
-from app.chat import AnalysisBusyError, AnalystChat, ChatDecision
+from app.chat import AnalysisBusyError, AnalystChat, ChatDecision, OfferNotOpenError
 from app.chat.context import context_text, load_calculations
 from app.history import RunNotFoundError
 from app.llm import LlmError
-from app.models.agent_outputs import InsightOutput, InsightReport, OrchestratorOutput, SqlAnalysisOutput
+from app.models.agent_outputs import (
+    ChartSpec,
+    InsightOutput,
+    InsightReport,
+    OrchestratorOutput,
+    SqlAnalysisOutput,
+)
 from app.models.enums import RunStatus, StepStatus
 from fakes import FakeLlm
 from test_reports import ANALYSIS, PLAN, REPORT
@@ -45,8 +51,8 @@ class Chat:
         self.models.append(model)
         return self.llm
 
-    def reply(self, analysis_id, text):
-        return self.service.reply(analysis_id, text)
+    def reply(self, analysis_id, text, open_run=None):
+        return self.service.reply(analysis_id, text, open_run)
 
 
 @pytest.fixture
@@ -166,3 +172,81 @@ def test_context_of_an_analysis_without_results(repository):
 def test_old_reports_have_no_chat_invitation():
     old = REPORT.model_dump(exclude={"chat_invitation"})
     assert InsightReport.model_validate(old).chat_invitation == ""
+
+
+LINE = ChartSpec(query="Monthly late delivery rate", type="line", x="month", y=["late_pct"], title="Late deliveries peaked in March")
+
+
+def test_edit_charts_saves_a_new_version_of_the_open_report(chat, repository):
+    analysis, run = finished_analysis(repository)
+    bar = LINE.model_copy(update={"type": "bar", "title": "March had the most late deliveries"})
+    c = chat(ChatDecision(action="edit_charts", reply="I made it a bar chart.", calculation=1, charts=[bar]))
+    _, answer = c.reply(analysis.id, "make this a bar chart", open_run=run.id)
+
+    assert (answer.kind, answer.run_id, answer.content) == ("chart_edit", run.id, "I made it a bar chart.")
+    assert answer.details == {"run_id": str(run.id), "seq": 1, "version": 1}
+    edit = repository.latest_report_edit(run.id)
+    assert (edit.version, edit.source) == (1, "chat") and edit.charts[0]["type"] == "bar"
+
+    # The agent read the charts and the column types of each calculation, and which tab is open.
+    prompt = c.llm.calls_for("ChatDecision")[0]["user"]
+    for text in ("The user has calculation 1 open on screen.", "Columns: month (text), late_pct (number)",
+                 "Charts of its report now:", "Figure 1: {"):
+        assert text in prompt
+
+    # The next message sees the edited version.
+    c2 = chat(ChatDecision(action="answer", reply="It is a bar chart now."))
+    c2.reply(analysis.id, "what does it show?")
+    assert "Charts of its report now (edited, version 1):" in c2.llm.calls_for("ChatDecision")[0]["user"]
+    assert c.started == [] and len(repository.list_analysis_runs(analysis.id)) == 1
+
+
+def test_a_chart_edit_the_code_refuses_is_explained_and_saves_nothing(chat, repository):
+    analysis, run = finished_analysis(repository)
+    wrong = LINE.model_copy(update={"y": ["revenue"]})
+    c = chat(ChatDecision(action="edit_charts", reply="Done.", calculation=1, charts=[wrong]),
+             ChatDecision(action="edit_charts", reply="Done.", calculation=7, charts=[LINE]))
+    _, answer = c.reply(analysis.id, "show revenue")
+    assert answer.kind == "chart_edit" and answer.content.startswith("I could not change the charts: Chart 1:")
+    assert "revenue" in answer.details["error"] and "version" not in answer.details
+    assert repository.latest_report_edit(run.id) is None
+
+    _, answer = c.reply(analysis.id, "change the chart of calculation 7")
+    assert answer.details == {"error": "Calculation 7 has no report whose charts I could change."}
+
+
+def test_offer_then_calculate_button(chat, repository):
+    analysis, _ = finished_analysis(repository)
+    task = "Monthly late delivery rate by state for 2018."
+    c = chat(ChatDecision(action="offer_calculation", reply="This is not calculated yet. Shall I calculate it?",
+                          task=task, title="Late rate by state"))
+    _, offer = c.reply(analysis.id, "which state was worst?")
+    assert (offer.kind, offer.details, offer.run_id) == ("offer", {"task": task, "title": "Late rate by state"}, None)
+    assert c.started == [] and len(repository.list_analysis_runs(analysis.id)) == 1
+
+    yes, answer = c.service.accept_offer(analysis.id, offer.id)
+    run = repository.list_analysis_runs(analysis.id)[1]
+    assert (yes.role, yes.kind) == ("user", "question")
+    assert (answer.kind, answer.run_id) == ("calculation", run.id)
+    assert answer.details == {"task": task, "title": "Late rate by state", "offer": offer.id}
+    assert (run.question, run.trigger) == (task, "chat") and c.started == [run.id]
+    assert answer.total_tokens is None or answer.total_tokens == 0  # no LLM call
+    repository.finish_run(run.id, RunStatus.FAILED, error="stopped in test")
+
+    with pytest.raises(OfferNotOpenError):  # taken already
+        c.service.accept_offer(analysis.id, offer.id)
+    with pytest.raises(OfferNotOpenError):  # not an offer
+        c.service.accept_offer(analysis.id, yes.id)
+
+
+def test_a_yes_in_the_chat_carries_out_the_offer(chat, repository):
+    analysis, _ = finished_analysis(repository)
+    task = "Monthly late delivery rate by state for 2018."
+    c = chat(ChatDecision(action="offer_calculation", reply="Not calculated yet. Shall I?", task=task),
+             ChatDecision(action="calculate", reply="Calculating.", task=task))
+    _, offer = c.reply(analysis.id, "which state was worst?")
+    _, answer = c.reply(analysis.id, "yes please")
+    assert answer.details["offer"] == offer.id and answer.kind == "calculation"
+    repository.finish_run(answer.run_id, RunStatus.FAILED, error="stopped in test")
+    with pytest.raises(OfferNotOpenError):
+        c.service.accept_offer(analysis.id, offer.id)

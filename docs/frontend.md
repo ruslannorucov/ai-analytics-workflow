@@ -97,6 +97,8 @@ the right and hides while the chat is open.
 | `answer` | The text; numbers our check found nowhere in the results are listed under it |
 | `clarification` | The analyst's question back |
 | `calculation` | A card with the calculation's number, status and task; when it ends, its result (the report's headline and answer) follows as a new message with "Show the full report". The new run becomes the shown run (the middle follows it; its SQL waits for approval there); "Show this calculation" brings it back later. On a phone the chat steps aside |
+| `offer` | New numbers are needed: a card "Not calculated yet: ..." with the task, "Calculate" (starts it with no LLM call, `POST .../messages/{id}/accept`) and "No, thanks". A yes in the chat does the same. Once taken, the card says so and the calculation card follows |
+| `chart_edit` | The chat changed a report's charts ("make it a bar chart"): a card "Charts changed · Version n" with the tab's name. The middle switches to that report and reads its charts again (Undo and Reset under the charts work as for a panel edit). Each message sends the open tab (`run_id`), so "this chart" means the chart on screen. A change the code refused is a plain answer that says why |
 | `new_analysis` | A card with the suggested brief: "Start a new analysis" opens the new analysis screen with it filled in, "No, continue here" keeps the chat going |
 | `error` | The reason (e.g. the daily token limit), in red |
 
@@ -150,7 +152,7 @@ frontend/
       SqlDetails.jsx    guard checks, attempts, SQL that ran
       Notice.jsx        one-line messages
       ChatLauncher.jsx  the robot button and its invitation bubble
-      ChatPanel.jsx     the analysis chat: messages, calculation and new analysis cards, input
+      ChatPanel.jsx     the analysis chat: messages, offer, calculation, chart change and new analysis cards, input
 ```
 
 ## Run it

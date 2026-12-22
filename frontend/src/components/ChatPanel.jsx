@@ -1,24 +1,26 @@
 import { useEffect, useRef, useState } from 'react';
 
-import { unanswerableRuns, unmatchedNumbers } from '../state/chat';
+import { runLabel, takenOffers, unanswerableRuns, unmatchedNumbers } from '../state/chat';
 import { CloseIcon, RobotIcon, SendIcon } from './icons';
 import StatusPill from './StatusPill';
 
 /**
  * The chat of the open analysis, on the right (full screen on a phone). The analyst
- * answers from the results of the analysis; new numbers become a new calculation of
- * the same analysis, shown in the middle like the first one.
+ * answers from the results of the analysis and changes how a report's charts look;
+ * new numbers are offered first and become a new calculation of the same analysis,
+ * shown in the middle like the first one.
  */
 export default function ChatPanel({
-  chat, runs, shownRunId, busy, invitation, suggestions, onSend, onUnlock, onShowRun, onNewAnalysis, onClose,
+  chat, runs, shownRunId, busy, invitation, suggestions, onSend, onUnlock, onAccept, onShowRun, onNewAnalysis, onClose,
 }) {
   const [draft, setDraft] = useState('');
   const [code, setCode] = useState('');
-  const [declined, setDeclined] = useState(() => new Set()); // new analysis suggestions answered "no"
+  const [declined, setDeclined] = useState(() => new Set()); // suggestions and offers answered "no"
   const listRef = useRef(null);
   const inputRef = useRef(null);
   const { messages, pending, error, needsCode } = chat;
   const notPossible = unanswerableRuns(messages);
+  const taken = takenOffers(messages);
 
   useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' });
@@ -85,7 +87,11 @@ export default function ChatPanel({
               notPossible={notPossible}
               shownRunId={shownRunId}
               declined={declined.has(message.id)}
+              messages={messages}
+              taken={taken.has(message.id)}
+              locked={busy || Boolean(pending)}
               onDecline={() => setDeclined((now) => new Set(now).add(message.id))}
+              onAccept={() => onAccept(message)}
               onShowRun={onShowRun}
               onNewAnalysis={onNewAnalysis}
             />
@@ -148,7 +154,9 @@ export default function ChatPanel({
   );
 }
 
-function AnalystMessage({ message, runs, notPossible, shownRunId, declined, onDecline, onShowRun, onNewAnalysis }) {
+function AnalystMessage({
+  message, runs, messages, notPossible, shownRunId, declined, taken, locked, onDecline, onAccept, onShowRun, onNewAnalysis,
+}) {
   const unmatched = message.kind === 'answer' ? unmatchedNumbers(message) : [];
   const unanswerable = Boolean(message.details?.unanswerable);
   return (
@@ -173,6 +181,12 @@ function AnalystMessage({ message, runs, notPossible, shownRunId, declined, onDe
           shownRunId={shownRunId}
           onShowRun={onShowRun}
         />
+      )}
+      {message.kind === 'offer' && (
+        <OfferCard message={message} taken={taken} declined={declined} locked={locked} onAccept={onAccept} onDecline={onDecline} />
+      )}
+      {message.kind === 'chart_edit' && message.details?.version != null && (
+        <ChartEditCard message={message} runs={runs} messages={messages} shownRunId={shownRunId} onShowRun={onShowRun} />
       )}
       {message.kind === 'new_analysis' && (
         <div className="chat-card">
@@ -211,6 +225,49 @@ function CalculationCard({ message, runs, notPossible, shownRunId, onShowRun }) 
       ) : (
         <button type="button" className="btn btn-small" onClick={() => onShowRun(run.id)}>
           Show this calculation
+        </button>
+      )}
+    </div>
+  );
+}
+
+function OfferCard({ message, taken, declined, locked, onAccept, onDecline }) {
+  const title = message.details?.title;
+  return (
+    <div className="chat-card">
+      <div className="label">{title ? `Not calculated yet: ${title}` : 'Not calculated yet'}</div>
+      <p className="chat-text small">{message.details?.task}</p>
+      {taken && <p className="muted small">Calculating, see the calculation below.</p>}
+      {!taken && declined && <p className="muted small">Not calculated.</p>}
+      {!taken && !declined && (
+        <div className="actions">
+          <button type="button" className="btn btn-primary btn-small" disabled={locked} onClick={onAccept}>
+            Calculate
+          </button>
+          <button type="button" className="btn btn-small" onClick={onDecline}>
+            No, thanks
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ChartEditCard({ message, runs, messages, shownRunId, onShowRun }) {
+  const run = runs.find((r) => r.id === message.run_id);
+  if (!run) return null;
+  return (
+    <div className="chat-card">
+      <div className="row-gap">
+        <span className="label">Charts changed</span>
+        <span className="edited-tag">Version {message.details.version}</span>
+      </div>
+      <p className="chat-text small">{runLabel(run, messages)}</p>
+      {run.id === shownRunId ? (
+        <p className="muted small">See the report in the middle. Undo and Reset are under its charts.</p>
+      ) : (
+        <button type="button" className="btn btn-small" onClick={() => onShowRun(run.id)}>
+          Show the report
         </button>
       )}
     </div>

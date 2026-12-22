@@ -7,8 +7,15 @@ ChatDecision; our code carries out the action:
 
     answer                reply with numbers from the stored results only
     clarify               ask one question back
-    calculate             new numbers are needed: a self-contained task becomes a
-                          new run of the same analysis (its SQL is approved as usual)
+    offer_calculation     new numbers are needed: say so and offer the calculation; the
+                          user starts it with a button or a yes (no new run yet)
+    calculate             the user asked for the calculation (or said yes to an offer):
+                          a self-contained task becomes a new run of the same analysis
+                          (its SQL is approved as usual)
+    edit_charts           change how a report shows its results (chart type, columns,
+                          title, explanation, order, add or remove a chart): the new
+                          chart list is checked by code and saved as a new version of
+                          the report, like an edit in the panel (app/reports/edits.py)
     suggest_new_analysis  the question is about something else entirely: offer a
                           new analysis with a ready brief (the user decides)
 """
@@ -18,10 +25,11 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from app.llm import StructuredLlm
+from app.models.agent_outputs import ChartSpec
 
 NODE = "analyst_chat"  # name of the chat's LLM calls in the logs and the token accounting
 
-ChatAction = Literal["answer", "clarify", "calculate", "suggest_new_analysis"]
+ChatAction = Literal["answer", "clarify", "offer_calculation", "calculate", "edit_charts", "suggest_new_analysis"]
 
 
 class ChatDecision(BaseModel):
@@ -37,7 +45,7 @@ class ChatDecision(BaseModel):
     task: str | None = Field(
         default=None,
         description=(
-            "calculate only: the calculation as one self-contained instruction for the analysis agents, with "
+            "calculate and offer_calculation: the calculation as one self-contained instruction for the analysis agents, with "
             "the metric, period, filters, grouping and comparison spelled out, so it can be understood without "
             "the chat. In the language of the user's message."
         ),
@@ -46,13 +54,25 @@ class ChatDecision(BaseModel):
         default=None,
         max_length=80,
         description=(
-            "calculate only: a short name for the calculation (2 to 6 words, e.g. 'Khatai weekly net sales'), "
+            "calculate and offer_calculation: a short name for the calculation (2 to 6 words, e.g. 'Khatai weekly net sales'), "
             "in the language of the user's message."
         ),
     )
     cited: list[str] = Field(
         default_factory=list,
         description="answer only: the metric names or query purposes your numbers come from, exactly as listed.",
+    )
+    calculation: int | None = Field(
+        default=None,
+        description="edit_charts only: the number of the calculation whose report charts you change.",
+    )
+    charts: list[ChartSpec] | None = Field(
+        default=None,
+        max_length=4,
+        description=(
+            "edit_charts only: the complete new list of that report's charts, in order (at most 4). Copy the "
+            "charts that do not change exactly as listed; leave out a chart to remove it."
+        ),
     )
     new_analysis_brief: str | None = Field(
         default=None,
@@ -70,12 +90,28 @@ Actions:
   the analysis below (metrics, query rows, the answers given). Never calculate a new
   number yourself: no sums, averages, shares or changes that are not listed. List the
   metric names or query purposes you quote in cited.
-- calculate: answering needs a number that is not in the analysis (another period,
-  branch, product, breakdown or comparison on the same subject and data). Write the
-  task so it stands alone, e.g. "Compare Khatai branch net sales in October 2026 with
-  September 2026, by week" instead of "and for Khatai?". Give it a short title. In
-  reply, say briefly what you will calculate and that they approve the SQL before
-  it runs; the result comes back in this chat.
+- offer_calculation: answering needs a number that is not in the analysis (another
+  period, branch, product, breakdown or comparison on the same subject and data), and
+  the user did not ask you to calculate. Do not calculate yet: in reply, say plainly
+  that this is not calculated yet and ask whether you should calculate it (say what
+  exactly). Write task and title as for calculate.
+- calculate: the user asks you to calculate something new ("calculate", "hesabla",
+  "work out"), or says yes to the calculation you offered in the chat (then use the
+  task of that offer). Write the task so it stands alone, e.g. "Compare Khatai branch
+  net sales in October 2026 with September 2026, by week" instead of "and for
+  Khatai?". Give it a short title. In reply, say briefly what you will calculate and
+  that they approve the SQL before it runs; the result comes back in this chat.
+- edit_charts: the user wants a report's charts shown differently: another chart type
+  (line for change over time, bar to compare a few items, hbar to rank many), other
+  columns of the same query results, a new title or explanation, another order, a
+  chart added from a query of that calculation, or a chart removed. Set calculation
+  to the calculation's number (the one the user has open, unless they name another)
+  and charts to its complete new chart list. Use only queries and columns listed
+  under that calculation; y must be number columns on the same scale. A title states
+  the message; write titles and explanations in the language of the user. If the
+  change needs numbers the queries do not have, use offer_calculation instead. If it
+  is unclear which chart or what change is meant, clarify. In reply, say in one
+  sentence what you changed.
 - clarify: the message can be read in more than one way that would change the
   answer, or it is too vague to act on. Ask one short question back.
 - suggest_new_analysis: only when the message is about a different subject that has
@@ -111,7 +147,7 @@ def decide(llm: StructuredLlm, context: str, history: list[tuple[str, str]], mes
         parts.append("# The chat so far\n" + "\n".join(f"{role}: {text}" for role, text in history))
     parts.append(f"# The user's message\n{message}")
     decision = llm.structured(NODE, ChatDecision, system=SYSTEM_PROMPT, user="\n\n".join(parts))
-    if decision.action == "calculate" and not (decision.task or "").strip():
+    if decision.action in ("calculate", "offer_calculation") and not (decision.task or "").strip():
         decision.task = message  # the model forgot the task: the user's own words are the next best thing
     if decision.action == "suggest_new_analysis" and not (decision.new_analysis_brief or "").strip():
         decision.new_analysis_brief = message

@@ -14,7 +14,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
-from app.chat import AnalysisBusyError
+from app.chat import AnalysisBusyError, OfferNotOpenError
 from app.config import Settings
 from app.datasets import DatasetCatalog, UnknownDatasetError
 from app.history import RunNotFoundError, RunStillActiveError
@@ -129,9 +129,12 @@ def list_messages(analysis_id: UUID, runs: RunRepositoryDep) -> MessageList:
 def post_message(analysis_id: UUID, body: MessageCreate, settings: SettingsDep, chat: AnalystChatDep) -> MessageList:
     """Ask the analyst. Returns your message and the answer (both recorded).
 
-    The answer's kind says what happened: answer, clarification, calculation (a new
-    run started: follow it at /runs/{run_id}/events and approve its SQL), new_analysis
-    (a new analysis is suggested, with a ready brief in details) or error.
+    The answer's kind says what happened: answer, clarification, offer (new numbers
+    are needed: POST .../messages/{id}/accept starts the calculation), calculation (a
+    new run started: follow it at /runs/{run_id}/events and approve its SQL),
+    chart_edit (a report's charts changed: details.run_id and version, or
+    details.error), new_analysis (a new analysis is suggested, with a ready brief in
+    details) or error. run_id in the body: the tab open on screen.
     Takes a few seconds: one LLM call.
     """
     text = body.text.strip()
@@ -142,8 +145,32 @@ def post_message(analysis_id: UUID, body: MessageCreate, settings: SettingsDep, 
             status_code=422, detail=f"The message is longer than {settings.max_question_length} characters."
         )
     try:
-        return MessageList(items=chat.reply(analysis_id, text))
+        return MessageList(items=chat.reply(analysis_id, text, body.run_id))
     except RunNotFoundError:
         raise HTTPException(status_code=404, detail=f"Analysis {analysis_id} not found.") from None
     except AnalysisBusyError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+
+
+@router.post(
+    "/{analysis_id}/messages/{message_id}/accept",
+    response_model=MessageList,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_access_code)],
+    responses={
+        401: {"description": "This demo needs an access code (DEMO_ACCESS_CODE is set)."},
+        404: {"description": "No such analysis."},
+        409: {"description": "A run of the analysis is still working, or the offer is not open any more."},
+    },
+)
+def accept_offer(analysis_id: UUID, message_id: int, chat: AnalystChatDep) -> MessageList:
+    """Start the calculation an offer proposed (the "Calculate" button). No LLM call.
+
+    Returns your yes and the calculation answer; follow its run at /runs/{run_id}/events.
+    """
+    try:
+        return MessageList(items=chat.accept_offer(analysis_id, message_id))
+    except RunNotFoundError:
+        raise HTTPException(status_code=404, detail=f"Analysis {analysis_id} not found.") from None
+    except (AnalysisBusyError, OfferNotOpenError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
