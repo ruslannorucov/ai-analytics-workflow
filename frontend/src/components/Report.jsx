@@ -1,10 +1,11 @@
-import { reportPdfUrl } from '../api/client';
+import { reportFileUrl } from '../api/client';
 import {
   activeNodeId, analysisPlan, analysisResult, capabilityGaps, findingCheck, insightReport, isFinished, keyMetrics,
   qualityReport,
 } from '../state/runState';
 import { formatDuration, formatMetric, formatNumber, humanize } from './format';
-import { AlertIcon, CheckIcon, DownloadIcon, FlaskIcon, QualityIcon } from './icons';
+import { AlertIcon, CheckIcon, FlaskIcon, QualityIcon } from './icons';
+import ExportMenu from './ExportMenu';
 import ReportCharts from './ReportCharts';
 
 
@@ -104,10 +105,7 @@ export default function Report({ state, dataset, editable = false, chartRevision
           {state.question && <p className="report-subtitle">{state.question}</p>}
           <p className="muted small">{meta.join(' · ')}</p>
         </div>
-        <a className="btn btn-small" href={reportPdfUrl(state.runId)} download title="Download this report as a PDF file">
-          <DownloadIcon size={15} />
-          PDF
-        </a>
+        <ExportMenu url={(format) => reportFileUrl(state.runId, format)} />
       </header>
 
       {state.status === 'needs_review' && (

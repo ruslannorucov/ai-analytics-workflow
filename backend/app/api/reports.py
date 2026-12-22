@@ -4,7 +4,8 @@ GET    /runs/{id}/report/charts       the charts the report shows, and the agent
 PUT    /runs/{id}/report/charts       save an edit (a new version), checked against the stored rows
 POST   /runs/{id}/report/charts/undo  back to the version before the newest one
 DELETE /runs/{id}/report/charts       back to the charts the agents made
-GET    /runs/{id}/report.pdf          the report as a PDF file (with the edited charts)
+GET    /runs/{id}/report.{format}     the report as a file: pdf, pptx (PowerPoint) or xlsx (Excel),
+                                      with the edited charts
 
 Edits change how the results are shown, never the results (app/reports/edits.py).
 They are stored in app.report_edits; the agents' outputs in app.run_steps stay as
@@ -18,13 +19,14 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from app.datasets import UnknownDatasetError
 from app.history import ReportEditConflictError, RunRepository
 from app.reports import (
+    EXPORT_FORMATS,
+    ExportFormat,
     ReportContent,
     ReportEditError,
     ReportNotAvailableError,
     build_report_content,
     check_edit,
-    render_report_pdf,
-    report_filename,
+    export_report,
 )
 
 from .deps import DatasetsDep, RunRepositoryDep, require_access_code
@@ -97,26 +99,29 @@ def reset_report_charts(run_id: UUID, runs: RunRepositoryDep) -> ReportCharts:
 
 
 @router.get(
-    "/{run_id}/report.pdf",
+    "/{run_id}/report.{export_format}",
     response_class=Response,
     responses={
-        200: {"content": {"application/pdf": {}}, "description": "The run's report as a PDF file."},
+        200: {"content": {media: {} for media in EXPORT_FORMATS.values()},
+              "description": "The run's report as a PDF, PowerPoint or Excel file."},
         404: {"description": "No such run."},
         409: {"description": "The run has no report (still working, or it ended before the Insight Agent)."},
     },
 )
-def download_report_pdf(run_id: UUID, runs: RunRepositoryDep, datasets: DatasetsDep) -> Response:
-    """The Insight Agent's report, with the plan, SQL and metrics behind it, as a PDF file.
+def download_report(run_id: UUID, export_format: ExportFormat, runs: RunRepositoryDep,
+                    datasets: DatasetsDep) -> Response:
+    """The report as a file: pdf, pptx (native, editable charts) or xlsx (its data and native charts).
 
     Built from the recorded run history only: no LLM call, so it costs no tokens
     and stays open to visitors of the demo, like the rest of the history.
     """
-    content = _content(runs, run_id, datasets)
-    return Response(
-        content=render_report_pdf(content),
-        media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{report_filename(content)}"'},
-    )
+    data, filename, media_type = export_report(_content(runs, run_id, datasets), export_format)
+    return file_response(data, filename, media_type)
+
+
+def file_response(data: bytes, filename: str, media_type: str) -> Response:
+    return Response(content=data, media_type=media_type,
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
 
 def _content(runs: RunRepository, run_id: UUID, datasets=None) -> ReportContent:

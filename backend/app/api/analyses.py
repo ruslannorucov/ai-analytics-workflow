@@ -20,12 +20,21 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from app.chat import AnalysisBusyError, NotEnoughResultsError, OfferNotOpenError
 from app.chat.context import load_calculations
-from app.chat.final_report import sections_of
+from app.chat.final_report import build_final_content, sections_of
 from app.config import Settings
 from app.datasets import DatasetCatalog, UnknownDatasetError
 from app.history import RunNotFoundError, RunStillActiveError
+from app.reports import EXPORT_FORMATS, ExportFormat, export_final
 
-from .deps import AnalystChatDep, DatasetsDep, RunExecutorDep, RunRepositoryDep, SettingsDep, require_access_code
+from .deps import (
+    AnalystChatDep,
+    DatasetsDep,
+    RunExecutorDep,
+    RunRepositoryDep,
+    SettingsDep,
+    require_access_code,
+)
+from .reports import _dataset_name, file_response
 from .schemas import (
     AnalysisCreate,
     AnalysisCreated,
@@ -217,6 +226,26 @@ def get_final_report(analysis_id: UUID, runs: RunRepositoryDep) -> FinalReportVi
             for c in sections
         ],
     )
+
+
+@router.get(
+    "/{analysis_id}/final-report.{export_format}",
+    response_class=Response,
+    responses={
+        200: {"content": {media: {} for media in EXPORT_FORMATS.values()},
+              "description": "The final report as a PDF, PowerPoint or Excel file."},
+        404: {"description": "No such analysis, or its results were never combined."},
+    },
+)
+def download_final_report(analysis_id: UUID, export_format: ExportFormat, runs: RunRepositoryDep,
+                          datasets: DatasetsDep) -> Response:
+    """The newest final report as a file, each result as it is now (with edited charts). No LLM call."""
+    analysis = runs.get_analysis(analysis_id)
+    final = runs.latest_final_report(analysis_id) if analysis else None
+    if final is None:
+        raise HTTPException(status_code=404, detail="This analysis has no final report yet.")
+    content = build_final_content(runs, analysis, final, _dataset_name(datasets, analysis.dataset))
+    return file_response(*export_final(content, export_format))
 
 
 @router.post(

@@ -1943,3 +1943,36 @@ code {
   align-items: center;
   gap: 8px;
 }
+
+/* -- export menu -------------------------------------------------------------------------------- */
+.export-menu {
+  position: relative;
+  flex: 0 0 auto;
+}
+.export-list {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 20;
+  min-width: 260px;
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  background: var(--sf);
+  border: 1px solid var(--bd);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
+}
+.export-list a {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  color: var(--tx);
+  text-decoration: none;
+}
+.export-list a:hover,
+.export-list a:focus-visible {
+  background: var(--sf2);
+}

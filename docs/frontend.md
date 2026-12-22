@@ -91,7 +91,7 @@ figures and findings, with "Open this result"), questions to ask next, and one
 appendix with the approach, data quality and SQL of each result. Its figures are the
 results' own live charts: an edit here is an edit in that result's tab. When newer
 results finish, a note and the button offer "Update final report" (a new version).
-Export comes with the Export menu (PR 7e).
+"Export" downloads the newest version as PDF, PowerPoint or Excel.
 
 ## Analysis chat (M1 PR 5)
 
@@ -198,7 +198,7 @@ If the API runs elsewhere, start Vite with `API_TARGET=http://host:port` (PowerS
 
 ## PDF download
 
-The report on screen has the PDF's order (see [api.md](api.md#report-pdf)): the
+The report on screen has the PDF's order (see [api.md](api.md#the-pdf)): the
 answer first (title, question, key numbers, summary, figures, key findings,
 recommendations, possible causes), then "How this report was made" with
 disclosures for the approach, calculations, data quality and limitations, the
@@ -224,8 +224,11 @@ that differ from the agents'. Undo and "Reset to original" go back. Colours:
 the PDF's green, orange and blue, with their own dark-mode steps, both checked
 with the dataviz palette validator.
 
-"PDF" in the report is a plain link to `GET /api/runs/{id}/report.pdf`; the
-browser downloads the file the backend builds (see [api.md](api.md#report-pdf)).
+"Export" in the report head (and in the final report) opens a small menu: PDF,
+PowerPoint, Excel. Each is a plain link to `GET /api/runs/{id}/report.{format}`
+(`/api/analyses/{id}/final-report.{format}`); the browser downloads the file the
+backend builds (see [api.md](api.md#report-exports)). The menu closes on Escape,
+on a click outside and after a choice. Each figure also has its own PNG download.
 The workflow graph is fitted again whenever its box changes width.
 
 ## Dataset picker (M1)
