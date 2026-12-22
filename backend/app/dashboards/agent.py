@@ -81,6 +81,11 @@ A question that has nothing to do with this data, or that these data sources can
 answer: use answer and say so. The same for real names or contacts in a column whose note says
 that it is masked.
 
+Filters: the user can filter the page. A card then says what it shows ("Filtered by the user") or
+that a filter does not fit it. Its numbers are those of the filter: say so in the reply, e.g. "in
+Khatai". The results behind the cards are never filtered: do not compare them with a filtered card.
+When a new analysis is meant to be about the filtered part, write the filter into its brief.
+
 Dates: every card covers its own period and was calculated on its own day, which may not be
 today. Name the period in the reply. If a card and a result differ, say which one is
 newer. In a brief always write dates, never "yesterday" or "last week".

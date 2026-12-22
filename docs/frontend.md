@@ -146,6 +146,11 @@ data" and "Open analysis", which opens the calculation it came from. The charts 
   insights are due, it asks for them in the background and replaces the cards. The arrow next to
   "Updated ..." does it now. "Add to dashboard" and "Edit" show the choice "Keep up to date" or
   "Keep as it is" (`PeriodChoice.jsx`) for a result whose period can move.
+- **Filters** (`FilterBar.jsx`, `FilterMenu.jsx`, `CardFilter.jsx`). "Filter" above the cards counts
+  for all, the button on a card for that card, a click on a bar or point for the other cards
+  (dashed chip; the chosen one stays strong, the rest go pale). A choice acts at once and stays in the
+  tab (`sessionStorage`) until "Reset" or "Save for everyone". A card that a filter does not fit says
+  so under its title. While "Edit" is open the saved filters are shown.
 - **Deleting an analysis** first says which dashboards show its results.
 - **Chat.** The robot button opens the same `ChatPanel` as in an analysis, with its own words.
   Under an answer are its sources: a card scrolls into view and is marked for a moment, an
@@ -217,6 +222,8 @@ frontend/
       useChat.js        any recorded chat: messages, send, try again, access code
       useAnalysisChat.js the chat of the open analysis
       useDashboardChat.js the chat of the open dashboard
+      filters.js        filters without React: chips, menus, clicks, what is sent, tested
+      useDashboardFilters.js the filters of the open dashboard and the cards they give
       useStoredFlag.js  a yes/no choice, remembered in localStorage
       useTheme.js       light/dark, remembered in localStorage
       useDataset.js     the dataset of the next analysis, remembered in localStorage
@@ -232,6 +239,9 @@ frontend/
       AnalysisView.jsx  one analysis: brief, canvas, reviews, result
       NewDashboard.jsx  asks for the name of a new dashboard
       DashboardPage.jsx an open dashboard: its cards, the Edit mode and its chat
+      FilterBar.jsx     the filters of the whole dashboard and of a click
+      FilterMenu.jsx    the menu: what to filter by, then its values or dates
+      CardFilter.jsx    the filter button of a card, and what a card says about filters
       AddToDashboard.jsx the buttons on a report and the dialog with the dashboards
       AddChart.jsx      the dialog with the results of all analyses, or of one
       PeriodChoice.jsx  does the period of a card move or stay

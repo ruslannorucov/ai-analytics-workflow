@@ -33,6 +33,8 @@ from app.history import Analysis, AnalysisMessage, RunNotFoundError, RunReposito
 
 from .agent import NODE, DashboardDecision, decide
 from .context import ChatBasis, read_dashboard
+from .filtering import DashboardFilters
+from .models import ActiveFilters
 from .service import DashboardService
 
 logger = logging.getLogger(__name__)
@@ -48,11 +50,14 @@ class DashboardChat(RecordedChat):
     nodes = (NODE,)
 
     def __init__(self, settings: Settings, repository: RunRepository, dashboards: DashboardService,
-                 datasets: DatasetCatalog, start_run: Callable[[UUID], None], llm_factory: LlmFactory | None = None):
+                 datasets: DatasetCatalog, start_run: Callable[[UUID], None], llm_factory: LlmFactory | None = None,
+                 filters: DashboardFilters | None = None):
         super().__init__(settings, repository, llm_factory)
         self.dashboards = dashboards
         self.datasets = datasets
         self.start_run = start_run
+        self.filters = filters
+        self._active: ActiveFilters | None = None  # of the question that is being answered: one chat object per request
 
     # Unknown or deleted dashboards: DashboardNotFoundError.
 
@@ -61,15 +66,21 @@ class DashboardChat(RecordedChat):
         chat = self._chat_of(dashboard_id)
         return self.repository.list_messages(chat.id) if chat else []
 
-    def ask(self, dashboard_id: UUID, text: str, edit_of: int | None = None) -> list[AnalysisMessage]:
-        """Record a question and its answer. Raises DashboardEmptyError and EditNotPossibleError."""
+    def ask(self, dashboard_id: UUID, text: str, edit_of: int | None = None,
+            active: ActiveFilters | None = None) -> list[AnalysisMessage]:
+        """Record a question and its answer. active: the filters the page has now (None: the saved ones).
+
+        Raises DashboardEmptyError and EditNotPossibleError.
+        """
+        self._active = active
         dashboard = self.repository.get_dashboard(dashboard_id)
         if dashboard.card_count == 0:
             raise DashboardEmptyError("This dashboard is empty. Add a chart first, then ask about it.")
         return self.reply(self.repository.open_dashboard_chat(dashboard).id, text, edit_of=edit_of)
 
-    def retry(self, dashboard_id: UUID, message_id: int) -> AnalysisMessage:
+    def retry(self, dashboard_id: UUID, message_id: int, active: ActiveFilters | None = None) -> AnalysisMessage:
         """Answer the question behind the newest error again. Raises RetryNotPossibleError."""
+        self._active = active
         chat = self._chat_of(dashboard_id)
         if chat is None:
             raise RetryNotPossibleError("There is nothing to try again.")
@@ -95,7 +106,10 @@ class DashboardChat(RecordedChat):
         chat = self.repository.get_analysis(chat_id, kind="dashboard")
         if chat is None or chat.for_dashboard_id is None:
             raise RunNotFoundError(f"Dashboard chat {chat_id} not found.")
-        view = self.dashboards.view(chat.for_dashboard_id)
+        if self._active is not None and self.filters is not None:
+            view = self.filters.view(chat.for_dashboard_id, self._active)
+        else:
+            view = self.dashboards.view(chat.for_dashboard_id)
         return chat, read_dashboard(view, self.repository, self.datasets)
 
     def _answer(self, chat: Analysis, basis: ChatBasis, history: list[AnalysisMessage], text: str,

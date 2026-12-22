@@ -10,11 +10,16 @@ DELETE /dashboards/{id}/cards/{card_id}  take a card off
 POST   /dashboards/period                the days a result covers, before it is added
 POST   /dashboards/{id}/refresh          today's numbers for its cards (the page calls it when they are due)
 POST   /dashboards/{id}/insights         then the short texts about them (one LLM call)
+GET    /dashboards/{id}/filters          what it can be filtered by
+POST   /dashboards/{id}/filtered         the page through filters that are not stored
+PUT    /dashboards/{id}/filters          the filters everybody sees when it opens
 GET    /dashboards/{id}/results          the charts and key numbers "Add chart" offers
 GET    /dashboards/{id}/messages         its chat
 POST   /dashboards/{id}/messages         ask (also .../{message_id}/accept and .../{message_id}/retry)
 
-Every card is a stored result: GET runs no query and calls no AI. The daily job refreshes
+Every card is a stored result: opening the page runs no query and calls no AI. Filters run the
+approved SQL of the cards with one more condition, read-only as always; anybody who can see
+the dashboard can filter it, saving the filters for everybody needs the access code. The daily job refreshes
 the numbers; when it has not run yet, the page asks for the refresh after it has opened. The chat
 answers from the cards and the analyses behind them; when a question needs other numbers it
 offers a new analysis, which starts only when the user accepts. Reading stays open to demo
@@ -29,19 +34,37 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 
 from app.chat import EditNotPossibleError, OfferNotOpenError, RetryNotPossibleError
-from app.dashboards import AvailableResults, CardNotPossibleError, CardPeriod, DashboardEmptyError, DashboardView
+from app.dashboards import (
+    ActiveFilters,
+    AvailableResults,
+    CardNotPossibleError,
+    CardPeriod,
+    DashboardEmptyError,
+    DashboardView,
+    FilterOptions,
+)
 from app.history import DashboardCardExistsError, DashboardFullError, DashboardNotFoundError
 from app.reports import ReportEditError, ReportNotAvailableError
 
 from .analyses import check_message
-from .deps import AccessCode, DashboardChatDep, DashboardRefresherDep, DashboardsDep, SettingsDep, require_access_code
+from .deps import (
+    AccessCode,
+    DashboardChatDep,
+    DashboardFiltersDep,
+    DashboardRefresherDep,
+    DashboardsDep,
+    SettingsDep,
+    require_access_code,
+)
 from .schemas import (
     DashboardCardAdded,
     DashboardCardCreate,
     DashboardCreate,
+    DashboardFiltersSave,
     DashboardInsights,
     DashboardList,
     DashboardMessageCreate,
+    DashboardMessageRetry,
     DashboardResult,
     DashboardUpdate,
     MessageList,
@@ -140,7 +163,8 @@ def remove_card(dashboard_id: UUID, card_id: UUID, dashboards: DashboardsDep) ->
 
 @router.post("/{dashboard_id}/refresh", response_model=DashboardView, responses=CHANGE["responses"])
 def refresh_dashboard(dashboard_id: UUID, dashboards: DashboardsDep, refresher: DashboardRefresherDep,
-                      settings: SettingsDep, x_access_code: AccessCode = None, force: bool = False) -> DashboardView:
+                      filters: DashboardFiltersDep, settings: SettingsDep, x_access_code: AccessCode = None,
+                      force: bool = False) -> DashboardView:
     """Run the stored queries again for the newest data, with their dates moved. No AI.
 
     Only cards that are due, at most once in 12 hours. force=true: all of them now; needs the
@@ -150,6 +174,8 @@ def refresh_dashboard(dashboard_id: UUID, dashboards: DashboardsDep, refresher: 
         require_access_code(settings, x_access_code)
     with _http_errors():
         refresher.refresh(dashboard_id, force=force)
+        if force:
+            filters.forget()
         return dashboards.view(dashboard_id)
 
 
@@ -165,6 +191,37 @@ def write_insights(dashboard_id: UUID, dashboards: DashboardsDep, refresher: Das
     with _http_errors():
         error = refresher.write_insights(dashboard_id, force=force)
         return DashboardInsights(dashboard=dashboards.view(dashboard_id), error=error)
+
+
+@router.get("/{dashboard_id}/filters", response_model=FilterOptions, responses=NOT_FOUND)
+def get_filter_options(dashboard_id: UUID, filters: DashboardFiltersDep) -> FilterOptions:
+    """The fields of the data sources behind the cards, their values, and which cards each of them fits."""
+    with _http_errors():
+        return filters.options(dashboard_id)
+
+
+@router.post("/{dashboard_id}/filtered", response_model=DashboardView, responses=NOT_FOUND)
+def get_filtered(dashboard_id: UUID, body: ActiveFilters, filters: DashboardFiltersDep) -> DashboardView:
+    """The dashboard with these filters in place of the saved ones. Nothing is stored; no AI.
+
+    Every card says what the filters did to it (`filtered`): a filter that does not fit a card
+    leaves it as it is and is listed under `skipped`, with the reason.
+    """
+    with _http_errors():
+        return filters.view(dashboard_id, body)
+
+
+@router.put("/{dashboard_id}/filters", response_model=DashboardView, **CHANGE)
+def save_filters(dashboard_id: UUID, body: DashboardFiltersSave, dashboards: DashboardsDep,
+                 refresher: DashboardRefresherDep) -> DashboardView:
+    """Keep these filters for everybody. The numbers of the cards are calculated and stored with them.
+
+    From then on the daily refresh and the insights are about the filtered numbers.
+    """
+    with _http_errors():
+        dashboards.save_filters(dashboard_id, body.filters, body.cards)
+        refresher.refresh(dashboard_id, new_filters=True)
+        return dashboards.view(dashboard_id)
 
 
 @router.get("/{dashboard_id}/results", response_model=AvailableResults, responses=NOT_FOUND)
@@ -198,7 +255,7 @@ def post_message(dashboard_id: UUID, body: DashboardMessageCreate, settings: Set
     """
     text = check_message(body.text, settings)
     with _http_errors():
-        return MessageList(items=chat.ask(dashboard_id, text, body.edit_of))
+        return MessageList(items=chat.ask(dashboard_id, text, body.edit_of, body.filters))
 
 
 @router.post("/{dashboard_id}/messages/{message_id}/accept", response_model=MessageList,
@@ -217,10 +274,11 @@ def accept_offer(dashboard_id: UUID, message_id: int, chat: DashboardChatDep) ->
 @router.post("/{dashboard_id}/messages/{message_id}/retry", response_model=MessageList,
              status_code=status.HTTP_201_CREATED, dependencies=CHANGE["dependencies"], responses={
                  **CHANGE["responses"], 409: {"description": "The message is not the newest error."}})
-def retry_message(dashboard_id: UUID, message_id: int, chat: DashboardChatDep) -> MessageList:
+def retry_message(dashboard_id: UUID, message_id: int, chat: DashboardChatDep,
+                  body: DashboardMessageRetry | None = None) -> MessageList:
     """Answer the question behind an error message again. Only the new answer is returned."""
     with _http_errors():
-        return MessageList(items=[chat.retry(dashboard_id, message_id)])
+        return MessageList(items=[chat.retry(dashboard_id, message_id, body.filters if body else None)])
 
 
 def _title(text: str) -> str:

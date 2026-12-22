@@ -40,16 +40,17 @@ def check_charts(specs: list[ChartSpec], queries: list[QueryOutput]) -> list[Cha
     return checked[:MAX_CHARTS]
 
 
-def resolve_chart(spec: ChartSpec, queries: list[QueryOutput]) -> ChartSpec | str:
+def resolve_chart(spec: ChartSpec, queries: list[QueryOutput], min_rows: int = MIN_ROWS) -> ChartSpec | str:
     """The spec with exact query and column names, or why it cannot be drawn.
 
     Names match without regard to case. y keeps only the number columns that are not x.
+    min_rows: a filtered chart may have a single bar left.
     """
     query = next((q for q in queries if q.purpose.strip().lower() == spec.query.strip().lower()), None)
     if query is None:
         return f'There is no query "{spec.query}" in this analysis.'
-    if len(query.rows_for_charts) < MIN_ROWS:
-        return f'The result of "{query.purpose}" has fewer than {MIN_ROWS} rows: a chart needs more.'
+    if len(query.rows_for_charts) < min_rows:
+        return f'The result of "{query.purpose}" has fewer than {min_rows} rows: a chart needs more.'
     columns = {c.lower(): c for c in query.columns}
     x = columns.get(spec.x.strip().lower())
     if x is None:
@@ -58,8 +59,8 @@ def resolve_chart(spec: ChartSpec, queries: list[QueryOutput]) -> ChartSpec | st
     y = [c for c in dict.fromkeys(y) if c != x and is_numeric(query, c)]
     if not y:
         return f'None of {", ".join(spec.y)} is a number column of "{query.purpose}" other than the x column.'
-    if not _enough_values(query, y):
-        return f'{", ".join(y)} has values in fewer than {MIN_ROWS} rows.'
+    if not _enough_values(query, y, min_rows):
+        return f'{", ".join(y)} has values in fewer than {min_rows} rows.'
     resolved = spec.model_copy(update={"query": query.purpose, "x": x, "y": y})
     return check_colors(resolved, query.rows_for_charts) or resolved
 
@@ -109,10 +110,10 @@ def is_date(query: QueryOutput, column: str) -> bool:
     return bool(values) and all(isinstance(v, str) and _DATE.match(v) for v in values)
 
 
-def _enough_values(query: QueryOutput, columns: list[str]) -> bool:
-    """A chart needs at least MIN_ROWS rows with a number to draw (one point is no chart)."""
+def _enough_values(query: QueryOutput, columns: list[str], min_rows: int = MIN_ROWS) -> bool:
+    """A chart needs at least min_rows rows with a number to draw (one point is no chart)."""
     filled = sum(1 for row in query.rows_for_charts if any(_is_number(row.get(c)) for c in columns))
-    return filled >= MIN_ROWS
+    return filled >= min_rows
 
 
 def _is_number(value: JsonScalar) -> bool:

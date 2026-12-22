@@ -88,6 +88,7 @@ def _cards_text(basis: ChatBasis, cards: list[DashboardCardView], result_of: dic
             basis.metrics.append(card.metric.model_copy(update={"name": ref}))
         covers = f"; covers {card.period.start or 'all data'} to {card.period.end}" if card.period.end else ""
         lines.append(f"Data source: {card.dataset_name}; calculated {card.data_at.date().isoformat()}{covers}")
+        lines += _filters_text(card)
         if card.insight:
             lines.append(f"Note under it, about these numbers: {card.insight}")
         behind = result_of.get(str(card.run_id))
@@ -109,6 +110,19 @@ def _cards_text(basis: ChatBasis, cards: list[DashboardCardView], result_of: dic
         }
         texts.append("\n".join(lines))
     return texts
+
+
+def _filters_text(card: DashboardCardView) -> list[str]:
+    """What the filters of the page did to the card."""
+    done = card.filtered
+    lines = []
+    if done.start or done.fields:
+        kept = ([f"the days {done.start} to {done.end}"] if done.start else []) + [
+            f"{f.label} = {' or '.join(f.values)}" for f in done.fields]
+        lines.append(f"Filtered by the user, it shows only: {'; '.join(kept)}"
+                     + (". There is no data for these filters." if card.empty else ""))
+    lines += [f"Not filtered by {f.label.lower()}: {f.why}" for f in done.skipped]
+    return lines
 
 
 def rows_text(query: QueryOutput, rows: list[dict], values: list[str], room: int) -> list[str]:

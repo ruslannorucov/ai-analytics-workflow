@@ -120,7 +120,7 @@ def read_period(sql: str, dialect: str) -> SqlPeriod:
     except SqlglotError:
         return SqlPeriod(fixed_because="Its query could not be read.")
     grain = _grain(tree)
-    dates = tuple(date for literal in tree.find_all(exp.Literal) if (date := _date_of(literal)))
+    dates = tuple(date for literal in tree.find_all(exp.Literal) if (date := date_of(literal)))
     return SqlPeriod(dates=dates, grain=grain, fixed_because=_fixed_because(tree, dates, grain))
 
 
@@ -129,7 +129,7 @@ def names_a_period(text: str) -> bool:
     return any(_is_period_word(word) for word in _words(text))
 
 
-def _date_of(literal: exp.Literal) -> DateInSql | None:
+def date_of(literal: exp.Literal) -> DateInSql | None:
     if not literal.is_string:
         return None
     text, whole_month = literal.this.strip(), False
@@ -142,7 +142,7 @@ def _date_of(literal: exp.Literal) -> DateInSql | None:
         return None
     if day is None:
         return None
-    node, parent = _operand(literal)
+    node, parent = operand_of(literal)
     on_right = parent is not None and parent.args.get("expression") is node
     if isinstance(parent, (exp.GT, exp.GTE, exp.LT, exp.LTE)):
         is_start = isinstance(parent, (exp.GT, exp.GTE)) == on_right
@@ -153,7 +153,7 @@ def _date_of(literal: exp.Literal) -> DateInSql | None:
     return DateInSql(day, "end", whole_month=whole_month)  # BETWEEN .. AND this, = this, IN (this)
 
 
-def _operand(node: exp.Expression) -> tuple[exp.Expression, exp.Expression | None]:
+def operand_of(node: exp.Expression) -> tuple[exp.Expression, exp.Expression | None]:
     """The node without its casts and brackets, as the operand it is, and what uses it."""
     while isinstance(node.parent, (exp.Cast, exp.Paren)):
         node = node.parent
@@ -179,7 +179,7 @@ def _grain(tree: exp.Expression) -> Unit:
 def _fixed_because(tree: exp.Expression, dates: tuple[DateInSql, ...], grain: Unit) -> str | None:
     for node in tree.find_all(exp.Extract):
         if node.name.lower() in UNITS or node.name.lower() == "doy":
-            operand, parent = _operand(node)
+            operand, parent = operand_of(node)
             values = [v for v in parent.iter_expressions() if v is not operand] if parent is not None else []
             if isinstance(parent, _COMPARISONS) and any(isinstance(v, exp.Literal) for v in values):
                 return "Its query picks the period by number (a year or a month), not by date."
@@ -191,7 +191,7 @@ def _fixed_because(tree: exp.Expression, dates: tuple[DateInSql, ...], grain: Un
     if any(d.whole_month for d in dates) and grain in ("day", "week"):
         return "Its query names months as text."
     names = [node.alias for node in tree.find_all(exp.Alias, exp.CTE)]
-    names += [node.this for node in tree.find_all(exp.Literal) if node.is_string and _date_of(node) is None]
+    names += [node.this for node in tree.find_all(exp.Literal) if node.is_string and date_of(node) is None]
     for name in names:
         words = _words(name)
         quarter = any(a == "q" and b in "1234" for a, b in zip(words, words[1:]))
@@ -238,7 +238,7 @@ def move_sql(sql: str, dialect: str, move: Move, data_end: dt.date) -> str:
     tree = sqlglot.parse_one(sql, read=dialect)
     changed = False
     for literal in list(tree.find_all(exp.Literal)):
-        date = _date_of(literal)
+        date = date_of(literal)
         if date is None:
             continue
         day = move.day(date, data_end)

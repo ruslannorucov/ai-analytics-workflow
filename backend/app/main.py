@@ -16,7 +16,7 @@ from fastapi import FastAPI
 
 from app import __version__
 from app.config import Settings, get_settings
-from app.dashboards import DashboardService
+from app.dashboards import DashboardFilters, DashboardService
 from app.datasets import DatasetCatalog
 from app.history import RunHistoryError, RunRepository
 from app.logging_config import configure_logging
@@ -49,6 +49,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.datasets.attach_uploads(app.state.run_repository, max_rows=app_settings.sql_max_rows,
                                           timeout_seconds=app_settings.sql_timeout_seconds)
         app.state.dashboards = DashboardService(app.state.run_repository, app.state.datasets)
+        app.state.dashboard_filters = DashboardFilters(app.state.dashboards, app.state.datasets)
         # Paused runs are saved in PostgreSQL, so they survive a restart (M0).
         checkpointer = create_postgres_checkpointer(
             app_settings.app_database_url.get_secret_value(), max_connections=app_settings.max_concurrent_runs + 1
@@ -61,6 +62,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         yield
         # Shutdown: stop taking runs, then release the connection pools.
         app.state.run_executor.shutdown()
+        app.state.dashboard_filters.close()
         close_checkpointer(checkpointer)
         app.state.run_repository.close()
         app.state.datasets.close()

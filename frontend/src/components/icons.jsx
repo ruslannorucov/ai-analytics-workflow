@@ -246,6 +246,11 @@ export const ArrowUpIcon = (p) => (
     <path d="M12 19V5M6 11l6-6 6 6" />
   </Svg>
 );
+export const FilterIcon = (p) => (
+  <Svg {...p}>
+    <path d="M4 5h16l-6.2 7.4V19l-3.6-2v-4.6z" />
+  </Svg>
+);
 export const ChevronIcon = (p) => (
   <Svg {...p}>
     <path d="M9 5l7 7-7 7" />

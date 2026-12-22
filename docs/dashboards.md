@@ -5,8 +5,8 @@ chart and number on it is the result of an analysis they ran, and one dashboard 
 analyses of different data sources.
 
 Built in five steps. **Done: create a dashboard and add results to it (1), add from the
-dashboard and edit it (2), its chat (3), the daily refresh with a short insight per card (4).**
-Next: filters, and a whole dashboard from a written brief (5).
+dashboard and edit it (2), its chat (3), the daily refresh with a short insight per card (4), and
+filters.** Next: a whole dashboard from a written brief (5).
 
 ```
 finished analysis: "Add to dashboard" under a chart, + beside a key number
@@ -34,6 +34,10 @@ finished analysis: "Add to dashboard" under a chart, + beside a key number
 | `app/dashboards/agent.py` | Its one LLM call: the prompt and `DashboardDecision`. |
 | `app/dashboards/period.py` | Finds the dates in a stored SQL and moves them. Pure functions. |
 | `app/dashboards/cards.py` | One card with all its layers, and what is due. |
+| `app/dashboards/filter_sql.py` | Puts a filter into a stored SQL, or says why it does not fit. Pure functions. |
+| `app/dashboards/fields.py` | What the data sources can be filtered by: fields, their values, the newest day. |
+| `app/dashboards/calculate.py` | Runs the SQL of a card with its filters; equal queries run once. |
+| `app/dashboards/filtering.py` | The page through filters that are not stored. |
 | `app/dashboards/refresh.py` | The daily refresh: new numbers, then the insights. |
 | `app/dashboards/insights.py` | The one LLM call that writes the insights, and the check of their numbers. |
 | `scripts/refresh_dashboards.py` | The same for all dashboards, for the daily job. |
@@ -76,7 +80,7 @@ when the page is read:
 ```
 content   the result as it was added          never changes (app_writer may not update it)
 result    the newest refresh, or NULL         see "The daily refresh"
-edit      {chart, title, brief, period}, or NULL   what a person set
+edit      {chart, title, brief, period, filters}, or NULL   what a person set
 ```
 
 So an edited card is still known as the same result (it cannot be added twice), and a refresh
@@ -134,6 +138,56 @@ busy or out of quota, the numbers are new and the insights follow at a later ope
 **Limits.** The daily job reads all dashboards one after another. The insights count toward
 `LLM_DAILY_TOKEN_LIMIT` (`app.dashboard_insight_calls`). A visitor without the access code can
 cause a refresh that is due anyway, but not force one.
+
+## Filters
+
+There are three levels, and each narrows the one before it:
+
+| Level | Where | It counts for |
+|---|---|---|
+| Dashboard | "Filter" above the cards: date, branch, channel, ... | every card it fits |
+| Click | a bar or a point of a chart; a second click clears it | the other cards |
+| Card | the filter button of a card | this card; its date and its fields win over the dashboard |
+
+**The filter goes into the SQL, before it aggregates.** Filtering the stored rows would be wrong:
+the average check of one branch cannot be read from the averages of all. So code changes a copy of
+the approved SQL and runs it like any other query (SQL guard, read-only role, limits). No AI call.
+
+```sql
+FROM orders AS o           becomes   FROM (SELECT * FROM orders WHERE branch IN ('Khatai')) AS o
+WHERE order_date >= ...    becomes   the chosen days, in place of the card's own period
+```
+
+**All or nothing.** `filter_sql.py` checks that every part of the result reads filtered rows: every
+CTE, join and part of a UNION. If one part would stay unfiltered, a share or a comparison would mix
+two populations, so the whole card is left as it is. The page then says "Not filtered by channel",
+and a click on that shows the reason. The usual reasons:
+
+- the view of the card does not have the field, such as the channel of a reservation;
+- the SQL compares periods ("October against September"), so a new date has no clear meaning;
+- the view has no date in the dataset's `[[dates]]` ([datasets.md](datasets.md#what-a-template-holds)).
+
+A card set to "Keep as it is" ignores the date of the dashboard, but can have a date of its own.
+
+**Several data sources.** A field has one name everywhere, so "Branch" filters the restaurant and an
+Excel file with a branch column. Presets such as "Last 30 days" count from the newest day of each
+source. Masked columns of an uploaded file are never offered.
+
+**Whose filters.** A filter is a way of looking: it lives in the browser tab and changes nothing for
+others. "Save for everyone" (access code) stores it (`dashboards.filters`, and `edit.filters` of a
+card; migration 024). From then on the stored numbers, the daily refresh and the insights are about
+the filtered data. With other filters than the saved ones a card shows no insight, because its text
+describes other numbers. The chat gets the filtered numbers and is told which filters are on.
+
+**Limits.**
+
+- A visitor without the access code can filter. Three worker threads serve all of them, and a
+  result is reused for five minutes.
+- The menu lists at most 200 values of a field.
+- A title that names a period ("last three months") is replaced under a date filter. A title that
+  states a finding may no longer be true under a filter; the numbers are.
+- A click works on values that come straight from a column, or from its day, week, month, quarter or
+  year; not on calculated labels.
 
 ## The data source belongs to the card
 
@@ -213,5 +267,9 @@ but are not shown.
 - `tests/test_dashboard_period.py`: which dates are found, how they move, what must stay.
 - `tests/test_dashboard_refresh.py`: the refresh with a fake LLM: moved numbers, edits that stay, one
   failing card, insights and their number check, claims, the endpoints.
+- `tests/test_dashboard_filter_sql.py`: which SQL a filter fits, and what it becomes; no database.
+- `tests/test_dashboard_filters.py`: the three levels against the database, compared with direct
+  queries; what is skipped, saving, two data sources, the chat, the endpoints.
+- `frontend/src/state/filters.test.js`: chips, menus, clicks, what is sent.
 - `frontend/src/state/dashboard.test.js`: what the browser sends, groups, long lists, the draft
   of the Edit mode, the search of "Add chart".

@@ -1,10 +1,10 @@
 """Dashboards as people build them: a named list of cards, each a result of one of their analyses."""
 
 import datetime as dt
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 from app.models.agent_outputs import ChartSpec, Metric, QueryOutput
 
@@ -14,6 +14,100 @@ CardSize = Literal["number", "wide", "half"]
 PeriodMode = Literal["rolling", "fixed"]
 MAX_CARD_TITLE = 120
 MAX_BRIEF = 300
+DatePreset = Literal["last_7_days", "last_30_days", "last_90_days", "this_month", "last_month", "this_year"]
+
+
+class DateFilter(BaseModel):
+    """A period: a preset, counted back from the newest day of each data source, or fixed days."""
+
+    model_config = ConfigDict(frozen=True)
+
+    preset: DatePreset | None = None
+    start: dt.date | None = None
+    end: dt.date | None = Field(default=None, description="The last day, included.")
+
+    @model_validator(mode="after")
+    def _one_way(self):
+        if self.preset is not None and (self.start or self.end):
+            raise ValueError("A date filter is a preset or two days, not both.")
+        if self.preset is None and (self.start is None or self.end is None):
+            raise ValueError("A date filter needs its first and its last day.")
+        if self.start and self.start > self.end:
+            raise ValueError("The first day is after the last one.")
+        return self
+
+
+class FieldFilter(BaseModel):
+    """Only the rows with one of these values, e.g. branch: Khatai."""
+
+    model_config = ConfigDict(frozen=True)
+
+    field: str = Field(min_length=1, max_length=80, description="A name from GET /dashboards/{id}/filters.")
+    values: tuple[Annotated[str, StringConstraints(min_length=1, max_length=200)], ...] = Field(
+        min_length=1, max_length=50)
+
+    @field_validator("values")
+    @classmethod
+    def _in_order(cls, values: tuple[str, ...]) -> tuple[str, ...]:
+        return tuple(sorted(set(values)))
+
+
+class Filters(BaseModel):
+    """The filters of a dashboard, or of one card. Written in one way, so that equal filters are equal."""
+
+    model_config = ConfigDict(frozen=True)
+
+    date: DateFilter | None = None
+    fields: tuple[FieldFilter, ...] = Field(default=(), max_length=10)
+
+    @field_validator("fields")
+    @classmethod
+    def _once(cls, fields: tuple[FieldFilter, ...]) -> tuple[FieldFilter, ...]:
+        if len({f.field for f in fields}) < len(fields):
+            raise ValueError("A field can be filtered only once.")
+        return tuple(sorted(fields, key=lambda f: f.field))
+
+    def __bool__(self) -> bool:
+        return self.date is not None or bool(self.fields)
+
+
+class CardFilters(Filters):
+    """The filters that act on one card: those of the dashboard, and its own where it sets some."""
+
+    own_date: bool = False  # the period was set on the card itself
+
+    @classmethod
+    def merge(cls, dashboard: Filters, own: Filters) -> "CardFilters":
+        """What a card sets itself wins on that card."""
+        fields = {f.field: f for f in (*dashboard.fields, *own.fields)}
+        return cls(date=own.date or dashboard.date, fields=tuple(fields.values()), own_date=own.date is not None)
+
+
+class AppliedField(BaseModel):
+    field: str
+    label: str
+    values: list[str]
+
+
+class SkippedFilter(BaseModel):
+    """A filter that does not fit a card, so the card is not changed by it."""
+
+    filter: str = Field(description="The field, or date.")
+    label: str
+    why: str
+
+
+class FilterOutcome(BaseModel):
+    """What the filters did to a card."""
+
+    start: dt.date | None = Field(default=None, description="With a date filter: the first day it kept.")
+    end: dt.date | None = Field(default=None, description="And the last one.")
+    fields: list[AppliedField] = Field(default_factory=list)
+    skipped: list[SkippedFilter] = Field(default_factory=list)
+
+    @property
+    def applied(self) -> bool:
+        return self.start is not None or bool(self.fields)
 
 
 class CardContent(BaseModel):
@@ -32,6 +126,7 @@ class CardEdit(BaseModel):
     title: str | None = None  # another name for a number
     brief: str = ""  # what the insight of this card should look at
     period: PeriodMode | None = None  # None: code decides (cards.py)
+    filters: Filters = Filters()  # its own; they come on top of those of the dashboard
 
     def apply(self, content: CardContent) -> CardContent:
         """The card as the page shows it."""
@@ -52,6 +147,8 @@ class CardResult(BaseModel):
     previous_end: dt.date | None = None  # and the newest day of the data then
     tried_at: dt.datetime  # of the last attempt, also when it failed
     error: str | None = None  # why the last attempt failed; the numbers before it stay
+    filters: CardFilters = CardFilters()  # what these numbers were asked to be filtered by
+    outcome: FilterOutcome = Field(default_factory=FilterOutcome)  # and what came of it
 
 
 class CardInsight(BaseModel):
@@ -120,6 +217,9 @@ class DashboardCardView(BaseModel):
     dataset: str
     dataset_name: str = Field(description="The data source of this card; a dashboard can mix several.")
     data_at: dt.datetime = Field(description="When the numbers were calculated.")
+    filters: Filters = Field(description="The filters of this card itself.")
+    filtered: FilterOutcome = Field(description="What its own filters and those of the dashboard did to it.")
+    empty: bool = Field(description="There is no data for these filters.")
     analysis_id: UUID
     analysis_title: str | None = Field(description="None: the analysis was deleted; the card keeps its result.")
     run_id: UUID
@@ -134,8 +234,49 @@ class DashboardView(BaseModel):
     updated_at: dt.datetime
     refreshed_at: dt.datetime | None = Field(description="The last refresh of its cards. None: never.")
     refresh_due: bool = Field(description="Some numbers were not refreshed today: POST .../refresh does it.")
+    filters: Filters = Field(description="The saved filters of the whole dashboard.")
     insights_due: bool = Field(description="Numbers changed and nothing is written about them yet: POST .../insights.")
     cards: list[DashboardCardView]
+
+
+class ChartClick(BaseModel):
+    """A click on a bar or a point: the other cards show only this value, or the days behind it."""
+
+    card_id: UUID
+    value: str = Field(min_length=1, max_length=200, description="The value of the x column, as the rows have it.")
+
+
+class ActiveFilters(BaseModel):
+    """What the page filters by now. It is not stored: PUT /dashboards/{id}/filters does that."""
+
+    filters: Filters = Field(default_factory=Filters, description="Of the whole dashboard.")
+    cards: dict[UUID, Filters] = Field(default_factory=dict, max_length=100,
+                                       description="Of single cards; a card that is left out has none.")
+    click: ChartClick | None = None
+
+
+class FilterField(BaseModel):
+    """A field the dashboard can be filtered by."""
+
+    name: str
+    label: str
+    values: list[str]
+    more: bool = Field(description="There are more values than are listed.")
+    sources: list[str] = Field(description="The names of the data sources that have it.")
+    cards: list[UUID] = Field(description="The cards it fits.")
+
+
+class ClickTarget(BaseModel):
+    """What a click on a chart filters by."""
+
+    filter: str = Field(description="The field, or date.")
+    label: str
+
+
+class FilterOptions(BaseModel):
+    fields: list[FilterField]
+    date_cards: list[UUID] = Field(description="The cards a date filter fits.")
+    clicks: dict[UUID, ClickTarget] = Field(description="The charts whose bars or points filter the others.")
 
 
 class ChartResult(BaseModel):

@@ -39,6 +39,8 @@ def template_for(upload: Upload) -> DatasetTemplate:
         kind="file",
         schema=SCHEMA,
         coverage={"view": date["table"], "column": date["column"]} if date else None,
+        dates=[{"view": t["name"], "column": c["name"]} for t in tables for c in t["columns"] if c["type"] == "date"],
+        masked_columns=[f"{m['table']}.{m['column']}" for m in masked],
         instructions=instructions,
         sample_questions=[],
     )

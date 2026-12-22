@@ -6,6 +6,7 @@
     view(id)                                 the cards, placed by layout.py
     results(id)                              the charts and numbers "Add chart" offers
     edit(id, title=..., cards=[...])         a save of the Edit mode: everything, or nothing
+    save_filters(id, filters, cards)         the filters everybody sees (looking through others: filtering.py)
     period_of(run_id, chart=spec)            the days a result covers, and whether they can move
 
 A card is a copy: the chart or number, the SQL that ran and the rows it draws are read from
@@ -22,7 +23,7 @@ Every card names its own data source, so one dashboard can mix several.
 import datetime as dt
 import logging
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 from uuid import UUID
 
@@ -45,6 +46,7 @@ from .models import (
     DashboardCardView,
     DashboardSummary,
     DashboardView,
+    Filters,
     NumberResult,
     PeriodMode,
     RunResults,
@@ -74,8 +76,11 @@ class DashboardService:
         return [DashboardSummary.model_validate(d, from_attributes=True) for d in self._repository.list_dashboards()]
 
     def view(self, dashboard_id: UUID) -> DashboardView:
+        return self.page(dashboard_id, self.cards(dashboard_id))
+
+    def page(self, dashboard_id: UUID, cards: list[Card]) -> DashboardView:
+        """The page with these cards, which are those of the dashboard, maybe filtered (filtering.py)."""
         dashboard = self._repository.get_dashboard(dashboard_id)
-        cards = self._cards(dashboard_id)
         names = {dataset: self._datasets.name_of(dataset) for dataset in {card.row.dataset for card in cards}}
         now = dt.datetime.now(dt.UTC)
         asked = dashboard.insights_at
@@ -83,6 +88,7 @@ class DashboardService:
             id=dashboard.id, title=dashboard.title, created_at=dashboard.created_at, updated_at=dashboard.updated_at,
             refreshed_at=max((card.result.tried_at for card in cards if card.result), default=None),
             refresh_due=any(card.refresh_due(now) for card in cards),
+            filters=dashboard.filters or {},
             insights_due=(asked is None or now - asked >= FRESH_FOR) and any(card.insight_due for card in cards),
             cards=[_show(cards[i], size, names[cards[i].row.dataset])
                    for i, size in arrange([card.shown for card in cards])],
@@ -107,7 +113,7 @@ class DashboardService:
         with self._repository.together():
             if title is not None:
                 self._repository.rename_dashboard(dashboard_id, title)
-            stored = {card.id: card for card in self._cards(dashboard_id)} if cards else {}
+            stored = {card.id: card for card in self.cards(dashboard_id)} if cards else {}
             for change in cards:
                 card = stored.get(change.id)
                 if card is None:
@@ -179,8 +185,25 @@ class DashboardService:
     def remove_card(self, dashboard_id: UUID, card_id: UUID) -> None:
         self._repository.remove_dashboard_card(dashboard_id, card_id)
 
-    def _cards(self, dashboard_id: UUID) -> list[Card]:
-        return read_cards(self._repository.list_dashboard_cards(dashboard_id), self._repository, self._datasets)
+    def save_filters(self, dashboard_id: UUID, filters: Filters, cards: Mapping[UUID, Filters]) -> None:
+        """Keep these filters for everybody; a card that is left out has none of its own.
+
+        The numbers follow with DashboardRefresher.refresh(new_filters=True).
+        """
+        with self._repository.together():
+            self._repository.set_dashboard_filters(dashboard_id, filters.model_dump(mode="json") if filters else None)
+            for card in self.cards(dashboard_id):
+                own = cards.get(card.id, Filters())
+                if own != card.edit.filters:
+                    self._repository.edit_dashboard_card(
+                        dashboard_id, card.id, _stored(card.edit.model_copy(update={"filters": own})))
+        logger.info("Dashboard %s: filters saved", dashboard_id)
+
+    def cards(self, dashboard_id: UUID) -> list[Card]:
+        """In the order of adding."""
+        dashboard = self._repository.get_dashboard(dashboard_id)
+        return read_cards(self._repository.list_dashboard_cards(dashboard_id), self._repository, self._datasets,
+                          dashboard.filters)
 
     def _result(self, run_id: UUID, chart: ChartSpec | None, metric: str | None) -> tuple[Run, CardContent, Rolling]:
         """The named result of a finished run, checked, and whether it can be kept up to date."""
@@ -206,7 +229,9 @@ def _changed(card: Card, change: CardChange) -> CardEdit:
     if (change.chart is not None and content.chart is None) or (change.title is not None and content.metric is None):
         raise CardNotPossibleError("A chart card takes a chart, a number card a title.")
     if change.chart is not None:
-        chart = check_chart(change.chart, [card.now.query], f'"{change.chart.title}"')
+        # Filters can leave too few rows to check a chart by; the result as it was added has them all.
+        rows = card.content.query if card.outcome.applied else card.now.query
+        chart = check_chart(change.chart, [rows], f'"{change.chart.title}"')
         # A title or explanation that was not touched is the one the page showed, maybe one of
         # the insights: it does not become the person's own.
         before, shown = edit.chart or content.chart, card.shown.chart
@@ -232,7 +257,8 @@ def _show(card: Card, size: CardSize, dataset_name: str) -> DashboardCardView:
     return DashboardCardView(
         id=card.id, kind=row.kind, size=size, chart=shown.chart, metric=shown.metric, query=shown.query,
         brief=card.edit.brief, insight=card.insight_text, period=card.period(),
-        refresh_error=card.result.error if card.result and card.mode == "rolling" else None,
+        refresh_error=card.result.error if card.result and (card.kept_current or card.filters_changed) else None,
+        filters=card.edit.filters, filtered=card.outcome, empty=card.empty,
         dataset=row.dataset, dataset_name=dataset_name, data_at=card.data_at,
         analysis_id=row.analysis_id, analysis_title=row.analysis_title, run_id=row.run_id,
     )

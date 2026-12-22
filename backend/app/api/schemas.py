@@ -6,7 +6,15 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, model_validator
 
-from app.dashboards import MAX_CARDS, CardChange, DashboardSummary, DashboardView, PeriodMode
+from app.dashboards import (
+    MAX_CARDS,
+    ActiveFilters,
+    CardChange,
+    DashboardSummary,
+    DashboardView,
+    Filters,
+    PeriodMode,
+)
 from app.history import (
     Analysis,
     AnalysisMessage,
@@ -164,11 +172,25 @@ class DashboardUpdate(BaseModel):
                                description="Cards to take off; their analyses stay.")
 
 
+class DashboardFiltersSave(BaseModel):
+    """The filters everybody sees when the dashboard opens. They replace the saved ones."""
+
+    filters: Filters = Field(default_factory=Filters, description="Of the whole dashboard. Empty: none.")
+    cards: dict[UUID, Filters] = Field(default_factory=dict, max_length=100,
+                                       description="Of single cards; a card that is left out has none of its own.")
+
+
 class DashboardMessageCreate(BaseModel):
     text: str = Field(min_length=1, description="A question about the dashboard, in any language.",
                       examples=["Why did Khatai sell less in October?"])
     edit_of: int | None = Field(
         default=None, description="The id of your newest question, when this text replaces it.")
+    filters: ActiveFilters | None = Field(
+        default=None, description="The filters that are set on the page now. Empty: the saved ones.")
+
+
+class DashboardMessageRetry(BaseModel):
+    filters: ActiveFilters | None = Field(default=None, description="As in a question.")
 
 
 class DashboardCardAdded(BaseModel):

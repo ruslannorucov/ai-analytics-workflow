@@ -124,6 +124,10 @@ def test_template_matches_the_database(datasets, dataset_id):
     for relation in template.relationships:
         assert (relation.from_view, relation.from_column) in columns
         assert (relation.to_view, relation.to_column) in columns
+    assert template.dates
+    for date in template.dates:
+        for column in (date.column, *date.also):
+            assert (date.view, column) in columns
 
 
 @pytest.mark.parametrize("dataset_id", IDS)

@@ -15,6 +15,7 @@ backend/app/
     dashboards.py    GET, POST /dashboards, GET, PATCH, DELETE /dashboards/{id},
                      POST /dashboards/{id}/cards, DELETE /dashboards/{id}/cards/{card_id},
                      GET /dashboards/{id}/results,
+                     GET, PUT /dashboards/{id}/filters, POST /dashboards/{id}/filtered,
                      POST /dashboards/period, /dashboards/{id}/refresh, /dashboards/{id}/insights,
                      GET and POST /dashboards/{id}/messages (its chat) (M1)
     workflow.py      GET /workflow
@@ -64,6 +65,9 @@ from the code, where every endpoint can be tried from the browser.
 | `POST /dashboards/period` | How the period of a result would move, before it is added. Body: like a new card. | 200, 404, 409, 422 |
 | `POST /dashboards/{id}/refresh?force=` | New numbers for the cards that are due, without AI. Returns the dashboard. `force=true` (all rolling cards now) needs the access code. | 200, 401, 404 |
 | `POST /dashboards/{id}/insights?force=` | One LLM call for the cards whose numbers or brief changed. Returns `dashboard`, and `error` when it did not work. `force=true` needs the access code. | 200, 401, 404 |
+| `GET /dashboards/{id}/filters` | What it can be filtered by: `fields` with their values, and which cards each fits, the cards the date fits, and what a click on each chart means. | 200, 404 |
+| `POST /dashboards/{id}/filtered` | The dashboard with these filters in place of the saved ones: `{"filters": {"date": {"preset": "last_month"}, "fields": [{"field": "branch", "values": ["Khatai"]}]}, "cards": {"card id": {...}}, "click": ...}`. Stores nothing, no AI. Each card says in `filtered` what was applied and what was `skipped`, with the reason. | 200, 404, 422 |
+| `PUT /dashboards/{id}/filters` | Keeps `filters` and `cards` (as above) for everybody and calculates the cards again. Returns the dashboard. Needs the access code. | 200, 401, 404, 422 |
 | `DELETE /dashboards/{id}/cards/{card_id}` | Takes a card off. Needs the access code. | 204, 401, 404 |
 | `GET /dashboards/{id}/messages` | The chat of the dashboard, oldest first (`items`, the same shape as the chat of an analysis). | 200, 404 |
 | `POST /dashboards/{id}/messages` | Asks about the dashboard (one LLM call). Body: `{"text": "...", "edit_of": null}`. Returns the question and the answer, whose `kind` is `answer`, `clarification`, `offer` (`details.title`, `brief`, `dataset`, `dataset_name`: nothing has started), `new_analysis` (you said yes: `details.analysis_id`) or `error`. `details.sources` lists the cards and analyses it rests on. Needs the access code. | 201, 401, 404, 409 empty dashboard or not the newest question, 422 |
@@ -226,6 +230,8 @@ python -m pytest
 | `test_evals.py`, `test_logging.py` | yes | Evaluation harness with a fake LLM, every reference query; JSON logs with run ids (M0) |
 | `test_cancel.py` | yes | Stopping a run while queued, paused, in an LLM call and in SQL (PostgreSQL and DuckDB); running it again |
 | `test_continue.py` | yes | Continuing from the failed step: which steps are kept, approvals, chat calculations, restarts, clean-up of old checkpoints |
+| `test_dashboard_filter_sql.py` | no | Dashboards: which SQL a filter fits, and what it becomes (M1) |
+| `test_dashboard_filters.py` | yes | Dashboards: filters of the dashboard, of a card and by a click, saving them (M1) |
 | `test_dashboards.py` | most | Dashboards: placement, copying a chart or number, mixed data sources, edits, what can be added, refusals, the endpoints (M1) |
 | `test_dashboard_period.py` | no | Moving the dates of a stored SQL (M1) |
 | `test_dashboard_refresh.py` | yes | The daily refresh and its insights with a fake LLM (M1) |
