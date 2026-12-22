@@ -274,8 +274,13 @@ message -> recorded (question)
   daily token limit counts them. An LLM error is recorded as an `error` message
   the user can read.
 - **Trying again.** `retry_message()` answers the question behind the newest `error`
-  again, `retry_run()` repeats a calculation that failed, was stopped or was rejected
-  as a new run (`details.retry_of`). Nothing is rewritten: errors and old runs stay.
+  again, `retry_run()` repeats an ended run as a new run (`details.retry_of`), from the
+  start or from the step that did not finish. Nothing is rewritten: errors and old runs
+  stay. When a calculation ran again, the final report uses its newest result only.
+- **Editing.** The newest question can be edited (`reply(..., edit_of=...)`): the new
+  text is a new message with `details.edit_of`, and `current_messages()` leaves the
+  replaced question and its answer out of what the agent reads. `change_brief()` does
+  the same for the brief: a new main run with a new plan.
 - **Invitation.** The Insight Agent also writes `chat_invitation`, one short
   sentence in the language of the analysis that invites the user to ask (the
   interface shows it next to the chat button).

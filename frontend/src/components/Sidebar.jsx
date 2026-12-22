@@ -6,6 +6,14 @@ import { formatNumber, relativeDay, statusInfo } from './format';
 import { CheckIcon, CloseIcon, DatabaseIcon, LogoIcon, PlusIcon, SheetIcon, TrashIcon, UploadIcon } from './icons';
 import StatusPill from './StatusPill';
 
+// How the newest calculation ended, when the analysis is shown by an earlier result.
+const LAST_PROBLEM = {
+  failed: 'Last calculation failed',
+  cancelled: 'Last calculation stopped',
+  rejected: 'Last calculation rejected',
+  not_possible: 'Last question not possible',
+};
+
 const WORKING = new Set(['pending', 'running', 'awaiting_approval']);
 
 /**
@@ -83,9 +91,14 @@ export default function Sidebar({
                 >
                   <span className="hist-q">{item.title}</span>
                   <span className="hist-meta">
-                    <StatusPill status={item.status} label={historyLabel(item.status)} />
+                    {item.not_possible ? (
+                      <StatusPill status="skipped" label="Not possible" />
+                    ) : (
+                      <StatusPill status={item.status} label={historyLabel(item.status)} />
+                    )}
                     {datasets.length > 1 && <span className="hist-ds">{nameOf(item.dataset)}</span>}
                   </span>
+                  {item.last_problem && <span className="hist-ds">{LAST_PROBLEM[item.last_problem]}</span>}
                 </button>
                 {confirmId === item.id ? (
                   <div className="hist-confirm" role="group" aria-label="Delete this analysis?">

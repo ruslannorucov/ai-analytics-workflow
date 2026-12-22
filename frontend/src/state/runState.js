@@ -117,6 +117,11 @@ export function applyEvent(state, event) {
     case 'node_completed':
     case 'node_failed':
       updateNode({
+        ...(payload.reused_from != null && {
+          label: payload.label,
+          input: payload.input,
+          reusedFrom: payload.reused_from, // finished in that earlier calculation, not run again
+        }),
         status: payload.status,
         summary: payload.summary,
         error: payload.error,
@@ -127,6 +132,7 @@ export function applyEvent(state, event) {
       if (payload.status === 'cancelled' && state.reviews[nodeId] === 'awaiting') {
         next.reviews = { ...state.reviews, [nodeId]: 'cancelled' }; // stopped instead of answered
       }
+      if (payload.reused_from != null && payload.approved) next.reviews = { ...state.reviews, [nodeId]: 'approved' };
       break;
 
     case 'cancel_requested':

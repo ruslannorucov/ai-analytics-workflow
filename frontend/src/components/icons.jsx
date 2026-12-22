@@ -140,6 +140,11 @@ export const StopIcon = (p) => (
     <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" />
   </Svg>
 );
+export const CopyIcon = (p) => (
+  <Svg {...p}>
+    <path d="M9 9h11v11H9zM5 15H4V4h11v1" />
+  </Svg>
+);
 export const CheckIcon = (p) => (
   <Svg {...p}>
     <path d="M5 12l5 5L20 7" />

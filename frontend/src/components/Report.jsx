@@ -5,6 +5,7 @@ import {
 } from '../state/runState';
 import { formatDuration, formatMetric, formatNumber, humanize } from './format';
 import { AlertIcon, CheckIcon, FlaskIcon, QualityIcon } from './icons';
+import CopyButton from './CopyButton';
 import ExportMenu from './ExportMenu';
 import ReportCharts from './ReportCharts';
 
@@ -52,6 +53,12 @@ export function evidenceText(names, metrics) {
     })
     .join('; ');
 }
+
+/** The report as plain text, to paste into a message: the answer and the verified findings. */
+const reportText = (report) =>
+  [report.headline, report.answer, report.verified_findings.map((f) => `- ${f.statement}`).join('\n')]
+    .filter(Boolean)
+    .join('\n\n');
 
 /**
  * The Insight Agent's report in the same order as the PDF: the answer first (title, question,
@@ -104,7 +111,12 @@ export default function Report({ state, dataset, chartRevision = 0, children }) 
           {state.question && <p className="report-subtitle">{state.question}</p>}
           <p className="muted small">{meta.join(' · ')}</p>
         </div>
-        <ExportMenu url={(format) => reportFileUrl(state.runId, format)} />
+        <div className="report-tools">
+          <CopyButton text={reportText(report)} what="the answer and the key findings">
+            Copy
+          </CopyButton>
+          <ExportMenu url={(format) => reportFileUrl(state.runId, format)} />
+        </div>
       </header>
 
       {state.status === 'needs_review' && (

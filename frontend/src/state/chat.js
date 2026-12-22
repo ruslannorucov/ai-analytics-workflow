@@ -17,6 +17,37 @@ export function mergeMessages(current, incoming) {
   return [...byId.values()].sort((a, b) => a.seq - b.seq);
 }
 
+/**
+ * The chat as it is shown. An edited question (details.edit_of) replaces the old one and all
+ * that followed it: those become one { id, replaced: [messages] } item in front of the new
+ * question, which the panel folds. The other items are the messages themselves.
+ */
+export function chatItems(messages) {
+  const items = [];
+  for (const message of messages) {
+    const start = message.details?.edit_of != null ? items.findIndex((item) => item.id === message.details.edit_of) : -1;
+    if (start >= 0) {
+      const old = items.splice(start);
+      const before = items.at(-1)?.replaced ? items.pop().replaced : []; // the question was edited before
+      items.push({ id: `replaced-${message.id}`, replaced: [...before, ...old] });
+    }
+    items.push(message);
+  }
+  return items;
+}
+
+/** The question the user can edit: the newest one, when the user wrote it (not a button). null: none. */
+export function editableQuestion(items) {
+  const question = items.findLast((item) => item.role === 'user');
+  return question && !question.details?.button ? question : null;
+}
+
+/** Where the run could continue (its node id): only while no later run of the analysis has started. */
+export function continueNode(run, runs, continueFrom) {
+  if (!run || !continueFrom) return null;
+  return runs.some((other) => other.seq > run.seq && other.started_at) ? null : continueFrom;
+}
+
 const LABEL_MAX = 42;
 
 /**
@@ -83,10 +114,12 @@ export const FINAL_TAB = 'final';
 /** The newest final report message (its id, 0 for none): the final report is read again when this changes. */
 export const finalReportMark = (messages) => messages.filter((m) => m.kind === 'final_report').at(-1)?.id ?? 0;
 
-/** Runs that ended with a report the final report can combine. */
+/** Runs that ended with a report the final report can combine (of a question that ran again: the newest). */
 export const resultRuns = (runs, messages) => {
   const notPossible = unanswerableRuns(messages);
-  return runs.filter((run) => ['completed', 'needs_review'].includes(run.status) && !notPossible.has(run.id));
+  const withReport = runs.filter((run) => ['completed', 'needs_review'].includes(run.status) && !notPossible.has(run.id));
+  const newest = new Map(withReport.map((run) => [run.question, run.id]));
+  return withReport.filter((run) => newest.get(run.question) === run.id);
 };
 
 /** Numbers of an answer that our code found nowhere in the analysis. */

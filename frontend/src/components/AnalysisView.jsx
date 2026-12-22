@@ -1,17 +1,17 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import {
-  calculationSource, chartEditMark, FINAL_TAB, finalReportMark, mainRun, resultRuns, runLabel, runNote,
+  calculationSource, chartEditMark, continueNode, FINAL_TAB, finalReportMark, mainRun, resultRuns, runLabel, runNote,
 } from '../state/chat';
 import { useFinalReport } from '../state/useFinalReport';
 import { endedWithoutResult, FINAL_RUN_STATUSES, insightReport, isFinished, isUnanswerable, openApproval } from '../state/runState';
 import ApprovalCard from './ApprovalCard';
 import FinalReport from './FinalReport';
 import { localTimes, relativeDay } from './format';
-import { AlertIcon, StopIcon } from './icons';
+import { AlertIcon, EditIcon, StopIcon } from './icons';
 import { Notice } from './Notice';
 import Report from './Report';
-import { RunAgainButton } from './RunButtons';
+import { RepeatRunButtons } from './RunButtons';
 import SqlDetails from './SqlDetails';
 import WorkflowCanvas from './WorkflowCanvas';
 
@@ -22,7 +22,7 @@ import WorkflowCanvas from './WorkflowCanvas';
  */
 export default function AnalysisView({
   analysis, runId, onPickRun, finalOpen, onCombine, state, workflow, stream, dataset, onFollowUp, messages,
-  onOpenChat, onStop, onRunAgain,
+  onOpenChat, onStop, onRunAgain, onChangeBrief,
 }) {
   const open = openApproval(state);
   const finished = isFinished(state);
@@ -47,19 +47,20 @@ export default function AnalysisView({
   // The button: combine when there are two results and no final report, or newer results than it has.
   const combineLabel = final ? (final.new_results.length > 0 ? 'Update final report' : null) : 'Combine results';
   const canCombine = onCombine && results.length >= 2 && combineLabel;
+  const runAgain = onRunAgain && ((options) => onRunAgain(runId, options));
   return (
     <div className="main-scroll">
       <div className="main-col">
         {stream.error && <Notice tone="bad">{stream.error}</Notice>}
         {stream.connection === 'reconnecting' && <Notice tone="wait">Connection lost. Reconnecting…</Notice>}
 
-        <section className="brief" aria-label="Brief">
-          <div className="label">Brief</div>
-          <p className="brief-text">{analysis?.brief ?? state.question}</p>
-          <p className="muted small">
-            {[dataset?.name, analysis?.created_at && relativeDay(analysis.created_at)].filter(Boolean).join(' · ')}
-          </p>
-        </section>
+        <Brief
+          key={`brief-${analysis?.id}`} // an analysis can have the id of its first run, the key of the canvas
+          brief={analysis?.brief ?? state.question}
+          answered={shown?.trigger === 'initial' && !showFinal ? shown.question : null}
+          meta={[dataset?.name, analysis?.created_at && relativeDay(analysis.created_at)].filter(Boolean).join(' · ')}
+          onChange={onChangeBrief}
+        />
 
         {runs.length > 1 && (
           <div className="result-tabs-bar">
@@ -123,7 +124,8 @@ export default function AnalysisView({
         )}
 
         {!showFinal && (
-          <WorkflowCanvas key={runId} state={state} workflow={workflow} onStop={() => onStop(runId)} />
+          <WorkflowCanvas key={runId} state={state} workflow={workflow} onStop={() => onStop(runId)}
+            onRunAgain={runAgain} />
         )}
 
         {!showFinal && state.approvals.length > 0 && (
@@ -148,13 +150,75 @@ export default function AnalysisView({
               state={state}
               dataset={dataset}
               chartRevision={chartEditMark(messages, state.runId)}
-              onRunAgain={onRunAgain && (() => onRunAgain(runId))}
+              continueFrom={continueNode(shown, runs, state.result?.continue_from)}
+              onRunAgain={runAgain}
               onFollowUp={onFollowUp}
             />
           </div>
         )}
       </div>
     </div>
+  );
+}
+
+/**
+ * What the analysis is about. Changing it plans again in a new run; a run of an earlier
+ * brief shows the brief it answered.
+ */
+function Brief({ brief, answered, meta, onChange }) {
+  const [draft, setDraft] = useState(null); // null: not editing
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState(null);
+  const earlier = answered != null && answered !== brief;
+
+  const submit = async (event) => {
+    event.preventDefault();
+    setSending(true);
+    setError(null);
+    try {
+      await onChange(draft.trim());
+      setDraft(null);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  if (draft !== null) {
+    return (
+      <form className="brief" aria-label="Edit the brief" onSubmit={submit}>
+        <label className="label" htmlFor="edit-brief">Brief</label>
+        <textarea id="edit-brief" className="field" rows={4} maxLength={2000} value={draft} autoFocus disabled={sending}
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={(event) => event.key === 'Escape' && setDraft(null)} />
+        <p className="muted small">The Orchestrator makes a new plan from it. Earlier results stay in their tabs.</p>
+        <div className="actions">
+          <button type="submit" className="btn btn-primary btn-small" disabled={sending || !onChange || draft.trim().length < 3}>
+            {sending ? 'Starting…' : 'Plan again'}
+          </button>
+          <button type="button" className="btn btn-small" disabled={sending} onClick={() => setDraft(null)}>
+            Cancel
+          </button>
+        </div>
+        {error && <p className="error-text small" role="alert">{error}</p>}
+      </form>
+    );
+  }
+  return (
+    <section className="brief" aria-label="Brief">
+      <div className="brief-head">
+        <span className="label">{earlier ? 'Earlier brief' : 'Brief'}</span>
+        {onChange && !earlier && (
+          <button type="button" className="icon-btn icon-btn-small" title="Edit the brief and plan again"
+            aria-label="Edit the brief" onClick={() => setDraft(brief)}>
+            <EditIcon size={15} />
+          </button>
+        )}
+      </div>
+      <p className="brief-text">{earlier ? answered : brief}</p>
+      <p className="muted small">{earlier ? 'This run answered the brief before you changed it.' : meta}</p>
+    </section>
   );
 }
 
@@ -199,7 +263,7 @@ function DecisionBubble({ decision, plan }) {
 }
 
 /** The end of the run: the full report and the SQL behind it, or why there is no answer. */
-function Result({ state, dataset, chartRevision, onRunAgain, onFollowUp }) {
+function Result({ state, dataset, chartRevision, continueFrom, onRunAgain, onFollowUp }) {
   const report = insightReport(state);
 
   if (!report) {
@@ -221,9 +285,7 @@ function Result({ state, dataset, chartRevision, onRunAgain, onFollowUp }) {
           <p className="answer-lead">{localTimes(message)}</p>
         </div>
         {canRunAgain && (
-          <div className="actions">
-            <RunAgainButton key={state.runId} onRunAgain={onRunAgain} className="btn btn-primary" />
-          </div>
+          <RepeatRunButtons key={state.runId} continueFrom={continueFrom} onRunAgain={onRunAgain} />
         )}
       </section>
     );

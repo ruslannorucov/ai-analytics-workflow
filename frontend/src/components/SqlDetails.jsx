@@ -2,6 +2,7 @@ import { useState } from 'react';
 
 import { analysisResult, sqlApprovals } from '../state/runState';
 import { formatNumber } from './format';
+import QueryBlock from './QueryBlock';
 import StatusPill from './StatusPill';
 
 /** The SQL behind a result: what the SQL guard checked, every attempt and the SQL that really ran. */
@@ -56,13 +57,11 @@ export default function SqlDetails({ state }) {
         <div className="stack">
           <div className="label">SQL that ran</div>
           {analysis.queries.map((query, index) => (
-            <div key={index} className="query">
-              <div className="query-purpose">{query.purpose}</div>
-              <pre className="code">{query.sql}</pre>
+            <QueryBlock key={index} purpose={query.purpose} sql={query.sql}>
               <p className="small muted">
                 {formatNumber(query.row_count)} rows · {query.duration_ms} ms{query.hit_row_limit ? ' · cut at the row limit' : ''}
               </p>
-            </div>
+            </QueryBlock>
           ))}
           {analysis.notes.length > 0 && (
             <ul className="value-list small">
@@ -77,10 +76,7 @@ export default function SqlDetails({ state }) {
           <div className="stack">
             <div className="label">SQL of attempt {current.attempt}</div>
             {current.queries.map((query, index) => (
-              <div key={index} className="query">
-                <div className="query-purpose">{query.purpose}</div>
-                <pre className="code">{query.sql}</pre>
-              </div>
+              <QueryBlock key={index} purpose={query.purpose} sql={query.sql} />
             ))}
           </div>
         )

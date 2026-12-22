@@ -298,4 +298,32 @@ def test_a_stopped_chat_calculation_says_so_in_the_chat(make_runner, repository)
     runner.cancel(run.id)
     message = repository.list_messages(analysis.id)[-1]
     assert (message.kind, message.content) == ("answer", "Calculation 2 was stopped, so there is no new result.")
-    assert message.details == {"result_of": 2, "status": "cancelled"}
+    assert message.details == {"result_of": 2, "status": "cancelled", "continue_from": "sql_analysis"}
+
+
+def test_rename_edit_and_continue_over_the_api(live):
+    live.answers += [answers(), answers(), answers()]
+    first = live.post("/runs", json={"question": QUESTION}).json()
+    analysis = first["analysis_id"]
+    wait_for_status(live, first["id"], "awaiting_approval")
+    assert live.put(f"/analyses/{analysis}/brief", json={"brief": QUESTION}).status_code == 409  # still working
+
+    named = live.patch(f"/analyses/{analysis}", json={"title": "  [test]  Delays "})
+    assert named.status_code == 200 and named.json()["title"] == "[test] Delays"
+    assert live.patch(f"/analyses/{analysis}", json={"title": "  "}).status_code == 422
+    assert live.patch(f"/analyses/{uuid.uuid4()}", json={"title": "x"}).status_code == 404
+
+    live.post(f"/runs/{first['id']}/cancel")
+    again = live.post(f"/runs/{first['id']}/retry", json={"from_failed_step": True})
+    assert again.status_code == 201
+    wait_for_status(live, again.json()["id"], "awaiting_approval")
+    live.post(f"/runs/{again.json()['id']}/cancel")
+
+    changed = live.put(f"/analyses/{analysis}/brief", json={"brief": "[test] A better brief"})
+    assert changed.status_code == 201 and changed.json()["question"] == "[test] A better brief"
+    assert live.get(f"/analyses/{analysis}").json()["title"] == "[test] Delays"
+    wait_for_status(live, changed.json()["id"], "awaiting_approval")
+    live.post(f"/runs/{changed.json()['id']}/cancel")
+    assert live.put(f"/analyses/{analysis}/brief", json={"brief": " a "}).status_code == 422
+    refused = live.post(f"/analyses/{analysis}/messages", json={"text": "Hi", "edit_of": 1})
+    assert refused.status_code == 409 and "newest question" in refused.json()["detail"]

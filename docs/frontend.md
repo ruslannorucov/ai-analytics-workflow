@@ -129,10 +129,32 @@ then sends the question again.
   "Working" (or "Queued", "Needs you") and a stop square, above the workflow and on the
   calculation card in the chat. Pressing it stops the run: it shows "Stopping…" for a
   moment, then the step and the run show "Stopped". A run that ended has a plain status.
-- **Run again** appears under a run that failed, was stopped or was rejected (not under
-  "Not possible with this data": the same data gives the same answer) and in the chat
-  under such a calculation. It starts a new run in its own tab; the tab of the old one
-  says "Stopped", "Failed" or "Rejected".
+- **Run again** starts the same question as a new run in its own tab; the old tab stays
+  and says "Stopped", "Failed" or "Rejected" when it has no result. For a finished
+  analysis the button is next to its "Done" status; for a run that failed, was stopped
+  or was rejected it is under the run, and in the chat under such a calculation. "Not
+  possible with this data" has none: the same data gives the same answer.
+- **Continue from SQL Agent** (or another step) appears next to it when the backend kept
+  the finished steps (`continue_from` in `run_completed`). In the new run those steps are
+  done from the start; their details say that they come from the earlier run and used no
+  tokens, and a kept review says "Approved earlier".
+
+## Edit, copy, rename
+
+- **Edit a question.** The pencil beside your newest chat question opens it for editing;
+  "Send" asks it again. The replaced question and answer fold into "Replaced by your edit".
+- **Edit the brief.** The pencil beside "Brief" opens it; "Plan again" starts a new run
+  whose plan you approve. The tabs of runs before the edit show their "Earlier brief".
+- **Copy** the SQL (in the approval card and in the SQL details), the report's answer with
+  its key findings, or a chat answer. The button shows a tick for a moment.
+- **Rename** with the pencil beside the title. Enter saves, Escape cancels.
+
+## Status in the sidebar
+
+A row shows how the **main result** is, not the last thing that happened: an analysis with
+a finished report stays "Done" when a later chat calculation fails, and a small line under
+it says "Last calculation failed" (or stopped, rejected, "Last question not possible").
+While a run works the row shows that run. The status comes from `GET /analyses`.
 
 ## Files
 
@@ -161,12 +183,14 @@ frontend/
       chartColors.js    a chart's colour rule -> series and bar colours, as in the PDF; tested
     components/
       Sidebar.jsx       new analysis, analyses, data sources
-      Header.jsx        title, theme switch
+      Header.jsx        title with rename, theme switch
       NewAnalysis.jsx   brief, dataset cards, file upload, sample briefs, access code
       FilePreview.jsx   an uploaded file: sheets, period, masked columns, remove
       AnalysisView.jsx  one analysis: brief, canvas, reviews, result
       WorkflowCanvas.jsx React Flow graph, the line on what happens now, step details
-      RunButtons.jsx    status with stop, Run again
+      RunButtons.jsx    status with stop, Run again, Continue from a step
+      CopyButton.jsx    copies a text, shows a tick
+      QueryBlock.jsx    one SQL query with its copy button
       ApprovalCard.jsx  plan review and SQL review cards
       Report.jsx        the full report
       ReportCharts.jsx  figures of a report: draw, PNG, table view, edit panel, save, undo, reset

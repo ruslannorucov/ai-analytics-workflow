@@ -201,6 +201,9 @@ code {
 .run-status:disabled {
   cursor: default;
 }
+.run-state .pill {
+  align-self: center;
+}
 .run-status-ring {
   width: 14px;
   height: 14px;
@@ -314,6 +317,11 @@ code {
 }
 .icon-btn[aria-pressed='true'] {
   color: var(--pr);
+}
+.icon-btn-small {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
 }
 .link-btn {
   border: 0;
@@ -669,6 +677,26 @@ code {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.main-title-box {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.main-title-box .main-title {
+  flex: 0 1 auto;
+}
+.title-field {
+  flex: 0 1 460px;
+  min-width: 0;
+  padding: 6px 10px;
+}
+@media (max-width: 640px) {
+  .title-cancel {
+    display: none; /* Escape or saving the same name closes it */
+  }
+}
 .seg-group {
   display: inline-flex;
   gap: 2px;
@@ -794,6 +822,12 @@ code {
   gap: 8px;
   font-size: 14px;
   font-weight: 600;
+}
+.query-title {
+  flex: 1;
+}
+.query-purpose .icon-btn {
+  align-self: center;
 }
 .query-no {
   flex: 0 0 auto;
@@ -1185,6 +1219,17 @@ code {
   justify-content: space-between;
   gap: 12px;
 }
+.report-tools {
+  display: flex;
+  flex-shrink: 0;
+  justify-content: flex-end;
+  gap: 8px;
+}
+@media (max-width: 640px) {
+  .report-head {
+    flex-direction: column;
+  }
+}
 .report-title {
   margin: 0 0 4px;
   font-size: 18px;
@@ -1368,6 +1413,12 @@ code {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+.brief-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
 }
 .brief-text {
   margin: 0;
@@ -1661,6 +1712,38 @@ code {
 .chat-msg.is-error {
   background: var(--bads);
   color: var(--bad);
+}
+.chat-question {
+  align-self: flex-end;
+  max-width: 92%;
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  gap: 4px;
+}
+.chat-question .bubble-user {
+  max-width: none;
+}
+.chat-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.chat-tools {
+  margin: -4px 0 -6px -8px;
+}
+.chat-replaced {
+  color: var(--mu);
+  font-size: 13px;
+}
+.chat-replaced summary {
+  cursor: pointer;
+  text-align: right;
+}
+.chat-replaced p {
+  margin: 6px 0 0;
+  padding-left: 10px;
+  border-left: 2px solid var(--bd);
 }
 .chat-note {
   margin: 0;

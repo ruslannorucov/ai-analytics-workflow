@@ -14,6 +14,7 @@ from .agent import ChatDecision
 from .service import (
     AnalysisBusyError,
     AnalystChat,
+    EditNotPossibleError,
     NotEnoughResultsError,
     OfferNotOpenError,
     RetryNotPossibleError,
@@ -23,6 +24,7 @@ __all__ = [
     "AnalysisBusyError",
     "AnalystChat",
     "ChatDecision",
+    "EditNotPossibleError",
     "NotEnoughResultsError",
     "OfferNotOpenError",
     "RetryNotPossibleError",

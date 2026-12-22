@@ -87,9 +87,17 @@ metric, view and column names exactly as they are.
 """
 
 
-def results(calculations: list[Calculation]) -> list[Calculation]:
-    """The calculations that have a report, in order: what a final report combines."""
+def _with_report(calculations: list[Calculation]) -> list[Calculation]:
     return [c for c in calculations if c.report is not None and c.result is not None]
+
+
+def results(calculations: list[Calculation]) -> list[Calculation]:
+    """What a final report combines: the calculations with a report, in order.
+
+    A question that was run again counts once, with its newest result.
+    """
+    newest = {c.run.question: c.run.id for c in _with_report(calculations)}
+    return [c for c in _with_report(calculations) if newest[c.run.question] == c.run.id]
 
 
 def write_final_report(llm: StructuredLlm, analysis: Analysis, calculations: list[Calculation],
@@ -117,7 +125,7 @@ def write_final_report(llm: StructuredLlm, analysis: Analysis, calculations: lis
 
 def sections_of(calculations: list[Calculation], run_ids: list) -> tuple[list[Calculation], list[Calculation]]:
     """(the results of the final report as they are now, in its order; newer results it does not have yet)."""
-    by_id = {c.run.id: c for c in results(calculations)}
+    by_id = {c.run.id: c for c in _with_report(calculations)}
     return [by_id[i] for i in run_ids if i in by_id], [c for c in results(calculations) if c.run.id not in run_ids]
 
 

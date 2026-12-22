@@ -30,10 +30,17 @@ class Analysis(_Record):
 
 
 class AnalysisSummary(Analysis):
-    """An analysis in the history list, with the state of its latest run."""
+    """An analysis in the history list, shown by its main result.
+
+    status: of the run that works now; else of the newest run with a result (the run of the
+    brief before a chat calculation); else of the newest try. A chat calculation that failed
+    does not turn a finished analysis into a failed one: last_problem says it instead.
+    """
 
     run_count: int
-    status: RunStatus  # of the latest run
+    status: RunStatus
+    not_possible: bool  # status is failed because the data cannot answer the brief
+    last_problem: str | None  # there is a result, but the newest run has none: failed | cancelled | rejected | not_possible
     updated_at: dt.datetime  # when its latest run was created
 
 

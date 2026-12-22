@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   activeNodeId,
   edgeStatus,
+  insightReport,
   isFinished,
   isUnanswerable,
   nodeStatus,
@@ -13,7 +14,7 @@ import {
 import { orderedNodes } from '../state/workflow';
 import { clock, formatCost, formatDuration, formatNumber, localTimes, shortName } from './format';
 import { CloseIcon, nodeIcon } from './icons';
-import { RunStatusButton } from './RunButtons';
+import { RunAgainButton, RunStatusButton } from './RunButtons';
 import StatusPill from './StatusPill';
 import ValueView from './ValueView';
 
@@ -35,7 +36,7 @@ const NODE_SIZE = { width: 150, height: 136 };
  * Structure (nodes, edges, labels) comes from GET /workflow. Every state (colour,
  * ring, badge, moving edge) comes from runState, i.e. from recorded events.
  */
-export default function WorkflowCanvas({ state, workflow, onStop }) {
+export default function WorkflowCanvas({ state, workflow, onStop, onRunAgain }) {
   const [selected, setSelected] = useState(null);
   const flowBox = useRef(null);
   const vertical = useNarrow(flowBox);
@@ -51,7 +52,7 @@ export default function WorkflowCanvas({ state, workflow, onStop }) {
     <section className="card stack" aria-label="Workflow">
       <div className="row-between">
         <div className="h3">Workflow</div>
-        <RunStatus state={state} onStop={onStop} />
+        <RunStatus state={state} onStop={onStop} onRunAgain={onRunAgain} />
       </div>
 
       <div className={`flow-box ${vertical ? 'is-vertical' : ''}`} ref={flowBox}>
@@ -161,8 +162,9 @@ function FitViewOnResize({ boxRef, layout }) {
   return null;
 }
 
-/** The time and the status of the run: a button that stops it while it works, a plain pill once it ended. */
-function RunStatus({ state, onStop }) {
+/** The time and the status of the run: a button that stops it while it works, a plain pill once it
+ * ended (with Run again next to a result; without a result the card below offers it). */
+function RunStatus({ state, onStop, onRunAgain }) {
   const [now, setNow] = useState(Date.now());
   const running = state.startedAt && !isFinished(state);
   useEffect(() => {
@@ -175,7 +177,7 @@ function RunStatus({ state, onStop }) {
   if (state.result?.duration_ms != null) time = formatDuration(state.result.duration_ms);
   else if (running) time = formatDuration(now - Date.parse(state.startedAt));
   return (
-    <div className="row-gap wrap">
+    <div className="row-gap wrap run-state">
       {time && <span className="muted small tabular">{time}</span>}
       {!isFinished(state) ? (
         <RunStatusButton status={state.status} stopping={state.stopping} onStop={onStop} />
@@ -183,6 +185,9 @@ function RunStatus({ state, onStop }) {
         <StatusPill status="skipped" label="Not possible" />
       ) : (
         <StatusPill status={state.status} />
+      )}
+      {onRunAgain && isFinished(state) && insightReport(state) && (
+        <RunAgainButton onRunAgain={() => onRunAgain()} title="A new calculation of the same question; this result stays" />
       )}
     </div>
   );
@@ -254,6 +259,7 @@ function nodeLine(state, id, status) {
 function checkpointLine(state, nodeId, status) {
   if (status === 'awaiting_approval') return 'Needs your approval';
   const decided = state.approvals.filter((a) => a.nodeId === nodeId && a.decision);
+  if (status === 'completed' && state.nodes[nodeId]?.reusedFrom) return 'Approved earlier';
   if (status === 'completed') return decided.length > 1 ? `Approved after ${decided.length - 1} rejection(s)` : 'Approved';
   if (status === 'rejected') return 'Rejected';
   if (status === 'cancelled') return 'Stopped';
@@ -310,7 +316,13 @@ function NodeDetails({ id, state, workflow, onClose }) {
           <CloseDetails onClose={onClose} />
         </div>
         <p className="muted">{checkpointOf.checkpoint.description}</p>
-        {approvals.length === 0 && <p className="small">Nothing to review yet.</p>}
+        {approvals.length === 0 && (
+          <p className="small">
+            {state.nodes[checkpointOf.id]?.reusedFrom
+              ? `Reviewed in calculation ${state.nodes[checkpointOf.id].reusedFrom}, which this run continues.`
+              : 'Nothing to review yet.'}
+          </p>
+        )}
         <ol className="plain-list">
           {approvals.map((a) => (
             <li key={a.seq}>
@@ -341,6 +353,9 @@ function NodeDetails({ id, state, workflow, onClose }) {
         <CloseDetails onClose={onClose} />
       </div>
       <p className="muted">{agent?.description}</p>
+      {node.reusedFrom && (
+        <p className="small">Reused from calculation {node.reusedFrom}: this step finished there and was not run again.</p>
+      )}
 
       {node.error && <p className="error-text">{localTimes(node.error)}</p>}
       {node.summary && (
@@ -355,9 +370,9 @@ function NodeDetails({ id, state, workflow, onClose }) {
           <ValueView value={node.input} />
         </details>
       )}
-      {(duration != null || node.tokens) && (
+      {(duration != null || node.tokens > 0) && (
         <p className="muted small">
-          {[duration != null && formatDuration(duration), node.tokens && `${formatNumber(node.tokens)} tokens`]
+          {[duration != null && formatDuration(duration), node.tokens > 0 && `${formatNumber(node.tokens)} tokens`]
             .filter(Boolean)
             .join(' · ')}
         </p>

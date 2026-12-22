@@ -207,3 +207,15 @@ describe('a question the data cannot answer', () => {
     expect(isUnanswerable({ status: 'completed', nodes: {} })).toBe(false);
   });
 });
+
+describe('a run that continues another one', () => {
+  it('shows the reused steps as done, with their input and approval', () => {
+    const reused = { status: 'completed', summary: '2 queries', input: { objective: 'x' }, output: {}, reused_from: 1, approved: true };
+    const state = buildRunState({ id: 'r', status: 'running' }, [
+      { seq: 1, event_type: 'run_started', payload: {}, created_at: '2026-12-22T10:00:00Z' },
+      { seq: 2, event_type: 'node_completed', node_id: 'sql_analysis', payload: reused, created_at: '2026-12-22T10:00:01Z' },
+    ]);
+    expect(state.nodes.sql_analysis).toMatchObject({ status: 'completed', reusedFrom: 1, input: { objective: 'x' } });
+    expect(reviewStatus(state, 'sql_analysis')).toBe('completed');
+  });
+});

@@ -20,12 +20,20 @@ the agent answers from finished results only, and one calculation at a time keep
 the analysis easy to follow.
 
 Trying again: retry_message() answers the question behind the newest error again
-(it is not recorded twice), retry_run() repeats a run that ended without a result
-as a new run with the same task. The earlier error and run stay in the history.
+(it is not recorded twice), retry_run() repeats a run that ended
+as a new run with the same task, from the start or from the step that did not finish.
+The earlier error and run stay in the history.
+
+Editing: reply(edit_of=...) asks the newest question again in other words. Nothing is
+rewritten: the new question points at the old one (details.edit_of), and everything from
+the old question up to the new one counts as replaced (current_messages): the agent does
+not read it any more and the browser folds it. change_brief() does the same for the
+brief: a new run plans from it, the earlier runs stay.
 """
 
 import logging
 from collections.abc import Callable
+from typing import Protocol
 from uuid import UUID
 
 from app.agents.number_check import check_text
@@ -46,9 +54,6 @@ logger = logging.getLogger(__name__)
 
 HISTORY_MESSAGES = 6  # earlier messages the agent sees; the results themselves are always in the context
 
-#: Runs that ended without a result: they can be run again.
-RETRYABLE_RUN_STATUSES = frozenset({RunStatus.FAILED, RunStatus.CANCELLED, RunStatus.REJECTED})
-
 LlmFactory = Callable[[str, TokenBudget], StructuredLlm]
 
 
@@ -65,30 +70,68 @@ class OfferNotOpenError(Exception):
 
 
 class RetryNotPossibleError(Exception):
-    """There is nothing to try again: the message is not the newest error, or the run has a result."""
+    """There is nothing to try again: the message is not the newest error, or the run cannot continue."""
+
+
+class EditNotPossibleError(Exception):
+    """Only the newest question can be edited, and only one written by the user (not by a button)."""
+
+
+BY_BUTTON = {"button": True}  # details of a question that a button wrote
+
+
+def current_messages(messages: list[AnalysisMessage]) -> list[AnalysisMessage]:
+    """The chat without what an edit replaced: the old question and all that followed it."""
+    current: list[AnalysisMessage] = []
+    for message in messages:
+        edited = (message.details or {}).get("edit_of")
+        if edited is not None:
+            start = next((i for i, m in enumerate(current) if m.id == edited), len(current))
+            current = current[:start]
+        current.append(message)
+    return current
+
+
+class RunProgress(Protocol):
+    """What the chat needs to continue a run at the step that did not finish (WorkflowRunner)."""
+
+    def continue_node(self, run_id: UUID) -> str | None: ...
+
+    def copy_progress(self, run_id: UUID, source_id: UUID) -> None: ...
 
 
 class AnalystChat:
     def __init__(
         self, settings: Settings, repository: RunRepository, datasets: DatasetCatalog,
         start_run: Callable[[UUID], None], llm_factory: LlmFactory | None = None,
+        progress: RunProgress | None = None,
     ):
         self.settings = settings
         self.repository = repository
         self.datasets = datasets
         self.start_run = start_run
+        self.progress = progress
         self._llm_factory = llm_factory or (lambda model, budget: create_llm_client(settings, model, budget))
 
-    def reply(self, analysis_id: UUID, text: str, open_run: UUID | None = None) -> list[AnalysisMessage]:
+    def reply(self, analysis_id: UUID, text: str, open_run: UUID | None = None,
+              edit_of: int | None = None) -> list[AnalysisMessage]:
         """Record the user's message and the agent's answer (in that order) and return both.
 
-        open_run: the run whose tab the user has open (what "this chart" means).
-        Raises RunNotFoundError (no such analysis) and AnalysisBusyError.
+        open_run: the run whose tab the user has open (what "this chart" means). edit_of: the
+        newest question, which `text` replaces. Raises RunNotFoundError (no such analysis),
+        AnalysisBusyError and EditNotPossibleError.
         """
         analysis, runs = self._ready(analysis_id)
 
-        history = self.repository.list_messages(analysis_id, limit=HISTORY_MESSAGES)
-        question = self.repository.add_message(analysis_id, "user", "question", text)
+        history = current_messages(self.repository.list_messages(analysis_id))
+        if edit_of is not None:
+            asked = _last_question(history)
+            if asked is None or history[asked].id != edit_of or (history[asked].details or {}).get("button"):
+                raise EditNotPossibleError("Only your newest question can be edited.")
+            history = history[:asked]
+        history = history[-HISTORY_MESSAGES:]
+        question = self.repository.add_message(analysis_id, "user", "question", text,
+                                               details={"edit_of": edit_of} if edit_of is not None else None)
         return [question, self._answer(analysis, runs, history, text, open_run)]
 
     def retry_message(self, analysis_id: UUID, message_id: int, open_run: UUID | None = None) -> AnalysisMessage:
@@ -98,11 +141,11 @@ class AnalystChat:
         AnalysisBusyError and RetryNotPossibleError.
         """
         analysis, runs = self._ready(analysis_id)
-        messages = self.repository.list_messages(analysis_id)
+        messages = current_messages(self.repository.list_messages(analysis_id))
         error = messages[-1] if messages else None
         if error is None or error.id != message_id or error.kind != "error" or error.run_id is not None:
             raise RetryNotPossibleError("Only the newest message can be tried again, when it is an error.")
-        asked = next((i for i in range(len(messages) - 1, -1, -1) if messages[i].role == "user"), None)
+        asked = _last_question(messages)
         if asked is None:
             raise RetryNotPossibleError("The question of this error was not found.")
         if (error.details or {}).get("retry") == "combine":  # the button, not a question in words
@@ -110,10 +153,21 @@ class AnalystChat:
         history = messages[max(0, asked - HISTORY_MESSAGES):asked]
         return self._answer(analysis, runs, history, messages[asked].content, open_run)
 
-    def retry_run(self, run_id: UUID) -> Run:
-        """Run a failed, stopped or rejected run again: a new run with the same task.
+    def change_brief(self, analysis_id: UUID, brief: str) -> Run:
+        """Plan again from a changed brief: a new run of the analysis. The earlier runs stay.
 
-        It asks for the same approvals as the first one. A chat calculation is announced in
+        Raises RunNotFoundError and AnalysisBusyError.
+        """
+        _, runs = self._ready(analysis_id)
+        run = self.repository.change_brief(analysis_id, brief, runs[-1].model if runs else self.settings.llm_model)
+        self.start_run(run.id)
+        return run
+
+    def retry_run(self, run_id: UUID, from_failed_step: bool = False) -> Run:
+        """Run an ended run again: a new run with the same task. The old one keeps its result.
+
+        from_failed_step: reuse the steps that finished and start at the one that did not.
+        Otherwise it asks for the same approvals as the first one. A chat calculation is announced in
         the chat, where its result comes too. Raises RunNotFoundError, AnalysisBusyError
         and RetryNotPossibleError.
         """
@@ -121,17 +175,28 @@ class AnalystChat:
         if old is None:
             raise RunNotFoundError(f"Run {run_id} not found.")
         self._ready(old.analysis_id)
-        if old.status not in RETRYABLE_RUN_STATUSES:
-            raise RetryNotPossibleError("This run has a result. Only a run without one can run again.")
+        if from_failed_step and (self.progress is None or self.progress.continue_node(run_id) is None):
+            raise RetryNotPossibleError("This run cannot continue any more. Run it again from the start.")
         if old.trigger == "chat":
-            self.repository.add_message(old.analysis_id, "user", "question", f"Run calculation {old.seq} again.")
+            asked = f"Continue calculation {old.seq}." if from_failed_step else f"Run calculation {old.seq} again."
+            self.repository.add_message(old.analysis_id, "user", "question", asked, details=BY_BUTTON)
         run = self.repository.create_run(old.question, old.model, analysis_id=old.analysis_id, trigger=old.trigger)
         if old.trigger == "chat":
             title = next((m.details.get("title") for m in self.repository.list_messages(old.analysis_id)
                           if m.kind == "calculation" and m.run_id == old.id and m.details), None)
-            reply = f"Calculating {title or 'it'} again. You approve the SQL before it runs; the result comes back here."
+            reply = (f"Continuing {title or 'it'} where it ended. The finished steps are not run again."
+                     if from_failed_step else
+                     f"Calculating {title or 'it'} again. You approve the SQL before it runs; the result comes back here.")
             self._record(old.analysis_id, "calculation", reply, None, old.model, run_id=run.id,
                          details={"task": old.question, "title": title, "retry_of": str(old.id)})
+        if from_failed_step:
+            try:
+                self.progress.copy_progress(run.id, old.id)
+            except Exception as exc:  # the new run is recorded already: it must not stay "pending"
+                message = internal_error(logger, "The run could not continue because of an internal error", exc,
+                                         log_message=f"Run {run.id} could not continue run {old.id}")
+                self.repository.finish_run(run.id, RunStatus.FAILED, error=message)
+                raise RetryNotPossibleError(message) from exc
         self.start_run(run.id)
         return run
 
@@ -187,13 +252,13 @@ class AnalystChat:
         AnalysisBusyError and OfferNotOpenError.
         """
         _, runs = self._ready(analysis_id)
-        messages = self.repository.list_messages(analysis_id)
+        messages = current_messages(self.repository.list_messages(analysis_id))
         offer = next((m for m in messages if m.id == message_id and m.kind == "offer"), None)
         if offer is None or any((m.details or {}).get("offer") == message_id for m in messages):
             raise OfferNotOpenError("This offer is not open any more.")
         task, title = offer.details["task"], offer.details.get("title")
         model = runs[-1].model if runs else self.settings.llm_model
-        question = self.repository.add_message(analysis_id, "user", "question", "Yes, calculate it.")
+        question = self.repository.add_message(analysis_id, "user", "question", "Yes, calculate it.", details=BY_BUTTON)
         run = self.repository.create_run(task, model, analysis_id=analysis_id, trigger="chat")
         reply = f"Calculating {title or 'it'} now. You approve the SQL before it runs; the result comes back here."
         answer = self._record(analysis_id, "calculation", reply, None, model, run_id=run.id,
@@ -211,7 +276,8 @@ class AnalystChat:
         calculations = load_calculations(self.repository, runs)
         if len(results(calculations)) < MIN_RESULTS:
             raise NotEnoughResultsError("A final report combines at least two results. Ask for another calculation first.")
-        question = self.repository.add_message(analysis_id, "user", "question", "Combine the results into a final report.")
+        question = self.repository.add_message(analysis_id, "user", "question", "Combine the results into a final report.",
+                                               details=BY_BUTTON)
         return [question, self._combine_by_button(analysis, runs)]
 
     def _combine_by_button(self, analysis: Analysis, runs: list[Run]) -> AnalysisMessage:
@@ -324,6 +390,11 @@ class AnalystChat:
             return self.datasets.get(dataset_id).name
         except UnknownDatasetError:
             return dataset_id
+
+
+def _last_question(messages: list[AnalysisMessage]) -> int | None:
+    """The index of the newest message of the user."""
+    return next((i for i in range(len(messages) - 1, -1, -1) if messages[i].role == "user"), None)
 
 
 def _open_offer(history: list[AnalysisMessage]) -> AnalysisMessage | None:

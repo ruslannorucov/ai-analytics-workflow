@@ -26,6 +26,12 @@ Stopping (cancel()): a run that is queued or waits for approval holds no thread 
 ends at once. A run that is working gets its CancelToken set and walks away from what it
 waits for: a running SQL query is interrupted, an LLM call in flight is abandoned (its
 tokens are still counted when it returns).
+
+Continuing: a run that ends without a result after some agents finished keeps its
+checkpoints. copy_progress() copies the state before the step that did not finish into
+the thread of a new run, which then starts at that step: the finished steps are reused
+(no LLM call, no SQL), everything after them runs and asks for approval as usual. The
+checkpoints are deleted when the next run of the analysis starts, or after CONTINUE_DAYS.
 """
 
 import functools
@@ -40,7 +46,6 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.types import Command
 
 from app.agents import ApprovalDecision, WorkflowState
-from app.agents.orchestrator import UNANSWERABLE
 from app.cancellation import CancelToken, RunCancelledError
 from app.chat.results import post_calculation_result
 from app.config import Settings
@@ -55,14 +60,15 @@ from app.llm import (
     TokenUsage,
     create_llm_client,
 )
-from app.models.agent_outputs import AgentStatus, InsightOutput
+from app.models.agent_outputs import UNANSWERABLE, AgentStatus, InsightOutput
 from app.logging_config import run_context
 from app.models.enums import RunStatus
 from app.public_errors import internal_error
 
 from .checkpoints import create_memory_checkpointer
 from .definition import WORKFLOW
-from .graph import WorkflowContext, build_workflow_graph
+from .events import EventType
+from .graph import WorkflowContext, build_workflow_graph, record_skipped
 from .recorder import RunRecorder
 
 logger = logging.getLogger(__name__)
@@ -71,8 +77,10 @@ logger = logging.getLogger(__name__)
 LlmFactory = Callable[[str, TokenBudget, Callable[[LlmCall], None]], StructuredLlm]
 
 
-INTERRUPTED_ERROR = "The server stopped while this run was active, so it cannot continue. Start a new run."
+INTERRUPTED_ERROR = "The server stopped while this run was active. Run it again."
 STOPPED_ERROR = "The run was stopped."
+CONTINUE_DAYS = 14  # how long the progress of a run without a result is kept
+_NO_RESULT = (RunStatus.FAILED, RunStatus.CANCELLED, RunStatus.REJECTED)
 
 
 def _logs_tagged_with_run_id(method):
@@ -92,6 +100,15 @@ class RunNotResumableError(Exception):
 
 class RunNotCancellableError(Exception):
     """The run is not active here: it has ended (or is just ending), or it does not exist."""
+
+
+@dataclass(frozen=True)
+class ContinuePoint:
+    """Where a run without a result can continue: the workflow state before the step that did not finish."""
+
+    node_id: str  # the step to run next
+    after: str  # the finished step before it
+    values: dict[str, Any]  # WorkflowState
 
 
 @dataclass(frozen=True)
@@ -124,6 +141,7 @@ class WorkflowRunner:
         self._active: dict[UUID, CancelToken] = {}  # working now, or about to continue after a decision
         self._paused: dict[UUID, WorkflowContext] = {}  # waiting for a human decision
         self._decided: dict[UUID, tuple[WorkflowContext, ApprovalDecision]] = {}  # decision accepted, not continued yet
+        self._continued: dict[UUID, tuple[UUID, ContinuePoint]] = {}  # not started yet: the run it continues, and where
 
     # -- public --------------------------------------------------------------------------
 
@@ -150,9 +168,13 @@ class WorkflowRunner:
                                    price_of=self.settings.model_price)
             recorder.run_started(run.question, run.model)
             self._active[run_id] = cancel
+            continued = self._continued.pop(run_id, None)
+        self._forget_earlier_try(run)
         try:
             # Creating the LLM client can take seconds after a restart (its library loads): a stop does not wait.
             ctx = cancel.wait_for(lambda: self._context(run, recorder, cancel))
+            if continued:
+                self._reuse_steps(recorder, *continued)
         except RunCancelledError:
             return self._end(recorder, RunStatus.CANCELLED, error=STOPPED_ERROR)
         except Exception as exc:  # e.g. no API key: the run fails visibly instead of staying "running"
@@ -163,6 +185,8 @@ class WorkflowRunner:
                 error = internal_error(logger, "The run could not start because of an internal error", exc,
                                        log_message=f"Run {run_id} could not start")
             return self._end(recorder, RunStatus.FAILED, error=error)
+        if continued:
+            return self._drive(ctx, None)  # from the checkpoint copy_progress() wrote
         file = bool(ctx.dataset and ctx.dataset.kind == "file")
         return self._drive(ctx, {"question": run.question, "dataset": run.dataset, "file": file})
 
@@ -224,6 +248,24 @@ class WorkflowRunner:
                 RunRecorder(self.repository, run_id, WORKFLOW).cancel_requested()
         token.interrupt()  # outside the lock: it may talk to the database server
 
+    def continue_node(self, run_id: UUID) -> str | None:
+        """The step a new run could continue this ended run at, or None (nothing finished, or it is too long ago)."""
+        point = self._continue_point(run_id)
+        return point.node_id if point else None
+
+    def copy_progress(self, run_id: UUID, source_id: UUID) -> None:
+        """Let the pending run `run_id` start where `source_id` ended without a result.
+
+        Raises RunNotResumableError when there is no progress to continue from.
+        """
+        point = self._continue_point(source_id)
+        if point is None:
+            raise RunNotResumableError(f"Run {source_id} has no progress to continue from.")
+        # As if the last finished node had just run in the new thread: the graph's own routing picks the next one.
+        self.graph.update_state(_config(run_id), point.values, as_node=point.after)
+        with self._lock:
+            self._continued[run_id] = (source_id, point)
+
     def recover_interrupted_runs(self) -> list[UUID]:
         """Mark runs that a stopped process left unfinished as failed. Call once at startup.
 
@@ -240,12 +282,16 @@ class WorkflowRunner:
         recovered = self.repository.fail_unfinished_runs(INTERRUPTED_ERROR, keep=waiting)
         for run, steps in recovered:
             recorder = RunRecorder(self.repository, run.id, WORKFLOW)
-            recorder.run_interrupted(run, steps)
-            self._forget(run.id)
+            continue_from = self.continue_node(run.id)
+            recorder.run_interrupted(run, steps, continue_from)
+            if continue_from is None:
+                self._forget(run.id)
         if recovered:
             logger.warning("Marked %d interrupted run(s) as failed", len(recovered))
         if waiting:
             logger.info("%d run(s) still wait for approval and can continue", len(waiting))
+        for run_id in self.repository.runs_with_old_checkpoints(CONTINUE_DAYS):
+            self._forget(run_id)
         return [run.id for run, _ in recovered]
 
     # -- internals -----------------------------------------------------------------------
@@ -304,15 +350,66 @@ class WorkflowRunner:
         with self._lock:  # from here on a stop comes too late
             self._active.pop(run_id, None)
             self._paused.pop(run_id, None)
+            self._continued.pop(run_id, None)
+        # Its progress is kept when a new run could continue after the steps that finished.
+        may_continue = status in _NO_RESULT and not unanswerable and recorder.has_progress
+        continue_from = self.continue_node(run_id) if may_continue else None
         final = insight.model_dump(mode="json") if insight and insight.payload else None
         # A calculation asked for in the chat answers there too, before run_completed tells the
         # browser to read the chat again.
         run = self.repository.get_run(run_id)
         if run is not None:
-            post_calculation_result(self.repository, run, status, insight, error, unanswerable=unanswerable)
-        recorder.run_finished(status, final_result=final, error=error, usage_for=usage_for)
-        self._forget(run_id)
+            post_calculation_result(self.repository, run, status, insight, error, unanswerable=unanswerable,
+                                    continue_from=continue_from)
+        recorder.run_finished(status, final_result=final, error=error, usage_for=usage_for,
+                              continue_from=continue_from)
+        if continue_from is None:
+            self._forget(run_id)
         return RunOutcome(run_id, status, result=insight, error=error)
+
+    def _continue_point(self, run_id: UUID) -> ContinuePoint | None:
+        try:
+            # Newest first. The first state that still has a next step is the one before the step that
+            # failed (its result ended the run) or was stopped (it never got a result).
+            history = self.graph.get_state_history(_config(run_id), limit=3)
+            before = next((state for state in history if state.next), None)
+        except Exception:
+            logger.warning("Could not read the checkpoints of run %s", run_id, exc_info=True)
+            return None
+        if before is None:
+            return None
+        node_id = before.next[0]
+        route = before.values.get("route") or []
+        sources = [edge.source.value for edge in WORKFLOW.edges if edge.target.value == node_id]
+        after = route[route.index(node_id) - 1] if node_id in route[1:] else next(
+            (source for source in sources if source in before.values), None)
+        if after is None or after not in before.values:
+            return None  # its first step: that is running it again
+        return ContinuePoint(node_id, after, before.values)
+
+    def _reuse_steps(self, recorder: RunRecorder, source_id: UUID, point: ContinuePoint) -> None:
+        """Record the steps the source run finished as the first steps of this run."""
+        source = self.repository.get_run(source_id)
+        route = point.values.get("route") or [point.after, point.node_id]
+        done = route[: route.index(point.node_id)]
+        latest = {step.node_id: step for step in self.repository.list_steps(source_id) if step.node_id in done}
+        approved = set()
+        for event in self.repository.list_events(source_id):
+            if event.event_type == EventType.APPROVAL_RECEIVED and event.payload.get("approved") \
+                    or event.payload.get("reused_from") and event.payload.get("approved"):
+                approved.add(event.node_id)
+        steps_taken = set(zip(route, route[1:]))
+        edges = [edge for edge in WORKFLOW.edges if (edge.source.value, edge.target.value) in steps_taken]
+        recorder.nodes_reused(source, [latest[node_id] for node_id in done], approved, edges)
+        if point.values.get("route"):
+            record_skipped(recorder, route, WORKFLOW)
+
+    def _forget_earlier_try(self, run: Run) -> None:
+        """A newer run of the analysis started: the kept progress of the run before it is not needed any more."""
+        earlier = [r for r in self.repository.list_analysis_runs(run.analysis_id)
+                   if r.seq < run.seq and r.status in _NO_RESULT and r.started_at is not None]
+        if earlier:
+            self._forget(earlier[-1].id)
 
     def _context(self, run: Run, recorder: RunRecorder, cancel: CancelToken,
                  steps: list[RunStep] | None = None) -> WorkflowContext:
@@ -365,7 +462,7 @@ class WorkflowRunner:
             return True
 
     def _forget(self, run_id: UUID) -> None:
-        """Delete a finished run's checkpoints: its history is in app.runs, the state is not needed again."""
+        """Delete an ended run's checkpoints: its history is in app.runs, the state is not needed again."""
         try:
             self.checkpointer.delete_thread(str(run_id))
         except Exception:

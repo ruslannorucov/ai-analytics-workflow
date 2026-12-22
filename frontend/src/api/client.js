@@ -63,13 +63,19 @@ export const getRun = (runId) => request(`/runs/${runId}`);
 /** The datasets a question can be asked about: { default, items: [{ id, name, description, sample_questions, ... }] }. */
 export const listDatasets = () => request('/datasets');
 
-/** Analyses, most recently active first, each with run_count and the status of its latest run. */
+/** Analyses, most recently active first, each with run_count and the status of its main result. */
 export const listAnalyses = (limit = 50) => request(`/analyses?limit=${limit}`);
 /** One analysis with all its runs (runs, oldest first). */
 export const getAnalysis = (analysisId) => request(`/analyses/${analysisId}`);
 /** Start an analysis: the server records it with its first run and starts that run (returned as run). */
 export const createAnalysis = (brief, dataset) =>
   request('/analyses', { method: 'POST', body: JSON.stringify(dataset ? { brief, dataset } : { brief }) });
+/** Give an analysis another name. */
+export const renameAnalysis = (analysisId, title) =>
+  request(`/analyses/${analysisId}`, { method: 'PATCH', body: JSON.stringify({ title }) });
+/** Change the brief and plan again: returns the new run (earlier runs stay). */
+export const changeBrief = (analysisId, brief) =>
+  request(`/analyses/${analysisId}/brief`, { method: 'PUT', body: JSON.stringify({ brief }) });
 /** Remove a finished analysis and its runs from the history (hidden on the server, still counts toward the budget). */
 export const deleteAnalysis = (analysisId) => request(`/analyses/${analysisId}`, { method: 'DELETE' });
 
@@ -77,8 +83,12 @@ export const deleteAnalysis = (analysisId) => request(`/analyses/${analysisId}`,
 export const listMessages = (analysisId) => request(`/analyses/${analysisId}/messages`);
 /** Ask the analyst: returns { items: [your question, the answer] }, both recorded. */
 /** runId: the result tab open on screen (what "this chart" means). */
-export const sendMessage = (analysisId, text, runId = null) =>
-  request(`/analyses/${analysisId}/messages`, { method: 'POST', body: JSON.stringify({ text, run_id: runId }) });
+/** editOf: the id of your newest question, which this text replaces. */
+export const sendMessage = (analysisId, text, runId = null, editOf = null) =>
+  request(`/analyses/${analysisId}/messages`, {
+    method: 'POST',
+    body: JSON.stringify({ text, run_id: runId, edit_of: editOf }),
+  });
 /** Answer the question behind an error message again (the question is not recorded twice). */
 export const retryMessage = (analysisId, messageId, runId = null) =>
   request(`/analyses/${analysisId}/messages/${messageId}/retry`, { method: 'POST', body: JSON.stringify({ run_id: runId }) });
@@ -114,8 +124,9 @@ export const sendApproval = (runId, approved, feedback) =>
 
 /** Stop a run: a queued or waiting run ends at once, a working one when its current step lets go. */
 export const cancelRun = (runId) => request(`/runs/${runId}/cancel`, { method: 'POST' });
-/** Run a failed, stopped or rejected run again: returns the new run of the same analysis. */
-export const retryRun = (runId) => request(`/runs/${runId}/retry`, { method: 'POST' });
+/** Run an ended run again (or from the step that did not finish): returns the new run of the same analysis. */
+export const retryRun = (runId, fromFailedStep = false) =>
+  request(`/runs/${runId}/retry`, { method: 'POST', body: JSON.stringify({ from_failed_step: fromFailedStep }) });
 
 /** The charts a run's report shows: { charts, original (the agents' charts), version (0: not edited) }. */
 export const getReportCharts = (runId) => request(`/runs/${runId}/report/charts`);

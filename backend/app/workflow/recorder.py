@@ -24,6 +24,10 @@ from .events import EventType
 logger = logging.getLogger("app.workflow.run")
 
 
+#: A step that ended with an output the next agent can work with.
+_DONE = (StepStatus.COMPLETED, StepStatus.NEEDS_REVIEW)
+
+
 class RunRecorder:
     def __init__(
         self,
@@ -44,6 +48,7 @@ class RunRecorder:
         self._fallback_usage: dict[str, TokenUsage] = {}  # fallback model -> tokens it used in this process
         self._open_steps: dict[str, int] = {}  # node id -> step id of the step still running or paused
         self._touched: set[str] = set()  # nodes that started or were skipped in this run
+        self.has_progress = False  # an agent finished its work: a run that ends without a result may continue after it
         self._ended = False  # an LLM call can still return after a stop: it is not logged then
 
     @classmethod
@@ -62,6 +67,7 @@ class RunRecorder:
         recorder = cls(repository, run_id, definition, price=price, model=model, price_of=price_of)
         recorder._open_steps = {step.node_id: step.id for step in steps if step.status not in FINAL_STEP_STATUSES}
         recorder._touched = {step.node_id for step in steps}
+        recorder.has_progress = any(step.status in _DONE for step in steps)
         return recorder
 
     # -- run -----------------------------------------------------------------------------
@@ -73,9 +79,10 @@ class RunRecorder:
 
     def run_finished(
         self, status: RunStatus, *, final_result: dict | None = None, error: str | None = None,
-        usage_for: Callable[[str], TokenUsage] | None = None,
+        usage_for: Callable[[str], TokenUsage] | None = None, continue_from: str | None = None,
     ) -> None:
-        """End the run. usage_for: the tokens a node used, for a step that is still open."""
+        """End the run. usage_for: the tokens a node used, for a step that is still open.
+        continue_from: the node a new run could continue at (its progress was kept)."""
         self._ended = True
         cancelled = status is RunStatus.CANCELLED
         events: list[tuple[str, str | None, dict[str, Any]]] = []
@@ -108,6 +115,7 @@ class RunRecorder:
             events.append((EventType.RUN_COMPLETED.value, None, {
                 "status": status.value, "error": error, "duration_ms": run.duration_ms,
                 "total_tokens": run.total_tokens, "cost_estimate_usd": float(cost) if cost is not None else None,
+                "continue_from": continue_from,
             }))
             self.repository.append_events(self.run_id, events)
         self._open_steps.clear()
@@ -118,7 +126,7 @@ class RunRecorder:
         self._event(EventType.CANCEL_REQUESTED, None, {})
         logger.info("Run %s: stop requested", self.run_id)
 
-    def run_interrupted(self, run: Run, failed_steps: list[RunStep]) -> None:
+    def run_interrupted(self, run: Run, failed_steps: list[RunStep], continue_from: str | None = None) -> None:
         """Events for a run the repository already marked failed after a server stop."""
         for step in failed_steps:
             self._event(EventType.NODE_FAILED, step.node_id, {
@@ -127,7 +135,7 @@ class RunRecorder:
             })
         self._event(EventType.RUN_COMPLETED, None, {
             "status": run.status.value, "error": run.error, "duration_ms": run.duration_ms,
-            "total_tokens": run.total_tokens,
+            "total_tokens": run.total_tokens, "continue_from": continue_from,
         })
 
     # -- nodes ---------------------------------------------------------------------------
@@ -150,11 +158,38 @@ class RunRecorder:
             prompt_tokens=usage.input_tokens, completion_tokens=usage.output_tokens,
         )
         failed = status in (StepStatus.FAILED, StepStatus.REJECTED)
+        self.has_progress = self.has_progress or status in _DONE
         self._event(EventType.NODE_FAILED if failed else EventType.NODE_COMPLETED, node_id, {
             "status": status.value, "summary": result.summary, "error": result.error,
             "tokens": usage.total_tokens, "output": output,
         })
         logger.info("[%s] %s: %s", node_id, status.value, result.error or result.summary)
+
+    def nodes_reused(self, source: Run, steps: list[RunStep], approved: set[str], edges: list[WorkflowEdge]) -> None:
+        """The first steps of a run that continues `source`: finished there, taken over without running again.
+
+        steps: the finished steps of the source, in order; approved: nodes a person approved
+        there; edges: where their outputs went. No tokens: the source run paid for them.
+        """
+        events: list[tuple[str, str | None, dict[str, Any]]] = []
+        with self.repository.together():
+            for old in steps:
+                step = self.repository.start_step(self.run_id, old.node_id, input=old.input)
+                self.repository.finish_step(step.id, old.status, output=old.output, error=old.error)
+                self._touched.add(old.node_id)
+                events.append((EventType.NODE_COMPLETED.value, old.node_id, {
+                    "label": self.definition.node(old.node_id).label, "status": old.status.value,
+                    "summary": (old.output or {}).get("summary"), "error": old.error, "tokens": 0,
+                    "input": old.input, "output": old.output,
+                    "reused_from": source.seq, "approved": old.node_id in approved,
+                }))
+                events += [(EventType.DATA_PASSED.value, edge.source.value, {
+                    "edge_id": edge.id, "source": edge.source.value, "target": edge.target.value,
+                    "label": edge.label, "summary": (old.output or {}).get("summary"),
+                }) for edge in edges if edge.source.value == old.node_id]
+            self.repository.append_events(self.run_id, events)
+        self.has_progress = True
+        logger.info("Run %s continues run %s after %s", self.run_id, source.id, steps[-1].node_id)
 
     def node_skipped(self, node_id: str, reason: str) -> None:
         """A node that will not run in this run: a step with status skipped, and its event."""

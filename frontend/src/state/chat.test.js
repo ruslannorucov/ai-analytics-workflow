@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  chatItems,
+  continueNode,
+  editableQuestion,
   chartEditMark,
   finalReportMark,
   mainRun,
@@ -130,8 +133,8 @@ describe('the final report', () => {
 
   it('combines only runs that ended with a report', () => {
     const runs = [
-      { id: 'a', status: 'completed' },
-      { id: 'b', status: 'needs_review' },
+      { id: 'a', question: 'a', status: 'completed' },
+      { id: 'b', question: 'b', status: 'needs_review' },
       { id: 'c', status: 'failed' },
       { id: 'd', status: 'completed' },
       { id: 'e', status: 'running' },
@@ -177,5 +180,37 @@ describe('trying again', () => {
     expect(runNote({ id: 'r2', status: 'cancelled' }, [stopped])).toBe('Stopped');
     expect(runNote({ id: 'r2', status: 'failed' }, [])).toBe('Failed');
     expect(runNote({ id: 'r2', status: 'completed' }, [])).toBe('');
+  });
+});
+
+describe('editing the newest question', () => {
+  const m = (id, role, details = null) => ({ id, role, details });
+  const ids = (items) => items.map((item) => (item.replaced ? item.replaced.map((r) => r.id) : item.id));
+
+  it('folds what an edit replaced, also when it is edited twice', () => {
+    const once = [m(1, 'user'), m(2, 'assistant'), m(3, 'user'), m(4, 'assistant'), m(5, 'user', { edit_of: 3 }), m(6, 'assistant')];
+    expect(ids(chatItems(once))).toEqual([1, 2, [3, 4], 5, 6]);
+    expect(ids(chatItems([...once, m(7, 'user', { edit_of: 5 })]))).toEqual([1, 2, [3, 4, 5, 6], 7]);
+    expect(ids(chatItems([m(9, 'user', { edit_of: 1 })]))).toEqual([9]); // the old one is not loaded
+  });
+
+  it('offers it for a question the user wrote', () => {
+    expect(editableQuestion([m(1, 'user'), m(2, 'assistant')]).id).toBe(1);
+    expect(editableQuestion([m(1, 'user'), m(2, 'user', { button: true })])).toBeNull();
+    expect(editableQuestion([])).toBeNull();
+  });
+});
+
+describe('continuing and running again', () => {
+  it('a run can continue until a later run has started', () => {
+    const first = { id: 'a', seq: 1, started_at: 't' };
+    expect(continueNode(first, [first, { id: 'b', seq: 2, started_at: null }], 'insight')).toBe('insight');
+    expect(continueNode(first, [first, { id: 'b', seq: 2, started_at: 't' }], 'insight')).toBeNull();
+    expect(continueNode(first, [first], null)).toBeNull();
+  });
+
+  it('a question that ran again counts once in the final report', () => {
+    const run = (id, question) => ({ id, question, status: 'completed' });
+    expect(resultRuns([run('a', 'q'), run('b', 'other'), run('c', 'q')], []).map((r) => r.id)).toEqual(['b', 'c']);
   });
 });
