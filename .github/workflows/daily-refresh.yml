@@ -1,0 +1,68 @@
+# Every night: new demo data, then new numbers and insights on every dashboard (M1).
+#
+# 1. The restaurant demo gets the days up to yesterday (Baku time). The generator is
+#    deterministic, so running it again changes nothing.
+# 2. scripts/refresh_dashboards.py runs the stored SQL of every card for the newest data
+#    and writes the short insights (one LLM call per dashboard whose numbers changed).
+#
+# GitHub starts scheduled workflows late when it is busy, sometimes by hours. That is why
+# a dashboard also refreshes itself when somebody opens it and today's numbers are missing.
+# GitHub pauses scheduled workflows of a public repository after 60 days without commits;
+# Actions > Daily refresh > "Enable workflow" turns it back on.
+#
+# Uses the secrets of "Set up database". GEMINI_API_KEY is optional: without it the
+# insights are written when a dashboard is opened. A step without its secrets does nothing.
+
+name: Daily refresh
+
+on:
+  schedule:
+    - cron: "23 1 * * *"   # 01:23 UTC, 05:23 in Baku
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Not at the same time as a migration or a full load of the demo.
+concurrency:
+  group: setup-database
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DATABASE_ADMIN_URL: ${{ secrets.DATABASE_ADMIN_URL }}
+      ANALYTICS_DATABASE_URL: ${{ secrets.ANALYTICS_DATABASE_URL }}
+      APP_DATABASE_URL: ${{ secrets.APP_DATABASE_URL }}
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Add the new days of the restaurant demo
+        if: env.DATABASE_ADMIN_URL != ''
+        run: python scripts/load_restaurant.py --until "$(TZ=Asia/Baku date -d yesterday +%F)"
+
+      # Also when the load failed: other data sources have new days too.
+      - name: Refresh the dashboards
+        if: ${{ !cancelled() && env.ANALYTICS_DATABASE_URL != '' && env.APP_DATABASE_URL != '' }}
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          # As on the live service (render.yaml): fast, and within the free quota.
+          LLM_MODEL: gemini-flash-lite-latest
+          LLM_ALLOWED_MODELS: gemini-flash-lite-latest,gemini-flash-latest
+          LLM_DAILY_TOKEN_LIMIT: "300000"
+        run: python scripts/refresh_dashboards.py

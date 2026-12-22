@@ -6,7 +6,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, model_validator
 
-from app.dashboards import MAX_CARDS, CardChange, DashboardSummary
+from app.dashboards import MAX_CARDS, CardChange, DashboardSummary, DashboardView, PeriodMode
 from app.history import (
     Analysis,
     AnalysisMessage,
@@ -121,8 +121,8 @@ class DashboardList(BaseModel):
     items: list[DashboardSummary]  # the last changed first
 
 
-class DashboardCardCreate(BaseModel):
-    """A result of a finished run to put on a dashboard: one of its charts, or one of its numbers."""
+class DashboardResult(BaseModel):
+    """A result of a finished run: one of its charts, or one of its numbers."""
 
     run_id: UUID
     chart: ChartSpec | None = Field(default=None, description="The chart as the report shows it.")
@@ -134,6 +134,19 @@ class DashboardCardCreate(BaseModel):
         if (self.chart is None) == (self.metric is None):
             raise ValueError("Give either a chart or a metric.")
         return self
+
+
+class DashboardCardCreate(DashboardResult):
+    """A result to put on a dashboard."""
+
+    period: PeriodMode | None = Field(
+        default=None, description="rolling: keep it up to date; fixed: keep it as it is. Empty: code decides "
+                                  "(POST /dashboards/period says how).")
+
+
+class DashboardInsights(BaseModel):
+    dashboard: DashboardView
+    error: str | None = Field(description="Why nothing was written, for the user. The numbers are not affected.")
 
 
 class DashboardCreate(BaseModel):

@@ -10,6 +10,8 @@ from app.models.agent_outputs import ChartSpec, Metric, QueryOutput
 
 CardKind = Literal["chart", "number"]
 CardSize = Literal["number", "wide", "half"]
+#: rolling: refreshed every day, its period moves with the data; fixed: stays as it is.
+PeriodMode = Literal["rolling", "fixed"]
 MAX_CARD_TITLE = 120
 MAX_BRIEF = 300
 
@@ -28,7 +30,8 @@ class CardEdit(BaseModel):
 
     chart: ChartSpec | None = None  # another title, type, columns or colours; drawn from the same rows
     title: str | None = None  # another name for a number
-    brief: str = ""  # what the insight of this card should look at (written by the daily refresh, step 4)
+    brief: str = ""  # what the insight of this card should look at
+    period: PeriodMode | None = None  # None: code decides (cards.py)
 
     def apply(self, content: CardContent) -> CardContent:
         """The card as the page shows it."""
@@ -36,6 +39,48 @@ class CardEdit(BaseModel):
         if metric is not None and self.title is not None:
             metric = metric.model_copy(update={"description": self.title})
         return content.model_copy(update={"chart": self.chart or content.chart, "metric": metric})
+
+
+class CardResult(BaseModel):
+    """The newest refresh of a card (app.dashboard_cards.result): its own SQL, run again with moved dates."""
+
+    query: QueryOutput | None = None  # None: no refresh has worked yet, the numbers are those of the analysis
+    metric: Metric | None = None  # kind number
+    at: dt.datetime | None = None  # when these numbers were calculated
+    data_end: dt.date | None = None  # the newest day of the data source at that moment
+    previous: Metric | None = None  # kind number: the last different value before this one
+    previous_end: dt.date | None = None  # and the newest day of the data then
+    tried_at: dt.datetime  # of the last attempt, also when it failed
+    error: str | None = None  # why the last attempt failed; the numbers before it stay
+
+
+class CardInsight(BaseModel):
+    """What the LLM wrote about the numbers of a card (app.dashboard_cards.insight)."""
+
+    text: str | None  # None: it named a number that is not in the data, so it is not shown
+    title: str | None = None  # a chart: a title that stays true, when the old one named a period or a change
+    brief: str = ""  # the brief it followed
+    basis: str  # fingerprint of the numbers it is about; with other numbers it is out of date
+    at: dt.datetime
+
+
+class NextPeriod(BaseModel):
+    """An example of how the period moves, shown before a person chooses."""
+
+    data_end: dt.date = Field(description="Once the data goes up to this day ...")
+    start: dt.date | None = Field(description="... the card covers the days from here ...")
+    end: dt.date = Field(description="... to here.")
+
+
+class CardPeriod(BaseModel):
+    """The days a card covers, and whether they move with the data."""
+
+    mode: PeriodMode
+    can_roll: bool = Field(description="False: it can only stay as it is, see `why`.")
+    why: str | None = None
+    start: dt.date | None = Field(description="None: from the beginning of the data, or not known.")
+    end: dt.date | None = Field(description="The last day it covers; None: not known.")
+    next: NextPeriod | None = Field(default=None, description="Rolling: the next time the period moves.")
 
 
 class CardChange(BaseModel):
@@ -47,6 +92,7 @@ class CardChange(BaseModel):
                               description="A number card: its name.")
     brief: str | None = Field(default=None, max_length=MAX_BRIEF,
                               description="What the insight of this card should look at. Empty: nothing special.")
+    period: PeriodMode | None = Field(default=None, description="rolling: keep it up to date; fixed: keep it as it is.")
 
 
 class DashboardSummary(BaseModel):
@@ -68,6 +114,9 @@ class DashboardCardView(BaseModel):
     metric: Metric | None
     query: QueryOutput | None
     brief: str = Field(description="What the insight of this card should look at; empty: nothing special.")
+    insight: str | None = Field(description="One or two sentences about the newest numbers. None: none written.")
+    period: CardPeriod
+    refresh_error: str | None = Field(description="Why the last refresh of this card failed; it shows its older numbers.")
     dataset: str
     dataset_name: str = Field(description="The data source of this card; a dashboard can mix several.")
     data_at: dt.datetime = Field(description="When the numbers were calculated.")
@@ -83,6 +132,9 @@ class DashboardView(BaseModel):
     title: str
     created_at: dt.datetime
     updated_at: dt.datetime
+    refreshed_at: dt.datetime | None = Field(description="The last refresh of its cards. None: never.")
+    refresh_due: bool = Field(description="Some numbers were not refreshed today: POST .../refresh does it.")
+    insights_due: bool = Field(description="Numbers changed and nothing is written about them yet: POST .../insights.")
     cards: list[DashboardCardView]
 
 

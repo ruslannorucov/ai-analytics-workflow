@@ -103,6 +103,9 @@ python scripts/load_restaurant.py --until 2026-12-19 # add every missing day up 
 python scripts/load_restaurant.py --day 2026-12-20   # add or replace one day
 ```
 
+`.github/workflows/daily-refresh.yml` runs the `--until` command every night with yesterday's
+date (Baku), so the demo keeps growing by about 9 MB a month.
+
 The full year is about 92,000 checks and 534,000 check lines, about 110 MB in
 PostgreSQL. With Olist (about 260 MB) it fits Supabase's 500 MB free quota.
 

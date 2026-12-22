@@ -7,14 +7,19 @@ PATCH  /dashboards/{id}                  another name, changed cards, removed ca
 DELETE /dashboards/{id}                  remove it (the analyses stay)
 POST   /dashboards/{id}/cards            add a chart or a key number of a finished run
 DELETE /dashboards/{id}/cards/{card_id}  take a card off
+POST   /dashboards/period                the days a result covers, before it is added
+POST   /dashboards/{id}/refresh          today's numbers for its cards (the page calls it when they are due)
+POST   /dashboards/{id}/insights         then the short texts about them (one LLM call)
 GET    /dashboards/{id}/results          the charts and key numbers "Add chart" offers
 GET    /dashboards/{id}/messages         its chat
 POST   /dashboards/{id}/messages         ask (also .../{message_id}/accept and .../{message_id}/retry)
 
-Every card is a stored result: opening a dashboard runs no query and calls no AI. The chat
+Every card is a stored result: GET runs no query and calls no AI. The daily job refreshes
+the numbers; when it has not run yet, the page asks for the refresh after it has opened. The chat
 answers from the cards and the analyses behind them; when a question needs other numbers it
 offers a new analysis, which starts only when the user accepts. Reading stays open to demo
-visitors; every change and every question needs the access code.
+visitors, and so does the refresh that is due (once a day, whoever opens the page first);
+every change, every question and a refresh on demand needs the access code.
 """
 
 from collections.abc import Iterator
@@ -24,18 +29,20 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 
 from app.chat import EditNotPossibleError, OfferNotOpenError, RetryNotPossibleError
-from app.dashboards import AvailableResults, CardNotPossibleError, DashboardEmptyError, DashboardView
+from app.dashboards import AvailableResults, CardNotPossibleError, CardPeriod, DashboardEmptyError, DashboardView
 from app.history import DashboardCardExistsError, DashboardFullError, DashboardNotFoundError
 from app.reports import ReportEditError, ReportNotAvailableError
 
 from .analyses import check_message
-from .deps import DashboardChatDep, DashboardsDep, SettingsDep, require_access_code
+from .deps import AccessCode, DashboardChatDep, DashboardRefresherDep, DashboardsDep, SettingsDep, require_access_code
 from .schemas import (
     DashboardCardAdded,
     DashboardCardCreate,
     DashboardCreate,
+    DashboardInsights,
     DashboardList,
     DashboardMessageCreate,
+    DashboardResult,
     DashboardUpdate,
     MessageList,
 )
@@ -71,9 +78,17 @@ def create_dashboard(body: DashboardCreate, response: Response, dashboards: Dash
         if body.card is None:
             view = dashboards.create(title)
         else:
-            view = dashboards.create(title, body.card.run_id, chart=body.card.chart, metric=body.card.metric)
+            view = dashboards.create(title, body.card.run_id, chart=body.card.chart, metric=body.card.metric,
+                                     period=body.card.period)
     response.headers["Location"] = f"/dashboards/{view.id}"
     return view
+
+
+@router.post("/period", response_model=CardPeriod, responses={**NOT_FOUND, 422: ADD["responses"][422]})
+def get_period(body: DashboardResult, dashboards: DashboardsDep) -> CardPeriod:
+    """The days a result covers and whether they would move with the data. Changes nothing."""
+    with _http_errors():
+        return dashboards.period_of(body.run_id, chart=body.chart, metric=body.metric)
 
 
 @router.get("/{dashboard_id}", response_model=DashboardView, responses=NOT_FOUND)
@@ -110,7 +125,8 @@ def add_card(dashboard_id: UUID, body: DashboardCardCreate, dashboards: Dashboar
     The browser names the result; its numbers, rows and SQL are copied from the recorded run.
     """
     with _http_errors():
-        card = dashboards.add_card(dashboard_id, body.run_id, chart=body.chart, metric=body.metric)
+        card = dashboards.add_card(dashboard_id, body.run_id, chart=body.chart, metric=body.metric,
+                                   period=body.period)
     return DashboardCardAdded(id=card.id)
 
 
@@ -120,6 +136,35 @@ def remove_card(dashboard_id: UUID, card_id: UUID, dashboards: DashboardsDep) ->
     with _http_errors():
         dashboards.remove_card(dashboard_id, card_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/{dashboard_id}/refresh", response_model=DashboardView, responses=CHANGE["responses"])
+def refresh_dashboard(dashboard_id: UUID, dashboards: DashboardsDep, refresher: DashboardRefresherDep,
+                      settings: SettingsDep, x_access_code: AccessCode = None, force: bool = False) -> DashboardView:
+    """Run the stored queries again for the newest data, with their dates moved. No AI.
+
+    Only cards that are due, at most once in 12 hours. force=true: all of them now; needs the
+    access code. A card that cannot be refreshed keeps its numbers and says why (refresh_error).
+    """
+    if force:
+        require_access_code(settings, x_access_code)
+    with _http_errors():
+        refresher.refresh(dashboard_id, force=force)
+        return dashboards.view(dashboard_id)
+
+
+@router.post("/{dashboard_id}/insights", response_model=DashboardInsights, responses=CHANGE["responses"])
+def write_insights(dashboard_id: UUID, dashboards: DashboardsDep, refresher: DashboardRefresherDep,
+                   settings: SettingsDep, x_access_code: AccessCode = None, force: bool = False) -> DashboardInsights:
+    """Write about the cards whose numbers or brief changed: one LLM call, at most once in 12 hours.
+
+    force=true: now; needs the access code. When nothing changed, there is no call.
+    """
+    if force:
+        require_access_code(settings, x_access_code)
+    with _http_errors():
+        error = refresher.write_insights(dashboard_id, force=force)
+        return DashboardInsights(dashboard=dashboards.view(dashboard_id), error=error)
 
 
 @router.get("/{dashboard_id}/results", response_model=AvailableResults, responses=NOT_FOUND)

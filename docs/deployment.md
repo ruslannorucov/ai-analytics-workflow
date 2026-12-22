@@ -116,6 +116,11 @@ the traceback in `exception`. In the Render dashboard (Logs) search for a run id
 to see everything one run did, or for `"level":"ERROR"` to see failures. An error
 a user saw as "... (ref 3f9a1c2b)" is found by searching for `ref 3f9a1c2b`.
 
+`.github/workflows/daily-refresh.yml` runs every night: it adds yesterday's sales to the restaurant
+demo and refreshes the dashboards ([dashboards.md](dashboards.md#the-daily-refresh)). It uses the
+three database secrets. The secret `GEMINI_API_KEY` is optional: without it the short insights are
+written when somebody opens a dashboard. By hand: Actions > Daily refresh > Run workflow.
+
 `.github/workflows/monitor.yml` checks `GET /api/health` every hour (three tries,
 up to 90 s each, because a sleeping free instance needs time to wake). When the
 service or a database does not answer, the job fails and GitHub emails the

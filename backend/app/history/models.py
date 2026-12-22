@@ -97,6 +97,7 @@ class Dashboard(_Record):
     title: str
     created_at: dt.datetime
     updated_at: dt.datetime
+    insights_at: dt.datetime | None  # when its insights were last asked for
     card_count: int
 
 
@@ -112,9 +113,18 @@ class DashboardCard(_Record):
     kind: str  # chart | number
     content: dict[str, Any]  # CardContent (app/dashboards/models.py)
     edit: dict[str, Any] | None  # CardEdit: what a person changed on the card
+    result: dict[str, Any] | None  # CardResult: the newest refresh of its numbers
+    insight: dict[str, Any] | None  # CardInsight: what the LLM wrote about them
     data_at: dt.datetime
     position: int
     created_at: dt.datetime
+
+
+class RunOrigin(_Record):
+    """What a card's run was about: decides how the dates of its SQL move (app/dashboards/period.py)."""
+
+    question: str
+    coverage: str | None  # describe_coverage(): the days its data covered at that time
 
 
 class ReportEdit(_Record):

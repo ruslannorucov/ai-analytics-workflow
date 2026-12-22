@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  cardGroups, changeCard, chartCard, draftCard, draftChanges, draftProblem, findResults, newDraft, numberCard, shortList,
-  summary, usedOn,
+  cardGroups, changeCard, chartCard, draftCard, draftChanges, draftProblem, findResults, newDraft, numberCard, periodHints,
+  periodText, shortList, summary, usedOn,
 } from './dashboard';
 
 const card = (id, size, dataset = 'restaurant') => ({ id, size, dataset });
@@ -35,13 +35,31 @@ describe('dashboard', () => {
   });
 });
 
+describe('the period of a card', () => {
+  it('names the days it covers', () => {
+    expect(periodText({ start: '2026-08-01', end: '2026-11-30' })).toBe('1 Aug – 30 Nov 2026');
+    expect(periodText({ start: '2025-12-01', end: '2026-11-30' })).toBe('1 Dec 2025 – 30 Nov 2026');
+    expect(periodText({ start: '2026-11-30', end: '2026-11-30' })).toBe('30 Nov 2026');
+    expect(periodText({ start: null, end: '2026-11-30' })).toBe('up to 30 Nov 2026');
+    expect(periodText({ start: null, end: null })).toBe('');
+  });
+
+  it('shows what each choice means with real dates', () => {
+    const next = { data_end: '2026-12-31', start: '2026-10-01', end: '2026-12-31' };
+    const hints = periodHints({ start: '2026-08-01', end: '2026-11-30', next });
+    expect(hints.rolling).toBe('Refreshed every day. Once the data reaches 31 Dec 2026: 1 Oct – 31 Dec 2026.');
+    expect(hints.fixed).toBe('Stays 1 Aug – 30 Nov 2026.');
+    expect(periodHints({ start: null, end: null, next: null }).rolling).toBe('Refreshed every day.');
+  });
+});
+
 describe('the Edit mode', () => {
   const chart = { query: 'Sales', type: 'line', x: 'month', y: ['sales'], title: 'Sales', caption: '', colors: null };
   const view = {
     title: 'Branches',
     cards: [
-      { id: 'n', size: 'number', chart: null, metric: { name: 'q1_total', value: 5, description: null }, brief: '' },
-      { id: 'c', size: 'wide', chart, metric: null, brief: '' },
+      { id: 'n', size: 'number', chart: null, metric: { name: 'q1_total', value: 5, description: null }, brief: '', period: { mode: 'fixed' } },
+      { id: 'c', size: 'wide', chart, metric: null, brief: '', period: { mode: 'rolling' } },
     ],
   };
 
@@ -50,6 +68,13 @@ describe('the Edit mode', () => {
     expect(draftChanges(view, draft)).toBeNull();
     const there = changeCard(draft, 'c', { chart: { ...chart, type: 'bar' } });
     expect(draftChanges(view, changeCard(there, 'c', { chart: { ...chart } }))).toBeNull(); // changed and changed back
+  });
+
+  it('sends another choice for the period, and nothing when it is the same', () => {
+    const draft = changeCard(newDraft(view), 'c', { period: 'fixed' });
+    expect(draftCard(view.cards[1], draft).period.mode).toBe('fixed');
+    expect(draftChanges(view, draft)).toEqual({ cards: [{ id: 'c', period: 'fixed' }] });
+    expect(draftChanges(view, changeCard(draft, 'c', { period: 'rolling' }))).toBeNull();
   });
 
   it('shows a change at once and sends only that', () => {

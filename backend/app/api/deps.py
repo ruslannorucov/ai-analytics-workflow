@@ -12,7 +12,7 @@ from fastapi import Depends, Header, HTTPException, Request, status
 
 from app.chat import AnalystChat
 from app.config import Settings
-from app.dashboards import DashboardChat, DashboardService
+from app.dashboards import DashboardChat, DashboardRefresher, DashboardService
 from app.datasets import DatasetCatalog
 from app.history import RunRepository
 from app.workflow.executor import RunExecutor
@@ -66,12 +66,18 @@ def get_dashboard_chat(
 DashboardChatDep = Annotated[DashboardChat, Depends(get_dashboard_chat)]
 
 
+def get_dashboard_refresher(settings: SettingsDep, runs: RunRepositoryDep, datasets: DatasetsDep) -> DashboardRefresher:
+    return DashboardRefresher(settings, runs, datasets)
+
+
+DashboardRefresherDep = Annotated[DashboardRefresher, Depends(get_dashboard_refresher)]
+
+
 ACCESS_CODE_HEADER = "X-Access-Code"
+AccessCode = Annotated[str | None, Header(include_in_schema=False)]
 
 
-def require_access_code(
-    settings: SettingsDep, x_access_code: Annotated[str | None, Header(include_in_schema=False)] = None
-) -> None:
+def require_access_code(settings: SettingsDep, x_access_code: AccessCode = None) -> None:
     """Guard for the actions that spend LLM tokens, when DEMO_ACCESS_CODE is set.
 
     Compared in constant time (hmac.compare_digest), so the answer time does not

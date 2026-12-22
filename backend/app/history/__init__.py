@@ -14,6 +14,7 @@ from .models import (
     Run,
     RunEvent,
     RunOfAnalysis,
+    RunOrigin,
     RunStep,
     Upload,
 )
@@ -51,6 +52,7 @@ __all__ = [
     "RunHistoryUnavailableError",
     "RunNotFoundError",
     "RunOfAnalysis",
+    "RunOrigin",
     "RunRepository",
     "RunStep",
     "Upload",

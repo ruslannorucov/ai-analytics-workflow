@@ -25,6 +25,7 @@ from .model import (
     QualityCheckSpec,
     Relationship,
     VerifiedQuery,
+    coverage_end,
     describe_coverage,
 )
 
@@ -40,6 +41,7 @@ __all__ = [
     "Relationship",
     "UnknownDatasetError",
     "VerifiedQuery",
+    "coverage_end",
     "describe_coverage",
     "load_template",
     "load_templates",

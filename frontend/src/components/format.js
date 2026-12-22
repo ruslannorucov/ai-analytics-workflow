@@ -81,6 +81,14 @@ export function localTimes(text, { now = new Date(), timeZone } = {}) {
 export const formatDay = (iso) =>
   new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 
+/** "2026-12-01", a day without a time, as "1 Dec 2026" in every time zone. */
+export const formatDate = (day) =>
+  new Date(`${day}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+
+/** "22 Dec 2026, 06:20" */
+export const formatMoment = (iso) =>
+  `${formatDay(iso)}, ${new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`;
+
 /** Shown when a demo visitor changes something without the access code (HTTP 401). */
 export const NEEDS_CODE = 'Changes in this demo need the access code. Start an analysis once to enter it.';
 
