@@ -2198,6 +2198,33 @@ code {
   font-size: 16px;
   font-weight: 600;
 }
+.dash-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+}
+.dash-bar.is-editing {
+  position: sticky; /* Save stays in reach on a long dashboard */
+  top: 0;
+  z-index: 5;
+  align-items: flex-end;
+  padding: 12px 18px 14px;
+  border: 1px solid var(--pr);
+  border-radius: 16px;
+  background: var(--sf);
+}
+.dash-bar .error-text {
+  width: 100%;
+}
+.dash-name {
+  flex: 1 1 240px;
+  max-width: 480px;
+}
+.dash-name .field {
+  padding: 7px 12px;
+}
 .dash-numbers {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
@@ -2214,6 +2241,19 @@ code {
   border: 1px solid var(--bd);
   border-radius: 16px;
   background: var(--sf);
+}
+.dash-card.is-open {
+  border-color: var(--pr);
+}
+.dash-card.is-removed {
+  border-style: dashed;
+  background: transparent;
+}
+.dash-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
 }
 .dash-numbers .dash-card,
 .dash-chart {
@@ -2300,6 +2340,10 @@ code {
   color: var(--tx);
   box-shadow: 0 12px 40px rgb(0 0 0 / 20%);
 }
+.dialog.is-wide {
+  width: min(600px, calc(100vw - 32px));
+  max-height: min(720px, calc(100dvh - 32px));
+}
 .dialog::backdrop {
   background: rgb(0 0 0 / 35%);
 }
@@ -2347,4 +2391,70 @@ code {
 .pick-new {
   color: var(--pr);
   font-weight: 600;
+}
+.pick-new > .row-gap {
+  flex: 0 0 auto;
+}
+.pick.is-static {
+  cursor: default;
+}
+.pick.is-static:hover {
+  background: transparent;
+}
+.pick-icon {
+  flex: 0 0 auto;
+  color: var(--mu);
+}
+.pick-number {
+  white-space: nowrap;
+}
+.pick-hint {
+  font-weight: 400;
+}
+.pick-state {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+}
+
+/* -- "Add chart": the results of all analyses, and an analysis that is started for a dashboard -------- */
+.result-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.result-list h3 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 600;
+}
+.result-list .pick-list {
+  margin: 4px -12px 0;
+}
+.for-dashboard {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--ics);
+  font-size: 14px;
+}
+.for-dashboard .cut {
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.for-dashboard > span:first-child {
+  flex: 1 1 240px;
+}
+.hist-note {
+  width: 100%;
+  color: var(--mu);
+  font-size: 13px;
 }

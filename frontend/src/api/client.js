@@ -65,11 +65,17 @@ export const listDatasets = () => request('/datasets');
 
 /** Analyses, most recently active first, each with run_count and the status of its main result. */
 export const listAnalyses = (limit = 50) => request(`/analyses?limit=${limit}`);
-/** One analysis with all its runs (runs, oldest first). */
+/** One analysis with all its runs (runs, oldest first) and the dashboards that show a result of it. */
 export const getAnalysis = (analysisId) => request(`/analyses/${analysisId}`);
-/** Start an analysis: the server records it with its first run and starts that run (returned as run). */
-export const createAnalysis = (brief, dataset) =>
-  request('/analyses', { method: 'POST', body: JSON.stringify(dataset ? { brief, dataset } : { brief }) });
+/**
+ * Start an analysis: the server records it with its first run and starts that run (returned as run).
+ * dashboardId: the dashboard its results are meant for ("Add chart" > "New analysis").
+ */
+export const createAnalysis = (brief, dataset, dashboardId = null) =>
+  request('/analyses', {
+    method: 'POST',
+    body: JSON.stringify({ brief, ...(dataset && { dataset }), ...(dashboardId && { dashboard_id: dashboardId }) }),
+  });
 /** Give an analysis another name. */
 export const renameAnalysis = (analysisId, title) =>
   request(`/analyses/${analysisId}`, { method: 'PATCH', body: JSON.stringify({ title }) });
@@ -107,8 +113,12 @@ export const getDashboard = (id) => request(`/dashboards/${encodeURIComponent(id
 /** A new dashboard, empty or with its first card (chartCard, numberCard in state/dashboard.js). */
 export const createDashboard = (title, card = null) =>
   request('/dashboards', { method: 'POST', body: JSON.stringify({ title, card }) });
-export const renameDashboard = (id, title) =>
-  request(`/dashboards/${id}`, { method: 'PATCH', body: JSON.stringify({ title }) });
+/** A save of the Edit mode, stored as a whole: { title, cards: [{ id, chart, title, brief }], remove: [ids] }, each optional. */
+export const editDashboard = (id, changes) =>
+  request(`/dashboards/${id}`, { method: 'PATCH', body: JSON.stringify(changes) });
+/** What "Add chart" offers: { items: [a finished run with its charts and numbers], more }, of all analyses or of one. */
+export const listResults = (id, analysisId = null) =>
+  request(`/dashboards/${id}/results${analysisId ? `?analysis_id=${analysisId}` : ''}`);
 /** Remove a dashboard from the list; the analyses behind its cards stay. */
 export const deleteDashboard = (id) => request(`/dashboards/${id}`, { method: 'DELETE' });
 /** Copy a result of a finished run to a dashboard; returns { id } of the new card. */

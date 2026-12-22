@@ -49,8 +49,9 @@ from their recorded events; the two lower pictures show one run at an earlier mo
   charts, undo or reset. The values always come from the stored query results.
 
 - **Dashboards built from results.** "Add to dashboard" puts a chart or key number of a
-  finished analysis on a dashboard, next to results from other data sources. Code places
-  the cards. See [docs/dashboards.md](docs/dashboards.md).
+  finished analysis on a dashboard, next to results from other data sources. "Add chart" on
+  the dashboard finds results of all analyses or starts a new one, "Edit" changes how
+  they look. Code places the cards. See [docs/dashboards.md](docs/dashboards.md).
 
 ## Architecture
 

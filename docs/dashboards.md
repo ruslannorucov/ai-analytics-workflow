@@ -4,9 +4,9 @@ A dashboard puts results of several analyses side by side. People build it thems
 chart and number on it is the result of an analysis they ran, and one dashboard can mix
 analyses of different data sources.
 
-Built in five steps. **Step 1 (this page): create a dashboard and add results to it.** Next:
-adding from the dashboard and editing (2), the chat (3), the daily refresh with a short
-insight per chart (4), a whole dashboard from a written brief (5).
+Built in five steps. **Done: create a dashboard and add results to it (1), add from the
+dashboard and edit it (2).** Next: the chat (3), the daily refresh with a short insight per
+chart (4), a whole dashboard from a written brief (5).
 
 ```
 finished analysis: "Add to dashboard" under a chart, + beside a key number
@@ -25,9 +25,9 @@ finished analysis: "Add to dashboard" under a chart, + beside a key number
 
 | File | What it does |
 |---|---|
-| `app/dashboards/service.py` | Create, rename, delete; copies a result into a card. |
+| `app/dashboards/service.py` | Create, edit, delete; copies a result into a card; lists what can be added. |
 | `app/dashboards/layout.py` | The placement rule. A pure function. |
-| `app/dashboards/models.py` | What a card holds (`CardContent`) and what the page gets (`DashboardView`). |
+| `app/dashboards/models.py` | What a card holds (`CardContent`), what a person changed on it (`CardEdit`) and what the page gets (`DashboardView`). |
 | `app/api/dashboards.py` | The endpoints ([api.md](api.md#endpoints)). |
 | `app/dashboards/chat.py`, `agent.py` | The chat of a dashboard, kept for step 3. No page uses it yet. |
 
@@ -42,6 +42,42 @@ A card keeps the chart (or number), the SQL that ran and the rows it draws. So
 The browser only says **which** result to add. The numbers always come from the stored
 results of the run, and a chart that these rows cannot draw is refused. Only a finished run
 can be added, the same result only once per dashboard, and at most 24 cards.
+
+## "Add chart"
+
+Opened on the dashboard, it offers two ways:
+
+- **A result that exists.** `GET /dashboards/{id}/results` lists the charts and key numbers of
+  finished runs, of every data source, as their reports show them (with people's chart
+  edits). The list is read without the query rows and holds the newest 200 runs; the page
+  says when there are older ones. Search runs in the browser. A result that is already on the
+  dashboard says so.
+- **A new analysis.** The normal page with its plan and SQL approval. The analysis remembers
+  its dashboard (`app.analyses.for_dashboard_id`), and its finished report shows
+  "Add to <dashboard>", which opens the same list with only its own results. Nothing is
+  added without a click: which results belong on the dashboard is the person's choice.
+
+## Edit
+
+"Edit" changes the dashboard's name, a chart's title, explanation, type, colours and columns,
+a number's title, and takes cards off. The page works on a draft; "Save" sends it as one
+`PATCH /dashboards/{id}`, which is stored as a whole or not at all.
+
+An edit is kept **beside** the copy, in `app.dashboard_cards.edit` (`CardEdit`), and laid over it
+when the page is read:
+
+```
+content   the result as it was added          never changes (app_writer may not update it)
+edit      {chart, title, brief}, or NULL      what a person set
+```
+
+So an edited card is still known as the same result (it cannot be added twice), and step 4 can
+refresh the numbers without losing the edit. An edited chart goes through the same check as a
+chart edit in a report: it must be drawable from the rows of its card. The analysis and its
+report never change.
+
+`brief` says what the insight of the card should look at. It is only stored for now: step 4
+writes the insights.
 
 ## The data source belongs to the card
 
@@ -64,6 +100,9 @@ Within a group the order of adding stays. On a narrow page the charts stand in o
 A deleted dashboard is hidden (`hidden_at`), like an analysis. A removed card is deleted: it
 is only a copy, and the analysis still has the result.
 
+Before an analysis is deleted, the sidebar says which dashboards show its results
+(`dashboards` in `GET /analyses/{id}`). The cards stay.
+
 ## What was there before
 
 Until December 2026 the app had one fixed daily dashboard for the restaurant demo, defined in
@@ -80,6 +119,8 @@ the analysis chat.
 
 ## Tests
 
-- `tests/test_dashboards.py`: placement, copying, mixed data sources, refusals, the endpoints.
+- `tests/test_dashboards.py`: placement, copying, mixed data sources, edits (all or nothing), what
+  can be added, refusals, the endpoints.
 - `tests/test_dashboard_chat.py`: the chat with a fake LLM.
-- `frontend/src/state/dashboard.test.js`: what the browser sends, groups and long lists.
+- `frontend/src/state/dashboard.test.js`: what the browser sends, groups, long lists, the draft
+  of the Edit mode, the search of "Add chart".

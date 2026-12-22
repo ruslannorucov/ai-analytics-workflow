@@ -39,7 +39,9 @@ from .models import (
     CapabilityGapRecord,
     Dashboard,
     DashboardCard,
+    DashboardRef,
     FinalReport,
+    FinishedRun,
     ReportEdit,
     Run,
     RunEvent,
@@ -55,14 +57,14 @@ _RUN_COLUMNS = """id, analysis_id, seq, trigger, question, model, dataset, statu
     prompt_tokens, completion_tokens, total_tokens, cost_estimate_usd, final_result, error"""
 _STEP_COLUMNS = """id, run_id, node_id, attempt, status, started_at, finished_at, duration_ms,
     prompt_tokens, completion_tokens, input, output, error"""
-_ANALYSIS_COLUMNS = "id, title, brief, dataset, kind, created_at, dashboard, dashboard_day"
+_ANALYSIS_COLUMNS = "id, title, brief, dataset, kind, created_at, dashboard, dashboard_day, for_dashboard_id"
 _UPLOAD_COLUMNS = "id, name, filename, size_bytes, profile, data_bytes, created_at"
 _EDIT_COLUMNS = "run_id, version, charts, source, created_at"
 _FINAL_COLUMNS = "analysis_id, version, run_ids, content, source, model, created_at"
 _DASHBOARD_COLUMNS = """d.id, d.title, d.created_at, d.updated_at,
     (SELECT count(*) FROM app.dashboard_cards c WHERE c.dashboard_id = d.id) AS card_count"""
-_CARD_COLUMNS = """c.id, c.dashboard_id, c.analysis_id, c.run_id, c.dataset, c.kind, c.content, c.data_at, c.position,
-    c.created_at, CASE WHEN a.hidden_at IS NULL THEN a.title END AS analysis_title"""
+_CARD_COLUMNS = """c.id, c.dashboard_id, c.analysis_id, c.run_id, c.dataset, c.kind, c.content, c.edit, c.data_at,
+    c.position, c.created_at, CASE WHEN a.hidden_at IS NULL THEN a.title END AS analysis_title"""
 _MESSAGE_COLUMNS = "id, analysis_id, seq, role, kind, content, run_id, details, model, total_tokens, created_at"
 TITLE_LENGTH = 120
 _EVENT_COLUMNS = "id, run_id, seq, event_type, node_id, payload, created_at"
@@ -128,17 +130,19 @@ class RunRepository:
     # -- analyses ------------------------------------------------------------------
 
     def create_analysis(self, brief: str, model: str, dataset: str = "ecommerce", *, title: str | None = None,
-                        dashboard: str | None = None, dashboard_day: dt.date | None = None) -> tuple[Analysis, Run]:
+                        dashboard: str | None = None, dashboard_day: dt.date | None = None,
+                        for_dashboard_id: UUID | None = None) -> tuple[Analysis, Run]:
         """Record an analysis and its first run (seq 1, the brief as its question), in one transaction.
 
         dashboard, dashboard_day: the dashboard whose chat started it.
+        for_dashboard_id: the dashboard its results are meant for.
         """
         with self._transaction() as conn:
             analysis = Analysis.model_validate(conn.execute(
-                text(f"INSERT INTO app.analyses (title, brief, dataset, dashboard, dashboard_day) "
-                     f"VALUES (:title, :brief, :dataset, :dashboard, :day) RETURNING {_ANALYSIS_COLUMNS}"),
+                text(f"INSERT INTO app.analyses (title, brief, dataset, dashboard, dashboard_day, for_dashboard_id) "
+                     f"VALUES (:title, :brief, :dataset, :dashboard, :day, :for_dashboard) RETURNING {_ANALYSIS_COLUMNS}"),
                 {"title": analysis_title(title or brief), "brief": brief, "dataset": dataset,
-                 "dashboard": dashboard, "day": dashboard_day},
+                 "dashboard": dashboard, "day": dashboard_day, "for_dashboard": for_dashboard_id},
             ).one())
             run = self._insert_run(conn, analysis.id, 1, "initial", brief, model, dataset)
         logger.info("Analysis %s created with run %s (model %s, dataset %s)", analysis.id, run.id, model, dataset)
@@ -185,6 +189,7 @@ class RunRepository:
             rows = conn.execute(
                 text(
                     f"""SELECT a.id, a.title, a.brief, a.dataset, a.kind, a.created_at, a.dashboard, a.dashboard_day,
+                              a.for_dashboard_id,
                               shown.status, shown.not_possible, last.created_at AS updated_at, last.run_count,
                               CASE WHEN shown.status NOT IN ('completed', 'needs_review')
                                      OR last.status IN ('completed', 'needs_review') THEN NULL
@@ -480,6 +485,71 @@ class RunRepository:
             ).one_or_none()
             if removed is None:
                 raise DashboardNotFoundError(f"Card {card_id} is not on this dashboard.")
+
+    def edit_dashboard_card(self, dashboard_id: UUID, card_id: UUID, edit: dict[str, Any] | None) -> None:
+        """Store what a person changed on a card (None: as it was added). Its result stays."""
+        with self._transaction() as conn:
+            _change_dashboard(conn, dashboard_id)
+            found = conn.execute(
+                text("UPDATE app.dashboard_cards SET edit = CAST(:edit AS jsonb) "
+                     "WHERE id = :card AND dashboard_id = :dashboard RETURNING id"),
+                {"edit": _json(edit), "card": card_id, "dashboard": dashboard_id},
+            ).one_or_none()
+            if found is None:
+                raise DashboardNotFoundError(f"Card {card_id} is not on this dashboard.")
+
+    def dashboards_with(self, analysis_id: UUID) -> list[DashboardRef]:
+        """The dashboards that show a result of this analysis, by name."""
+        with self._transaction() as conn:
+            rows = conn.execute(
+                text("SELECT d.id, d.title FROM app.dashboards d WHERE d.hidden_at IS NULL AND EXISTS "
+                     "(SELECT 1 FROM app.dashboard_cards c WHERE c.dashboard_id = d.id AND c.analysis_id = :id) "
+                     "ORDER BY d.title, d.id"),
+                {"id": analysis_id},
+            ).all()
+        return [DashboardRef.model_validate(row) for row in rows]
+
+    def list_finished_runs(self, limit: int, analysis_id: UUID | None = None) -> list[FinishedRun]:
+        """The runs with a result, of all analyses or of one, the last finished first.
+
+        To list their charts and numbers without loading every row: the query rows are left
+        out, except for runs that recorded no chart: our code may suggest one from the rows.
+        """
+        with self._transaction() as conn:
+            runs = conn.execute(
+                text(f"""SELECT {_RUN_COLUMNS}, (SELECT title FROM app.analyses a WHERE a.id = analysis_id) AS title
+                    FROM app.runs WHERE status IN ('completed', 'needs_review') AND hidden_at IS NULL
+                      AND analysis_id IN (SELECT id FROM app.analyses WHERE kind = 'analysis' AND hidden_at IS NULL)
+                      AND (CAST(:analysis AS uuid) IS NULL OR analysis_id = :analysis)
+                    ORDER BY finished_at DESC, id LIMIT :limit"""),
+                {"analysis": analysis_id, "limit": limit},
+            ).all()
+            ids = {"ids": [run.id for run in runs]}
+            steps = conn.execute(
+                text("""SELECT id, run_id, node_id, attempt, status, started_at, finished_at, duration_ms,
+                        prompt_tokens, completion_tokens, NULL AS input, error,
+                        CASE WHEN node_id = 'sql_analysis' AND jsonb_typeof(output #> '{payload,queries}') = 'array'
+                              AND EXISTS (SELECT 1 FROM app.run_steps i WHERE i.run_id = s.run_id
+                                          AND i.node_id = 'insight' AND i.output -> 'charts' <> '[]')
+                             THEN jsonb_set(output, '{payload,queries}', (
+                                 SELECT COALESCE(jsonb_agg(q || '{"sample_rows": [], "chart_rows": []}' ORDER BY n), '[]')
+                                 FROM jsonb_array_elements(output #> '{payload,queries}') WITH ORDINALITY AS e (q, n)))
+                             ELSE output END AS output
+                    FROM app.run_steps s
+                    WHERE run_id = ANY(:ids) AND node_id IN ('sql_analysis', 'insight') ORDER BY id"""),
+                ids,
+            ).all()
+            edits = conn.execute(
+                text(f"SELECT DISTINCT ON (run_id) {_EDIT_COLUMNS} FROM app.report_edits "
+                     "WHERE run_id = ANY(:ids) ORDER BY run_id, version DESC"),
+                ids,
+            ).all()
+        steps_of: dict[UUID, list[RunStep]] = {}
+        for row in steps:
+            steps_of.setdefault(row.run_id, []).append(RunStep.model_validate(row))
+        edit_of = {row.run_id: ReportEdit.model_validate(row) for row in edits}
+        return [FinishedRun(run=Run.model_validate(row), analysis_title=row.title, steps=steps_of.get(row.id, []),
+                            edit=edit_of.get(row.id)) for row in runs]
 
     # -- report edits ---------------------------------------------------------------
 
