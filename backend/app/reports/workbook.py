@@ -26,12 +26,14 @@ import re
 from openpyxl import Workbook
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.chart import BarChart, LineChart, Reference
+from openpyxl.chart.marker import DataPoint
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.table import Table, TableStyleInfo
 
 from app.models.agent_outputs import JsonScalar, QueryOutput
 
+from .charts import chart_colors
 from .content import FinalReportContent, ReportContent
 from .text import (
     evidence_text,
@@ -44,7 +46,6 @@ from .text import (
 
 GREEN = "0F7A50"
 MUTED = "56615B"
-SERIES = ["0F7A50", "F47230", "257DE0"]
 SURFACE = PatternFill("solid", fgColor="F2F5F3")
 TITLE = Font(bold=True, size=16)
 HEAD = Font(bold=True, size=12)
@@ -279,12 +280,13 @@ def _chart(ws, spec, query: QueryOutput, header: int, last: int):
             chart.y_axis.scaling.orientation = "minMax"
             chart.x_axis.scaling.orientation = "maxMin"  # the first row on top
     last = last if spec.type == "line" else min(last, header + 15)  # as the report: at most 15 bars
+    series_hex, bar_hex = chart_colors(spec, query)
     for i, column in enumerate(spec.y):
         index = columns.index(column) + 1
         data = Reference(ws, min_col=index, min_row=header, max_row=last)
         chart.add_data(data, titles_from_data=True)
         series = chart.series[-1]
-        color = SERIES[i % len(SERIES)]
+        color = series_hex[i].lstrip("#").upper()
         if spec.type == "line":
             series.graphicalProperties.line.solidFill = color
             series.graphicalProperties.line.width = 28575  # 2.25 pt
@@ -292,6 +294,11 @@ def _chart(ws, spec, query: QueryOutput, header: int, last: int):
         else:
             series.graphicalProperties.solidFill = color
             series.graphicalProperties.line.solidFill = color
+            for index, hex_color in enumerate(bar_hex or []):  # one colour per bar
+                point = DataPoint(idx=index)
+                point.graphicalProperties.solidFill = hex_color.lstrip("#").upper()
+                point.graphicalProperties.line.solidFill = hex_color.lstrip("#").upper()
+                series.dPt.append(point)
     categories = Reference(ws, min_col=columns.index(spec.x) + 1, min_row=header + 1, max_row=last)
     chart.set_categories(categories)
     chart.legend = chart.legend if len(spec.y) > 1 else None

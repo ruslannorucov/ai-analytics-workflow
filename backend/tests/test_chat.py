@@ -10,6 +10,7 @@ from app.chat.context import context_text, load_calculations
 from app.history import RunNotFoundError
 from app.llm import LlmError
 from app.models.agent_outputs import (
+    ChartColors,
     ChartSpec,
     InsightOutput,
     InsightReport,
@@ -318,3 +319,17 @@ def test_the_combine_button_adds_a_version(chat, repository):
     assert failed.kind == "error" and "Daily token limit" in failed.content
     _, again = c.service.combine(analysis.id)
     assert again.details["version"] == 2 and repository.latest_final_report(analysis.id).source == "button"
+
+
+def test_colours_asked_in_the_chat_are_checked_and_saved(chat, repository):
+    analysis, run = finished_analysis(repository)
+    gradient = LINE.model_copy(update={"type": "bar", "colors": ChartColors(mode="by_value", hues=["blue"])})
+    on_a_line = LINE.model_copy(update={"colors": ChartColors(mode="by_value")})
+    c = chat(ChatDecision(action="edit_charts", reply="Shaded from high to low.", calculation=1, charts=[gradient]),
+             ChatDecision(action="edit_charts", reply="Done.", calculation=1, charts=[on_a_line]))
+    _, answer = c.reply(analysis.id, "satışları çoxdan aza doğru rənglə")
+    assert answer.details["version"] == 1
+    assert repository.latest_report_edit(run.id).charts[0]["colors"]["mode"] == "by_value"
+    _, refused = c.reply(analysis.id, "rəngi xəttdə dəyiş")
+    assert "need a bar chart with one value column" in refused.content and "version" not in refused.details
+    assert "colours" in c.llm.calls_for("ChatDecision")[0]["system"].lower()

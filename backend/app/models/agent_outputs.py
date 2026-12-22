@@ -312,6 +312,32 @@ class Hypothesis(_Model):
     confidence: Confidence
 
 
+ChartHue = Literal["green", "blue", "orange", "purple", "red", "teal", "gray"]
+
+
+class ChartColors(_Model):
+    """How a chart is coloured (app/agents/chart_colors.py). Every colour comes from checked ramps.
+
+    series      one colour per value column (hues, in the order of y); no hues: the default palette
+    by_value    each bar shaded by its value on one hue (a gradient: darker = higher, or lower)
+    highlight   the named categories, or the top or bottom n bars, in the hue; the rest gray
+    diverging   positive values in the first hue, negative in the second, zero gray
+    """
+
+    mode: Literal["series", "by_value", "highlight", "diverging"] = Field(description=(
+        "series: one colour per value column; by_value: shade bars light to dark by value; highlight: colour "
+        "some bars and make the rest gray; diverging: one colour for positive and one for negative values."))
+    hues: list[ChartHue] = Field(default_factory=list, max_length=3, description=(
+        "series: a hue per value column, in order (empty: the default palette); by_value and highlight: one hue; "
+        "diverging: [positive, negative] (default blue and red)."))
+    order: Literal["high_dark", "low_dark"] = Field(
+        default="high_dark", description="by_value: which end is darkest, the highest or the lowest values.")
+    highlight: list[str] = Field(default_factory=list, max_length=20, description=(
+        "highlight: the x values (categories or dates) to colour, copied exactly as in the data."))
+    top: int | None = Field(default=None, ge=1, le=10, description="highlight: colour the n highest values.")
+    bottom: int | None = Field(default=None, ge=1, le=10, description="highlight: colour the n lowest values.")
+
+
 class ChartSpec(_Model):
     """One chart of a query result: the Insight Agent chooses it, our code checks and draws it."""
 
@@ -328,6 +354,8 @@ class ChartSpec(_Model):
     caption: str = Field(default="", max_length=240, description=(
         "One sentence on what the reader should see in the chart, in the language of the question. "
         "No number that is not on the chart."))
+    colors: ChartColors | None = Field(default=None, description=(
+        "How to colour the chart; leave empty for the default colours."))
 
 
 class InsightReport(_Model):

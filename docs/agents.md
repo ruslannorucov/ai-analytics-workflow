@@ -237,6 +237,28 @@ message -> recorded (question)
   (`app.report_edits`, `source: chat`), so Undo and Reset work the same way. A list
   the code refuses is explained in the chat and nothing is saved. Unclear which chart
   or what change: the agent asks.
+- **Colours are asked for in words too (M1 PR 7f).** "Shade the bars from most to
+  least sales", "highlight March in red", "show the top 3", "growth in green, decline
+  in red", "make it blue": the agent sets `ChartSpec.colors` (`ChartColors`), a
+  colour rule, never a list of colour codes:
+
+  | mode        | what it does                                   | example ask                    |
+  |-------------|------------------------------------------------|--------------------------------|
+  | `series`    | one hue per value column (`hues`)              | "make it purple"               |
+  | `by_value`  | one hue, light to dark by value (`order`)      | "darker where sales are high"  |
+  | `highlight` | named categories, `top` n or `bottom` n in a hue, the rest grey | "highlight March"  |
+  | `diverging` | positive and negative values in two hues, zero grey | "losses in red"           |
+
+  Hues are seven names (green, blue, orange, purple, red, teal, gray); the agent
+  takes the nearest one for other colour words. Shading, highlights and
+  positive/negative colours need a bar chart with one value column, so for a line
+  the agent switches to bars and says so. Code (`app/agents/chart_colors.py`) checks
+  the rule (a highlighted month must be on the chart) and turns it into colours:
+  each hue is a ramp of seven steps from light to dark, generated in OKLab, every
+  step readable on the light and the dark chart surface (2:1, the middle step 4:1),
+  so the screen (`frontend/src/state/chartColors.js`, the same ramps and rules), the
+  PDF, PowerPoint and Excel show the same colours. Colour is never the only cue: the
+  axis labels and the "Show data" table carry every value.
 - **Masked data is a normal answer.** For an uploaded file, the agent reads which
   columns were masked (the file's data notes). A question that needs the real values
   (a person by name, a list of e-mails) gets a plain answer that the column is masked

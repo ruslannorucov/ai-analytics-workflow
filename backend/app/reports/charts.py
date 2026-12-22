@@ -19,9 +19,11 @@ from reportlab.graphics.shapes import Drawing, String
 from reportlab.graphics.widgets.markers import makeMarker
 from reportlab.lib import colors
 
+from app.agents.chart_colors import point_colors, series_colors
 from app.models.agent_outputs import ChartSpec, JsonScalar, QueryOutput
 
-SERIES = [colors.HexColor("#0f7a50"), colors.HexColor("#f47230"), colors.HexColor("#257de0")]
+PALETTE = ["#0f7a50", "#f47230", "#257de0"]  # the default series colours, as in the interface
+SERIES = [colors.HexColor(c) for c in PALETTE]
 AXIS = colors.HexColor("#56615b")
 GRID = colors.HexColor("#e1e6e3")
 FONT = "Sans"
@@ -45,6 +47,8 @@ def draw_chart(spec: ChartSpec, query: QueryOutput, width: float) -> Drawing:
     labels = _labels([row.get(spec.x) for row in rows])
     series = [[_number(row.get(column)) for row in rows] for column in spec.y]
     legend_height = 16 if len(spec.y) > 1 else 0
+    palette = [colors.HexColor(c) for c in series_colors(spec, PALETTE)]
+    bar_colors = point_colors(spec, rows)  # one colour per bar (by value, highlight, diverging)
 
     if spec.type == "hbar":
         height = max(HEIGHT, HBAR_ROW * len(rows) + 40) + legend_height
@@ -80,9 +84,9 @@ def draw_chart(spec: ChartSpec, query: QueryOutput, width: float) -> Drawing:
             chart.joinedLines = 1
             for i in range(len(series)):
                 chart.lines[i].strokeWidth = 2
-                chart.lines[i].strokeColor = SERIES[i]
+                chart.lines[i].strokeColor = palette[i]
                 if len(rows) <= MARKER_ROWS:  # few points: dots show where the values are
-                    chart.lines[i].symbol = makeMarker("FilledCircle", size=4.5, fillColor=SERIES[i],
+                    chart.lines[i].symbol = makeMarker("FilledCircle", size=4.5, fillColor=palette[i],
                                                        strokeColor=colors.white, strokeWidth=0.8)
         else:
             chart.data = [[v if v is not None else 0 for v in s] for s in series]
@@ -90,8 +94,11 @@ def draw_chart(spec: ChartSpec, query: QueryOutput, width: float) -> Drawing:
 
     if spec.type != "line":
         for i in range(len(series)):
-            chart.bars[i].fillColor = SERIES[i]
+            chart.bars[i].fillColor = palette[i]
             chart.bars[i].strokeColor = None
+        for i, color in enumerate(bar_colors or []):
+            index = len(rows) - 1 - i if spec.type == "hbar" else i  # hbar draws the first row on top
+            chart.bars[(0, index)].fillColor = colors.HexColor(color)
 
     values = [v for s in series for v in s if v is not None]
     low, high = min(values, default=0), max(values, default=1)
@@ -118,7 +125,7 @@ def draw_chart(spec: ChartSpec, query: QueryOutput, width: float) -> Drawing:
         legend.fontName, legend.fontSize, legend.fillColor = FONT, 7.5, AXIS
         legend.boxAnchor = "sw"
         legend.dx = legend.dy = 7
-        legend.colorNamePairs = [(SERIES[i], _humanize(column)) for i, column in enumerate(spec.y)]
+        legend.colorNamePairs = [(palette[i], _humanize(column)) for i, column in enumerate(spec.y)]
         drawing.add(legend)
     if not values:
         drawing.add(String(width / 2, height / 2, "No values to draw", fontName=FONT, fontSize=8,
@@ -137,6 +144,12 @@ def chart_series(spec: ChartSpec, query: QueryOutput) -> tuple[list[str], list[t
     rows, _ = chart_rows(spec, query)
     labels = _labels([row.get(spec.x) for row in rows])
     return labels, [(_humanize(c), [_number(row.get(c)) for row in rows]) for c in spec.y]
+
+
+def chart_colors(spec: ChartSpec, query: QueryOutput) -> tuple[list[str], list[str] | None]:
+    """(a hex colour per series, a hex colour per bar or None): the same colours in every export."""
+    rows, _ = chart_rows(spec, query)
+    return series_colors(spec, PALETTE), point_colors(spec, rows)
 
 
 # -- helpers ----------------------------------------------------------------------------------

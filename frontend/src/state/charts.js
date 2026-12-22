@@ -47,6 +47,7 @@ export function chartSeries(chart, query) {
   return {
     labels: axisLabels(rows.map((row) => row[chart.x])),
     series: chart.y.map((column) => ({ column, values: rows.map((row) => (isNumber(row[column]) ? row[column] : null)) })),
+    rows,
     shown: rows.length,
     total: Math.max(query?.row_count ?? 0, all.length),
   };
@@ -92,7 +93,7 @@ export function newChart(query) {
 
 /** Whether a chart differs from every chart the agents made (shown as "Edited"). */
 export function isEdited(chart, original) {
-  const key = (c) => JSON.stringify([c.query, c.type, c.x, c.y, c.title, c.caption ?? '']);
+  const key = (c) => JSON.stringify([c.query, c.type, c.x, c.y, c.title, c.caption ?? '', c.colors ?? null]);
   return !original.some((o) => key(o) === key(chart));
 }
 

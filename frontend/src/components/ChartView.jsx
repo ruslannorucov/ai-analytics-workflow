@@ -4,6 +4,7 @@ import {
 } from 'chart.js';
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 
+import { pointColors, seriesColors } from '../state/chartColors';
 import { chartSeries, humanizeColumn, shortNumber } from '../state/charts';
 
 Chart.register(
@@ -47,8 +48,9 @@ const background = {
 };
 
 function config(chart, query, theme) {
-  const { labels, series } = chartSeries(chart, query);
-  const colors = SERIES[theme];
+  const { labels, series, rows } = chartSeries(chart, query);
+  const colors = seriesColors(chart, SERIES[theme]); // the chart's own colours, else the theme's palette
+  const bars = pointColors(chart, rows); // one colour per bar: by value, highlight, positive/negative
   const text = cssVar('--mu') || '#56615b';
   const grid = cssVar('--bd') || '#e1e6e3';
   const horizontal = chart.type === 'hbar';
@@ -70,7 +72,7 @@ function config(chart, query, theme) {
       : {
         label: humanizeColumn(s.column),
         data: s.values,
-        backgroundColor: colors[i],
+        backgroundColor: bars ?? colors[i],
         borderRadius: 4,
         borderSkipped: 'start', // round only the data end, anchored to the baseline
         maxBarThickness: 36,
