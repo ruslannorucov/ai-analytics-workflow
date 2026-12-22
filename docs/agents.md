@@ -130,6 +130,7 @@ That is why the LLM call (`write_sql`, `make_plan`) and the pause (`review_sql`,
 | `awaiting_approval` | Paused for the plan review or before SQL runs |
 | `rejected` | The reviewer rejected the plan or the SQL without feedback |
 | `failed` | An agent failed (LLM error, budget, no valid SQL, unanswerable question) |
+| `cancelled` | A person stopped it, see [live-events.md](live-events.md#stopping-a-run) |
 
 ## Data Quality Agent
 
@@ -272,6 +273,9 @@ message -> recorded (question)
 - **Budget.** Chat answers record their tokens in `app.analysis_messages`; the
   daily token limit counts them. An LLM error is recorded as an `error` message
   the user can read.
+- **Trying again.** `retry_message()` answers the question behind the newest `error`
+  again, `retry_run()` repeats a calculation that failed, was stopped or was rejected
+  as a new run (`details.retry_of`). Nothing is rewritten: errors and old runs stay.
 - **Invitation.** The Insight Agent also writes `chat_invitation`, one short
   sentence in the language of the analysis that invites the user to ask (the
   interface shows it next to the chat button).
@@ -373,7 +377,7 @@ sheet. Queries have the same row limit and timeout as database queries.
 ## Events (stored in `app.run_events`)
 
 `run_started`, `node_started`, `log`, `node_completed` / `node_failed`, `node_skipped`,
-`data_passed`, `awaiting_approval`, `approval_received`, `run_completed`. Every LLM call is a `log`
+`data_passed`, `awaiting_approval`, `approval_received`, `cancel_requested`, `run_completed`. Every LLM call is a `log`
 event with its model, tokens and duration. Phase 5 streams these events over SSE
 ([live-events.md](live-events.md)); the UI changes node states only from them.
 
@@ -400,8 +404,12 @@ event with its model, tokens and duration. Phase 5 streams these events over SSE
   ("gemini-flash-lite-latest is overloaded (503); switched to gemini-flash-latest
   for the rest of this run"). Other errors do not fall back. This is the fallback
   pattern of LLM gateways such as LiteLLM and OpenRouter.
-- Provider errors become short messages (quota 429, overload 503); the details stay
-  in the server log.
+- Provider errors become short messages; the details stay in the server log. A 429
+  says which limit it was (`app/llm/limits.py` reads Google's quota id): too many
+  requests in one minute (with the seconds to wait), or the daily quota is used up
+  (with the reset time: midnight Pacific time, 12:00 in Baku in winter, 11:00 in
+  summer). A 429 without details stays general. When every model is busy, the message
+  names the one that is free again first.
 
 ## Checkpointer
 

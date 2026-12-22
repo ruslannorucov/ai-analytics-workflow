@@ -1,14 +1,17 @@
 """LLM layer: budget guard, structured calls, prices and the provider factory (no network)."""
 
+import datetime as dt
 from decimal import Decimal
 
 import pytest
 from langchain_core.messages import AIMessage
 from pydantic import BaseModel, ValidationError
 
+from app.cancellation import CancelToken, RunCancelledError
 from app.config import load_settings
 from app.llm import (
     BudgetExceededError,
+    CancellableLlm,
     LlmCall,
     LlmCallError,
     LlmClient,
@@ -19,6 +22,7 @@ from app.llm import (
     create_chat_model,
 )
 from app.llm.errors import LlmConfigError
+from app.llm.limits import LimitKind, next_daily_reset, provider_limit
 from app.llm.pricing import DEFAULT_PRICES, ModelPrice, price_table
 
 
@@ -234,3 +238,101 @@ def test_fallback_tokens_are_priced_at_the_fallback_model():
     recorder.llm_call(LlmCall("insight", "flash", "Answer", TokenUsage(1_000_000, 1_000_000), 10, True))
     # flash costs 1.50 + 9.00 for its tokens; the run's price (lite) counts 0.25 + 1.50 of it already
     assert recorder._fallback_cost_difference() == Decimal("8.75")
+
+
+# -- which limit was reached (429) ----------------------------------------------------
+
+NOON = dt.datetime(2026, 12, 22, 12, 0, tzinfo=dt.UTC)
+
+
+def _quota_error(*quota_ids, delay=None, model="gemini-flash-lite-latest"):
+    """A 429 as google-genai raises it: the status, then the JSON body as a Python dict."""
+    details = [{"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": [
+        {"quotaMetric": "generativelanguage.googleapis.com/generate_content_free_tier_requests",
+         "quotaId": quota_id, "quotaDimensions": {"location": "global", "model": model}, "quotaValue": "20"}
+        for quota_id in quota_ids]}]
+    if delay:
+        details.append({"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": delay})
+    body = {"error": {"code": 429, "message": "You exceeded your current quota.", "status": "RESOURCE_EXHAUSTED",
+                      "details": details}}
+    return RuntimeError(f"Error calling model '{model}' (RESOURCE_EXHAUSTED): 429 RESOURCE_EXHAUSTED. {body}")
+
+
+PER_DAY = "GenerateRequestsPerDayPerProjectPerModel-FreeTier"
+PER_MINUTE = "GenerateRequestsPerMinutePerProjectPerModel-FreeTier"
+
+
+def test_the_limit_per_minute_says_how_long_to_wait():
+    limit = provider_limit(_quota_error(PER_MINUTE, delay="36.7s"), now=NOON)
+    assert limit.kind is LimitKind.PER_MINUTE
+    assert limit.message("lite", now=NOON) == "lite: too many requests in one minute (429). Try again in 37 seconds."
+    assert "in 60 seconds" in provider_limit(_quota_error(PER_MINUTE), now=NOON).message("lite", now=NOON)
+
+
+def test_the_daily_quota_says_when_it_resets():
+    # Google may send a retryDelay of a second here; it does not help, so it is ignored.
+    limit = provider_limit(_quota_error(PER_MINUTE, PER_DAY, delay="1s"), now=NOON)
+    assert limit.kind is LimitKind.PER_DAY
+    assert limit.message("lite") == "lite: the daily free quota is used up (429). It resets at 2026-12-23 08:00 UTC."
+    paid = provider_limit(_quota_error("GenerateRequestsPerDayPerProjectPerModel"), now=NOON)
+    assert "the daily quota is used up" in paid.message("lite")
+
+
+def test_the_daily_reset_is_midnight_in_california():
+    assert next_daily_reset(dt.datetime(2026, 12, 22, 7, 59, tzinfo=dt.UTC)) == dt.datetime(2026, 12, 22, 8, tzinfo=dt.UTC)
+    assert next_daily_reset(dt.datetime(2026, 12, 22, 8, 0, tzinfo=dt.UTC)) == dt.datetime(2026, 12, 23, 8, tzinfo=dt.UTC)
+    assert next_daily_reset(dt.datetime(2026, 7, 1, 12, 0, tzinfo=dt.UTC)) == dt.datetime(2026, 7, 2, 7, tzinfo=dt.UTC)
+
+
+def test_a_429_without_details_does_not_guess():
+    limit = provider_limit(RuntimeError("429 RESOURCE_EXHAUSTED. {'error': {'message': 'Resource has been exhausted'}}"))
+    assert limit.kind is LimitKind.QUOTA and "Try again later" in limit.message("lite")
+    assert provider_limit(TimeoutError("deadline exceeded")) is None
+
+
+def test_when_every_model_is_out_the_first_one_free_again_is_named():
+    def ask(first, second):
+        client = LlmClient(StubChatModel([first]), _budget(), model_name="lite",
+                           fallbacks=[("flash", StubChatModel([second]))])
+        with pytest.raises(LlmCallError) as raised:
+            client.structured("insight", Answer, system="s", user="u")
+        return str(raised.value)
+
+    day, minute = _quota_error(PER_DAY), _quota_error(PER_MINUTE, delay="30s")
+    assert ask(minute, day).startswith("lite: too many requests in one minute")
+    assert ask(day, minute).startswith("flash: too many requests in one minute")
+    assert ask(day, day).startswith("flash: the daily free quota is used up")
+    assert ask(day, BUSY).startswith("flash: the provider is overloaded")
+
+
+# -- a stopped run --------------------------------------------------------------------
+
+def test_a_stopped_run_makes_no_new_call_and_counts_the_one_in_flight():
+    cancel = CancelToken()
+
+    class StopsDuringTheCall(StubChatModel):
+        def invoke(self, messages):
+            cancel.request()
+            return super().invoke(messages)
+
+    model = StopsDuringTheCall([(Answer(value=1), None)])
+    llm = CancellableLlm(LlmClient(model, _budget(), model_name="stub"), cancel)
+    with pytest.raises(RunCancelledError):
+        llm.structured("insight", Answer, system="s", user="u")
+    assert llm.usage_for("insight").total_tokens == 50  # the provider bills it, so it counts
+    with pytest.raises(RunCancelledError):
+        llm.structured("insight", Answer, system="s", user="u")
+    assert len(model.prompts) == 1
+
+
+def test_an_error_of_a_stopped_run_is_a_stop():
+    cancel = CancelToken()
+
+    class StopsThenFails(StubChatModel):
+        def invoke(self, messages):
+            cancel.request()
+            raise BUSY
+
+    llm = CancellableLlm(LlmClient(StopsThenFails([]), _budget(), model_name="stub"), cancel)
+    with pytest.raises(RunCancelledError):
+        llm.structured("insight", Answer, system="s", user="u")

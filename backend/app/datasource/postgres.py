@@ -7,6 +7,7 @@ Every query runs in its own READ ONLY transaction with a per-query
 statement_timeout and a fixed search_path. The transaction is always rolled back.
 """
 
+import functools
 import logging
 from typing import Any
 
@@ -14,6 +15,8 @@ import psycopg
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import ArgumentError, DBAPIError, SQLAlchemyError
+
+from app.cancellation import CancelToken
 
 from .base import ColumnInfo, DataSource, TableInfo
 from .errors import (
@@ -25,6 +28,8 @@ from .errors import (
 from .sql_guard import GuardedQuery
 
 logger = logging.getLogger(__name__)
+
+CANCEL_TIMEOUT_SECONDS = 5.0  # for the separate connection that carries a cancel request
 
 # Tables and views in the schema that this login may SELECT, with their COMMENTs.
 # pg_catalog is readable by every role, and has_table_privilege hides the rest.
@@ -96,7 +101,7 @@ class PostgresDataSource(DataSource):
             for name, entry in tables.items()
         ]
 
-    def _run(self, query: GuardedQuery) -> tuple[list[str], list[tuple[Any, ...]]]:
+    def _run(self, query: GuardedQuery, cancel: CancelToken) -> tuple[list[str], list[tuple[Any, ...]]]:
         try:
             with self._engine.connect() as conn:
                 transaction = conn.begin()
@@ -110,12 +115,18 @@ class PostgresDataSource(DataSource):
                     )
                     # Run on the driver cursor without parameters: psycopg then sends the
                     # text unchanged, so a "%" in LIKE '%x%' is not read as a placeholder.
-                    with conn.connection.driver_connection.cursor() as cursor:
+                    driver = conn.connection.driver_connection
+                    # A cancel request goes to the server over a second connection and stops
+                    # what this one runs, like Ctrl+C in psql.
+                    stop = functools.partial(driver.cancel_safe, timeout=CANCEL_TIMEOUT_SECONDS)
+                    with driver.cursor() as cursor, cancel.stopping(stop):
                         cursor.execute(query.sql)
                         columns = [column.name for column in cursor.description or []]
                         rows = [tuple(row) for row in cursor.fetchmany(query.row_limit)]
                 finally:
                     transaction.rollback()
+                    if cancel.requested:  # a late cancel must not hit the next user of this connection
+                        conn.invalidate()
         except DBAPIError as exc:
             raise _translate(exc.orig, exc.connection_invalidated) from None
         except psycopg.Error as exc:

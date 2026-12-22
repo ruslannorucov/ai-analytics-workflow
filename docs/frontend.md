@@ -113,7 +113,7 @@ the right and hides while the chat is open.
 | `chart_edit` | The chat changed a report's charts ("make it a bar chart"): a card "Charts changed · Version n" with the tab's name. The middle switches to that report and reads its charts again (Undo and Reset under the charts work as for a panel edit). Each message sends the open tab (`run_id`), so "this chart" means the chart on screen. A change the code refused is a plain answer that says why |
 | `final_report` | The results were combined: a card "Final report · Version n" with its headline and "Show the final report". The middle opens the final report |
 | `new_analysis` | A card with the suggested brief: "Start a new analysis" opens the new analysis screen with it filled in, "No, continue here" keeps the chat going |
-| `error` | The reason (e.g. the daily token limit), in red |
+| `error` | The reason (e.g. the daily token limit), in red. Under the newest message "Try again" asks the same question again. Reset times come from the server in UTC and are shown in the reader's time zone (`localTimes` in `format.js`) |
 
 Above the canvas, each calculation has a chip named after what it calculates
 ("1 · Main analysis", "2 · SP monthly late rate": the title the chat agent gave it,
@@ -125,6 +125,16 @@ the server answers 409 then too. The "Ask your analyst next" buttons under the
 result, and the same suggestions in an empty chat, send the question to the chat.
 On the public demo the chat asks for the access code like a new analysis does,
 then sends the question again.
+
+## Stop and run again
+
+- **Stop** sits next to the status of the workflow, and on the calculation card in the
+  chat. A working run shows "Stopping" from the `cancel_requested` event until its
+  current step ends; then the step and the run show "Stopped".
+- **Run again** appears under a run that failed, was stopped or was rejected (not under
+  "Not possible with this data": the same data gives the same answer) and in the chat
+  under such a calculation. It starts a new run in its own tab; the tab of the old one
+  says "Stopped", "Failed" or "Rejected".
 
 ## Files
 
@@ -159,6 +169,7 @@ frontend/
       FilePreview.jsx   an uploaded file: sheets, period, masked columns, remove
       AnalysisView.jsx  one analysis: brief, canvas, reviews, result
       WorkflowCanvas.jsx React Flow graph, the line on what happens now, step details
+      RunButtons.jsx    Stop and Run again
       ApprovalCard.jsx  plan review and SQL review cards
       Report.jsx        the full report
       ReportCharts.jsx  figures of a report: draw, PNG, table view, edit panel, save, undo, reset

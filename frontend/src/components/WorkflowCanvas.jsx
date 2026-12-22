@@ -11,8 +11,9 @@ import {
   reviewStatus,
 } from '../state/runState';
 import { orderedNodes } from '../state/workflow';
-import { clock, formatCost, formatDuration, formatNumber, shortName } from './format';
+import { clock, formatCost, formatDuration, formatNumber, localTimes, shortName } from './format';
 import { CloseIcon, nodeIcon } from './icons';
+import { StopButton } from './RunButtons';
 import StatusPill from './StatusPill';
 import ValueView from './ValueView';
 
@@ -34,7 +35,7 @@ const NODE_SIZE = { width: 150, height: 136 };
  * Structure (nodes, edges, labels) comes from GET /workflow. Every state (colour,
  * ring, badge, moving edge) comes from runState, i.e. from recorded events.
  */
-export default function WorkflowCanvas({ state, workflow, replaying }) {
+export default function WorkflowCanvas({ state, workflow, replaying, onStop }) {
   const [selected, setSelected] = useState(null);
   const flowBox = useRef(null);
   const vertical = useNarrow(flowBox);
@@ -50,7 +51,10 @@ export default function WorkflowCanvas({ state, workflow, replaying }) {
     <section className="card stack" aria-label="Workflow">
       <div className="row-between">
         <div className="h3">Workflow</div>
-        <RunPill state={state} replaying={replaying} />
+        <div className="row-gap">
+          <RunPill state={state} replaying={replaying} />
+          {!replaying && !isFinished(state) && <StopButton stopping={state.stopping} onStop={onStop} />}
+        </div>
       </div>
 
       <div className={`flow-box ${vertical ? 'is-vertical' : ''}`} ref={flowBox}>
@@ -94,13 +98,16 @@ function NowLine({ state }) {
   if (isFinished(state)) {
     title = {
       completed: 'Analysis complete', needs_review: 'Analysis complete, please check it', failed: 'The run failed',
-      rejected: 'The run stopped', cancelled: 'The run was cancelled',
+      rejected: 'The run stopped', cancelled: 'You stopped the run',
     }[state.status];
     if (isUnanswerable(state)) title = 'Not possible with this data';
     line = [
       state.result?.total_tokens && `${formatNumber(state.result.total_tokens)} tokens`,
       state.result?.cost_estimate_usd != null && `≈ ${formatCost(state.result.cost_estimate_usd)}`,
     ].filter(Boolean).join(' · ');
+  } else if (state.stopping) {
+    title = 'Stopping';
+    line = 'The step in progress finishes first';
   } else if (active) {
     title = shortName(active);
     line = state.nodes[active].status === 'awaiting_approval' ? 'Waiting for your review below' : state.nodes[active].activity || 'Working…';
@@ -176,7 +183,7 @@ function RunPill({ state, replaying }) {
       {isUnanswerable(state) ? (
         <StatusPill status="skipped" label="Not possible" />
       ) : (
-        <StatusPill status={status} label={status === 'pending' ? 'Queued' : undefined} />
+        <StatusPill status={status} label={state.stopping ? 'Stopping' : status === 'pending' ? 'Queued' : undefined} />
       )}
     </div>
   );
@@ -242,7 +249,7 @@ function nodeLine(state, id, status) {
   if (status === 'pending') return 'Waiting';
   if (status === 'awaiting_approval') return 'Paused for your review';
   if (status === 'running') return node.activity || 'Working…';
-  return node.summary || node.error || '';
+  return localTimes(node.summary || node.error || '');
 }
 
 function checkpointLine(state, nodeId, status) {
@@ -250,6 +257,7 @@ function checkpointLine(state, nodeId, status) {
   const decided = state.approvals.filter((a) => a.nodeId === nodeId && a.decision);
   if (status === 'completed') return decided.length > 1 ? `Approved after ${decided.length - 1} rejection(s)` : 'Approved';
   if (status === 'rejected') return 'Rejected';
+  if (status === 'cancelled') return 'Stopped';
   if (status === 'skipped') return 'Not needed';
   return nodeId === 'orchestrator' ? 'Waits for the plan' : 'Waits for the SQL';
 }
@@ -335,7 +343,7 @@ function NodeDetails({ id, state, workflow, onClose }) {
       </div>
       <p className="muted">{agent?.description}</p>
 
-      {node.error && <p className="error-text">{node.error}</p>}
+      {node.error && <p className="error-text">{localTimes(node.error)}</p>}
       {node.summary && (
         <div>
           <div className="label">Output</div>

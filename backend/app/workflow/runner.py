@@ -21,6 +21,10 @@ a run, _restore() rebuilds them from the run history and the run continues from
 its checkpoint. Runs that were executing a node when the process stopped cannot
 continue and are marked failed at the next start (recover_interrupted_runs()).
 The terminal script and most tests use the in-memory checkpointer.
+
+Stopping (cancel()): a run that is queued or waits for approval holds no thread and
+ends at once. A run that is working gets its CancelToken set: a running SQL query is
+interrupted, an LLM call in flight finishes first, and then the run ends as cancelled.
 """
 
 import functools
@@ -36,11 +40,20 @@ from langgraph.types import Command
 
 from app.agents import ApprovalDecision, WorkflowState
 from app.agents.orchestrator import UNANSWERABLE
+from app.cancellation import CancelToken, RunCancelledError
 from app.chat.results import post_calculation_result
 from app.config import Settings
 from app.datasets import DatasetCatalog, DatasetError
 from app.history import Run, RunRepository, RunStep
-from app.llm import LlmCall, LlmError, StructuredLlm, TokenBudget, TokenUsage, create_llm_client
+from app.llm import (
+    CancellableLlm,
+    LlmCall,
+    LlmError,
+    StructuredLlm,
+    TokenBudget,
+    TokenUsage,
+    create_llm_client,
+)
 from app.models.agent_outputs import AgentStatus, InsightOutput
 from app.logging_config import run_context
 from app.models.enums import RunStatus
@@ -58,6 +71,7 @@ LlmFactory = Callable[[str, TokenBudget, Callable[[LlmCall], None]], StructuredL
 
 
 INTERRUPTED_ERROR = "The server stopped while this run was active, so it cannot continue. Start a new run."
+STOPPED_ERROR = "The run was stopped."
 
 
 def _logs_tagged_with_run_id(method):
@@ -73,6 +87,10 @@ def _logs_tagged_with_run_id(method):
 
 class RunNotResumableError(Exception):
     """The run is not waiting for a decision (unknown, finished, lost, or already decided)."""
+
+
+class RunNotCancellableError(Exception):
+    """The run is not active here: it has ended (or is just ending), or it does not exist."""
 
 
 @dataclass(frozen=True)
@@ -100,7 +118,9 @@ class WorkflowRunner:
         self.checkpointer = checkpointer or create_memory_checkpointer()
         self.graph = build_workflow_graph(self.checkpointer, WORKFLOW)
         self._llm_factory = llm_factory or self._default_llm
-        self._lock = threading.Lock()  # guards the two registries below (runs execute in several threads)
+        # Guards the registries below (runs execute in several threads). Reentrant: cancel() ends a paused run inside it.
+        self._lock = threading.RLock()
+        self._active: dict[UUID, CancelToken] = {}  # working now, or about to continue after a decision
         self._paused: dict[UUID, WorkflowContext] = {}  # waiting for a human decision
         self._decided: dict[UUID, tuple[WorkflowContext, ApprovalDecision]] = {}  # decision accepted, not continued yet
 
@@ -115,17 +135,22 @@ class WorkflowRunner:
     @_logs_tagged_with_run_id
     def start(self, run_id: UUID) -> RunOutcome:
         """Run a pending run until it ends or pauses for approval."""
-        run = self.repository.get_run(run_id)
-        if run is None or run.status is not RunStatus.PENDING:
-            raise RunNotResumableError(f"Run {run_id} is not pending.")
-        price = self.settings.model_price(run.model)
-        if price is None:
-            logger.warning("No price for model %s (LLM_PRICES): run %s gets no cost estimate", run.model, run_id)
-        recorder = RunRecorder(self.repository, run_id, WORKFLOW, price=price, model=run.model,
-                               price_of=self.settings.model_price)
-        recorder.run_started(run.question, run.model)  # raises if another thread started it first
+        cancel = CancelToken()
+        with self._lock:  # a stop either finds the run pending, or finds its token
+            run = self.repository.get_run(run_id)
+            if run is not None and run.status is RunStatus.CANCELLED:  # stopped while it was queued
+                return RunOutcome(run_id, RunStatus.CANCELLED, error=run.error)
+            if run is None or run.status is not RunStatus.PENDING:
+                raise RunNotResumableError(f"Run {run_id} is not pending.")
+            price = self.settings.model_price(run.model)
+            if price is None:
+                logger.warning("No price for model %s (LLM_PRICES): run %s gets no cost estimate", run.model, run_id)
+            recorder = RunRecorder(self.repository, run_id, WORKFLOW, price=price, model=run.model,
+                                   price_of=self.settings.model_price)
+            recorder.run_started(run.question, run.model)
+            self._active[run_id] = cancel
         try:
-            ctx = self._context(run, recorder)
+            ctx = self._context(run, recorder, cancel)
         except Exception as exc:  # e.g. no API key: the run fails visibly instead of staying "running"
             if isinstance(exc, (LlmError, DatasetError)):  # written for users, e.g. "GEMINI_API_KEY is not set."
                 logger.error("Run %s could not start: %s", run_id, exc)
@@ -133,8 +158,7 @@ class WorkflowRunner:
             else:
                 error = internal_error(logger, "The run could not start because of an internal error", exc,
                                        log_message=f"Run {run_id} could not start")
-            recorder.run_finished(RunStatus.FAILED, error=error)
-            return RunOutcome(run_id, RunStatus.FAILED, error=error)
+            return self._end(recorder, RunStatus.FAILED, error=error)
         file = bool(ctx.dataset and ctx.dataset.kind == "file")
         return self._drive(ctx, {"question": run.question, "dataset": run.dataset, "file": file})
 
@@ -161,11 +185,13 @@ class WorkflowRunner:
                 raise RunNotResumableError(f"Run {run_id} is not waiting for approval.")
             self._paused.pop(run_id, None)
             self._decided[run_id] = (ctx, decision)
+            self._active[run_id] = ctx.cancel
         try:
             ctx.recorder.approval_received(requests[0]["node_id"], decision.approved, decision.feedback)
         except Exception:
             with self._lock:  # not recorded: the run keeps waiting for a decision
                 del self._decided[run_id]
+                self._active.pop(run_id, None)
                 self._paused[run_id] = ctx
             raise
 
@@ -178,6 +204,21 @@ class WorkflowRunner:
             raise RunNotResumableError(f"Run {run_id} has no accepted decision to continue with.")
         ctx, decision = claimed
         return self._drive(ctx, Command(resume=decision.model_dump()))
+
+    @_logs_tagged_with_run_id
+    def cancel(self, run_id: UUID) -> None:
+        """Stop a run. Queued and paused runs end now; a working run ends when its current step lets go.
+
+        Asking twice is fine. Raises RunNotCancellableError when the run is not active.
+        """
+        with self._lock:
+            token = self._active.get(run_id)
+            if token is None:
+                self._cancel_idle(run_id)
+                return
+            if token.request():
+                RunRecorder(self.repository, run_id, WORKFLOW).cancel_requested()
+        token.interrupt()  # outside the lock: it may talk to the database server
 
     def recover_interrupted_runs(self) -> list[UUID]:
         """Mark runs that a stopped process left unfinished as failed. Call once at startup.
@@ -208,7 +249,10 @@ class WorkflowRunner:
     def _drive(self, ctx: WorkflowContext, graph_input: Any) -> RunOutcome:
         run_id = ctx.run_id
         try:
+            ctx.cancel.check()
             state: dict = self.graph.invoke(graph_input, _config(run_id), context=ctx)
+        except RunCancelledError:
+            return self._finish(ctx, RunStatus.CANCELLED, error=STOPPED_ERROR)
         except Exception as exc:  # a failure outside the agents (they turn their own errors into results)
             error = internal_error(logger, "The run stopped because of an internal error", exc,
                                    log_message=f"Run {run_id} crashed")
@@ -217,32 +261,57 @@ class WorkflowRunner:
         interrupts = state.get("__interrupt__")
         if interrupts:
             request = interrupts[0].value
-            with self._lock:  # registered before the event, so an approval can follow it at once
-                self._paused[run_id] = ctx
-            ctx.recorder.awaiting_approval(request["node_id"], request, ctx.llm.usage_for(request["node_id"]))
-            return RunOutcome(run_id, RunStatus.AWAITING_APPROVAL, approval_request=request)
+            with self._lock:  # from working to paused in one step: a stop or an approval sees one or the other
+                if not ctx.cancel.requested:
+                    self._active.pop(run_id, None)
+                    self._paused[run_id] = ctx
+                    ctx.recorder.awaiting_approval(request["node_id"], request, ctx.llm.usage_for(request["node_id"]))
+                    return RunOutcome(run_id, RunStatus.AWAITING_APPROVAL, approval_request=request)
+            return self._finish(ctx, RunStatus.CANCELLED, error=STOPPED_ERROR)
 
         status, error = _final_status(state)
         insight: InsightOutput | None = state.get("insight")
         return self._finish(ctx, status, insight=insight, error=error, unanswerable=_unanswerable(state))
 
-    def _finish(
-        self, ctx: WorkflowContext, status: RunStatus, *, insight: InsightOutput | None = None, error: str | None = None,
-        unanswerable: bool = False,
+    def _finish(self, ctx: WorkflowContext, status: RunStatus, **result: Any) -> RunOutcome:
+        return self._end(ctx.recorder, status, usage_for=ctx.llm.usage_for, **result)
+
+    def _cancel_idle(self, run_id: UUID) -> None:
+        """End a run that no thread works on: queued, or waiting for approval (also from before a restart)."""
+        run = self.repository.get_run(run_id)
+        if run is None or run.status not in (RunStatus.PENDING, RunStatus.AWAITING_APPROVAL):
+            raise RunNotCancellableError(f"Run {run_id} is not active.")
+        steps = self.repository.list_steps(run_id)
+        used = {step.node_id: TokenUsage(step.prompt_tokens, step.completion_tokens) for step in steps}
+        ctx = self._paused.get(run_id)
+        recorder = ctx.recorder if ctx else RunRecorder.resumed(
+            self.repository, run_id, WORKFLOW, steps, price=self.settings.model_price(run.model), model=run.model,
+            price_of=self.settings.model_price,
+        )
+        self._end(recorder, RunStatus.CANCELLED, error=STOPPED_ERROR,
+                  usage_for=lambda node_id: used.get(node_id, TokenUsage()))
+
+    def _end(
+        self, recorder: RunRecorder, status: RunStatus, *, insight: InsightOutput | None = None,
+        error: str | None = None, unanswerable: bool = False,
+        usage_for: Callable[[str], TokenUsage] | None = None,
     ) -> RunOutcome:
-        with self._lock:
-            self._paused.pop(ctx.run_id, None)
+        run_id = recorder.run_id
+        with self._lock:  # from here on a stop comes too late
+            self._active.pop(run_id, None)
+            self._paused.pop(run_id, None)
         final = insight.model_dump(mode="json") if insight and insight.payload else None
         # A calculation asked for in the chat answers there too, before run_completed tells the
         # browser to read the chat again.
-        run = self.repository.get_run(ctx.run_id)
+        run = self.repository.get_run(run_id)
         if run is not None:
             post_calculation_result(self.repository, run, status, insight, error, unanswerable=unanswerable)
-        ctx.recorder.run_finished(status, final_result=final, error=error)
-        self._forget(ctx.run_id)
-        return RunOutcome(ctx.run_id, status, result=insight, error=error)
+        recorder.run_finished(status, final_result=final, error=error, usage_for=usage_for)
+        self._forget(run_id)
+        return RunOutcome(run_id, status, result=insight, error=error)
 
-    def _context(self, run: Run, recorder: RunRecorder, steps: list[RunStep] | None = None) -> WorkflowContext:
+    def _context(self, run: Run, recorder: RunRecorder, cancel: CancelToken,
+                 steps: list[RunStep] | None = None) -> WorkflowContext:
         """The live tools of a run. `steps`: its recorded steps, when it continues after a restart."""
         budget = TokenBudget(
             max_tokens_per_run=self.settings.llm_max_tokens_per_run,
@@ -254,7 +323,7 @@ class WorkflowRunner:
         template = self.datasets.get(run.dataset)  # UnknownDatasetError when its template was removed
         return WorkflowContext(
             run_id=run.id,
-            llm=self._llm_factory(run.model, budget, recorder.llm_call),
+            llm=CancellableLlm(self._llm_factory(run.model, budget, recorder.llm_call), cancel),
             data_source=self.datasets.data_source(template.id),
             dataset=template,
             activity=recorder,
@@ -263,6 +332,7 @@ class WorkflowRunner:
             plan_max_attempts=self.settings.plan_max_attempts,
             sql_approval_mode=self.settings.sql_approval_mode,
             sql_max_attempts=self.settings.sql_max_attempts,
+            cancel=cancel,
         )
 
     def _restore(self, run_id: UUID) -> WorkflowContext | None:
@@ -275,7 +345,7 @@ class WorkflowRunner:
                                        price=self.settings.model_price(run.model), model=run.model,
                                        price_of=self.settings.model_price)
         try:
-            ctx = self._context(run, recorder, steps)
+            ctx = self._context(run, recorder, CancelToken(), steps)
         except (LlmError, DatasetError) as exc:  # e.g. the API key was removed; the run keeps waiting
             raise RunNotResumableError(f"Run {run_id} cannot continue now: {exc}") from None
         logger.info("Run %s restored from its checkpoint to continue after approval", run_id)

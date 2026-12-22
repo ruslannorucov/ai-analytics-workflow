@@ -18,11 +18,12 @@ export const EVENT_TYPES = [
   'node_failed',
   'node_skipped',
   'data_passed',
+  'cancel_requested',
   'run_completed',
 ];
 
 export const FINAL_RUN_STATUSES = new Set(['completed', 'needs_review', 'failed', 'rejected', 'cancelled']);
-const FINISHED_NODE_STATUSES = new Set(['completed', 'needs_review', 'failed', 'rejected', 'skipped']);
+const FINISHED_NODE_STATUSES = new Set(['completed', 'needs_review', 'failed', 'rejected', 'skipped', 'cancelled']);
 
 /** The state before any event: built from the run record (GET /runs/{id}). */
 export function initialRunState(run) {
@@ -35,7 +36,8 @@ export function initialRunState(run) {
     finishedAt: null,
     lastSeq: 0,
     nodes: {}, // node id -> { status, attempt, input, output, summary, error, tokens, activity, startedAt, finishedAt }
-    reviews: {}, // node id -> 'awaiting' | 'approved' | 'rejected' (the node's human checkpoint)
+    stopping: false, // someone pressed Stop and the step in progress has not ended yet
+    reviews: {}, // node id -> 'awaiting' | 'approved' | 'rejected' | 'cancelled' (the node's human checkpoint)
     passed: {}, // edge id -> { label, summary, at }
     approvals: [], // every approval request (plan, SQL), with the decision once it arrives
     logs: [],
@@ -122,6 +124,13 @@ export function applyEvent(state, event) {
         output: payload.output,
         finishedAt: at,
       });
+      if (payload.status === 'cancelled' && state.reviews[nodeId] === 'awaiting') {
+        next.reviews = { ...state.reviews, [nodeId]: 'cancelled' }; // stopped instead of answered
+      }
+      break;
+
+    case 'cancel_requested':
+      next.stopping = true;
       break;
 
     case 'node_skipped': // not in this run's plan, or the run ended before it
@@ -134,6 +143,7 @@ export function applyEvent(state, event) {
 
     case 'run_completed':
       next.status = payload.status;
+      next.stopping = false;
       next.result = payload;
       next.finishedAt = at;
       break;
@@ -150,6 +160,10 @@ export function buildRunState(run, events) {
 
 // -- selectors: questions the components ask about the state ------------------------------
 
+/** Runs that ended without a result: the backend lets them run again. */
+const NO_RESULT_STATUSES = new Set(['failed', 'cancelled', 'rejected']);
+export const endedWithoutResult = (status) => NO_RESULT_STATUSES.has(status);
+
 export const isFinished = (state) => FINAL_RUN_STATUSES.has(state.status);
 
 export function nodeStatus(state, nodeId) {
@@ -161,7 +175,7 @@ export function reviewStatus(state, nodeId) {
   const review = state.reviews[nodeId];
   if (review === 'awaiting') return 'awaiting_approval';
   if (review === 'approved') return 'completed';
-  if (review === 'rejected') return 'rejected';
+  if (review === 'rejected' || review === 'cancelled') return review;
   // The node ended without asking (approval switched off, or it failed before): nothing to review.
   return FINISHED_NODE_STATUSES.has(nodeStatus(state, nodeId)) ? 'skipped' : 'pending';
 }

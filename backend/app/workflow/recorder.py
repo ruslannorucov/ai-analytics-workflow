@@ -70,15 +70,29 @@ class RunRecorder:
         self._event(EventType.RUN_STARTED, None, {"question": question, "model": model})
         logger.info("Run %s started (model %s)", self.run_id, model)
 
-    def run_finished(self, status: RunStatus, *, final_result: dict | None = None, error: str | None = None) -> None:
-        for node_id, step_id in list(self._open_steps.items()):  # e.g. a crash outside an agent
-            self.repository.finish_step(step_id, StepStatus.FAILED, error=error or "The run ended.")
+    def run_finished(
+        self, status: RunStatus, *, final_result: dict | None = None, error: str | None = None,
+        usage_for: Callable[[str], TokenUsage] | None = None,
+    ) -> None:
+        """End the run. usage_for: the tokens a node used, for a step that is still open."""
+        cancelled = status is RunStatus.CANCELLED
+        for node_id, step_id in list(self._open_steps.items()):  # stopped, or a crash outside an agent
+            step_status = StepStatus.CANCELLED if cancelled else StepStatus.FAILED
+            usage = usage_for(node_id) if usage_for else TokenUsage()
+            error_text = error or "The run ended."
+            self.repository.finish_step(step_id, step_status, error=error_text,
+                                        prompt_tokens=usage.input_tokens, completion_tokens=usage.output_tokens)
             del self._open_steps[node_id]
+            self._event(EventType.NODE_FAILED, node_id, {
+                "status": step_status.value, "summary": "Stopped." if cancelled else f"{node_id} failed.",
+                "error": None if cancelled else error_text, "tokens": usage.total_tokens, "output": None,
+            })
         # Once the workflow has begun, every node ends in a final state and none stays "waiting".
         # A run that failed before its first node has no steps at all.
         for node in self.definition.nodes if self._touched else ():
             if node.id.value not in self._touched:
-                self.node_skipped(node.id.value, "The run ended before this step.")
+                self.node_skipped(node.id.value, "The run was stopped before this step." if cancelled
+                                  else "The run ended before this step.")
         run = self.repository.finish_run(
             self.run_id, status, final_result=final_result, error=error, price=self.price,
             extra_cost=self._fallback_cost_difference(),
@@ -90,6 +104,10 @@ class RunRecorder:
         })
         logger.info("Run %s finished: %s (%s tokens, cost estimate %s USD)",
                     self.run_id, status.value, run.total_tokens, cost if cost is not None else "unknown")
+
+    def cancel_requested(self) -> None:
+        self._event(EventType.CANCEL_REQUESTED, None, {})
+        logger.info("Run %s: stop requested", self.run_id)
 
     def run_interrupted(self, run: Run, failed_steps: list[RunStep]) -> None:
         """Events for a run the repository already marked failed after a server stop."""

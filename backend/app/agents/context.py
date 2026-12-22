@@ -7,12 +7,13 @@ LangGraph keeps two kinds of data apart:
   connections. It is passed again on every invoke/resume and never saved.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 from uuid import UUID
 
+from app.cancellation import CancelToken
 from app.datasets import DatasetTemplate
-from app.datasource import DataSource
+from app.datasource import DataSource, QueryResult
 from app.llm import StructuredLlm
 
 
@@ -40,6 +41,12 @@ class AgentContext:
     plan_max_attempts: int = 3
     sql_approval_mode: Literal["always"] = "always"
     sql_max_attempts: int = 3
+    #: Set when a person stops the run; the graph, the LLM and query() look at it.
+    cancel: CancelToken = field(default_factory=CancelToken)
+
+    def query(self, sql: str) -> QueryResult:
+        """Run SQL for this run. Agents use this, not data_source.execute_query, so a stop reaches the query."""
+        return self.data_source.execute_query(sql, self.cancel)
 
     def log(self, node_id: str, message: str, level: Literal["info", "warning"] = "info", **data: Any) -> None:
         self.activity.log(node_id, message, level, **data)

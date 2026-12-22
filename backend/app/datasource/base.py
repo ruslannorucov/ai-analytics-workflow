@@ -11,6 +11,8 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.cancellation import CancelToken, RunCancelledError
+
 from .errors import DataSourceError, QueryRejectedError
 from .sql_guard import GuardedQuery, SqlGuard
 
@@ -83,7 +85,8 @@ class DataSource(ABC):
     The public methods are the whole contract:
     - get_schema(): approved tables/views and their descriptions
     - validate_query(sql): check SQL without running it (for human approval)
-    - execute_query(sql): validate, then run with row limit and timeout
+    - execute_query(sql, cancel): validate, then run with row limit and timeout;
+      a cancel token lets a person stop the query while it runs
 
     Subclasses implement the database-specific parts (_load_schema, _run).
     execute_query is not meant to be overridden: every query passes the guard.
@@ -137,13 +140,22 @@ class DataSource(ABC):
             logger.warning("Query rejected (%s): %s", exc.code, exc.message)
             raise
 
-    def execute_query(self, sql: str) -> QueryResult:
-        """Validate the SQL, then run it read-only with the row limit and timeout."""
+    def execute_query(self, sql: str, cancel: CancelToken | None = None) -> QueryResult:
+        """Validate the SQL, then run it read-only with the row limit and timeout.
+
+        cancel: the token of the run the query belongs to. Raises RunCancelledError when
+        the run is stopped before or while the query runs.
+        """
+        cancel = cancel or CancelToken()
+        cancel.check()
         guarded = self.validate_query(sql)
         started = time.perf_counter()
         try:
-            columns, rows = self._run(guarded)
+            columns, rows = self._run(guarded, cancel)
         except DataSourceError as exc:
+            if cancel.requested:  # the driver reports an interrupted query as an error
+                logger.info("Query stopped after %d ms", _elapsed_ms(started))
+                raise RunCancelledError("The run was stopped.") from None
             logger.warning("Query failed after %d ms: %s", _elapsed_ms(started), exc)
             raise
         duration_ms = _elapsed_ms(started)
@@ -168,8 +180,11 @@ class DataSource(ABC):
         """Read the tables/views in self.schema that this connection can SELECT."""
 
     @abstractmethod
-    def _run(self, query: GuardedQuery) -> tuple[list[str], list[tuple[Any, ...]]]:
+    def _run(self, query: GuardedQuery, cancel: CancelToken) -> tuple[list[str], list[tuple[Any, ...]]]:
         """Run an already validated query read-only, with self.timeout_seconds.
+
+        Wrap the call that runs the query in `with cancel.stopping(stop)`, where stop()
+        makes the database stop it (called from another thread).
 
         Must raise QueryTimeoutError, QueryExecutionError or DataSourceConnectionError
         instead of driver-specific exceptions.

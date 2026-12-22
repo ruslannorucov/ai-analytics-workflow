@@ -3,7 +3,10 @@ import { describe, expect, it } from 'vitest';
 import {
   chartEditMark,
   finalReportMark,
+  mainRun,
   resultRuns,
+  retryKind,
+  runNote,
   takenOffers,
   calculationSource,
   DEFAULT_INVITATION,
@@ -135,5 +138,44 @@ describe('the final report', () => {
     ];
     const messages = [{ id: 9, run_id: 'd', details: { unanswerable: true } }];
     expect(resultRuns(runs, messages).map((r) => r.id)).toEqual(['a', 'b']);
+  });
+});
+
+describe('trying again', () => {
+  const question = { id: 1, seq: 1, role: 'user', kind: 'question', content: 'and for SP?' };
+  const calculation = { id: 2, seq: 2, role: 'assistant', kind: 'calculation', run_id: 'r2', details: { title: 'SP late rate', task: 't' } };
+  const stopped = { id: 3, seq: 3, role: 'assistant', kind: 'answer', run_id: 'r2', details: { result_of: 2, status: 'cancelled' } };
+
+  it('offers it only for the newest message without a result', () => {
+    const error = { id: 9, kind: 'error', run_id: null, details: null };
+    expect(retryKind(error, [question, error])).toBe('message');
+    expect(retryKind(error, [question, error, question])).toBeNull();
+    expect(retryKind(stopped, [question, calculation, stopped])).toBe('run');
+    expect(retryKind({ ...stopped, details: { result_of: 2, status: 'completed' } }, [{ ...stopped }])).toBeNull();
+    const impossible = { ...stopped, details: { result_of: 2, status: 'failed', unanswerable: true } };
+    expect(retryKind(impossible, [impossible])).toBeNull(); // the same data gives the same answer
+  });
+
+  it('a calculation run again keeps its name and its first question', () => {
+    const again = { id: 4, seq: 4, role: 'user', kind: 'question', content: 'Run calculation 2 again.' };
+    const second = { ...calculation, id: 5, seq: 5, run_id: 'r3', details: { ...calculation.details, retry_of: 'r2' } };
+    const messages = [question, calculation, stopped, again, second];
+    expect(calculationSource(messages, 'r3')).toEqual({ title: 'SP late rate', task: 't', question: 'and for SP?' });
+    expect(runLabel({ id: 'r3', trigger: 'chat', question: 't' }, messages)).toBe('SP late rate');
+  });
+
+  it('the main analysis is the newest try with a result', () => {
+    const run = (id, trigger, status) => ({ id, trigger, status });
+    const [stopped1, done, chatRun, failed] = [
+      run(1, 'initial', 'cancelled'), run(2, 'initial', 'completed'), run(3, 'chat', 'completed'), run(4, 'initial', 'failed'),
+    ];
+    expect(mainRun([stopped1, done, chatRun, failed])).toBe(done);
+    expect(mainRun([stopped1, chatRun, failed])).toBe(failed);
+  });
+
+  it('tabs say why a run has no result', () => {
+    expect(runNote({ id: 'r2', status: 'cancelled' }, [stopped])).toBe('Stopped');
+    expect(runNote({ id: 'r2', status: 'failed' }, [])).toBe('Failed');
+    expect(runNote({ id: 'r2', status: 'completed' }, [])).toBe('');
   });
 });

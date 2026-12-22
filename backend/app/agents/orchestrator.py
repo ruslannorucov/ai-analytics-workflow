@@ -275,7 +275,7 @@ def _data_period(ctx: AgentContext) -> str | None:
     if sql is None:
         return None
     try:
-        result = ctx.data_source.execute_query(sql)  # a fixed template query, through the SQL guard
+        result = ctx.query(sql)  # a fixed template query, through the SQL guard
     except DataSourceError as exc:
         ctx.log(NODE, f"Could not read the data period, planning without it: {exc}", level="warning")
         return None

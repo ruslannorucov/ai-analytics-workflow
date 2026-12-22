@@ -1,4 +1,4 @@
-"""Runs: submit an analytical question, answer an approval, read run history.
+"""Runs: submit an analytical question, answer an approval, stop it, run it again, read run history.
 
 POST /runs records the run and hands it to the RunExecutor, which executes it in
 a background thread; the response comes back at once with status "pending".
@@ -12,12 +12,13 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from app.agents import ApprovalDecision
+from app.chat import AnalysisBusyError, RetryNotPossibleError
 from app.history import Run, RunStillActiveError
 from app.models.enums import RunStatus
-from app.workflow.runner import RunNotResumableError
+from app.workflow.runner import RunNotCancellableError, RunNotResumableError
 
 from .analyses import check_request
-from .deps import DatasetsDep, RunExecutorDep, RunRepositoryDep, SettingsDep, require_access_code
+from .deps import AnalystChatDep, DatasetsDep, RunExecutorDep, RunRepositoryDep, SettingsDep, require_access_code
 from .schemas import RunCreate, RunDetail, RunList
 
 router = APIRouter(prefix="/runs", tags=["runs"])
@@ -98,6 +99,58 @@ def submit_approval(run_id: UUID, decision: ApprovalDecision, runs: RunRepositor
             status_code=409, detail=f"Run {run_id} cannot take a decision now (already answered or no longer active)."
         ) from None
     return runs.get_run(run_id)
+
+
+@router.post(
+    "/{run_id}/cancel",
+    response_model=Run,
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(require_access_code)],
+    responses={
+        401: {"description": "This demo needs an access code (DEMO_ACCESS_CODE is set)."},
+        404: {"description": "No such run."},
+        409: {"description": "The run has already ended."},
+    },
+)
+def cancel_run(run_id: UUID, runs: RunRepositoryDep, executor: RunExecutorDep) -> Run:
+    """Stop a run. Asking twice is fine.
+
+    A queued run, or one that waits for approval, is cancelled in the answer. A working
+    run is still "running" in it: its SQL query is interrupted, an LLM call in flight
+    finishes first (its tokens count), then run_completed says "cancelled".
+    """
+    run = runs.get_run(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail=f"Run {run_id} not found.")
+    try:
+        executor.cancel(run_id)
+    except RunNotCancellableError:
+        raise HTTPException(status_code=409, detail="This run has already ended.") from None
+    return runs.get_run(run_id)
+
+
+@router.post(
+    "/{run_id}/retry",
+    response_model=Run,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_access_code)],
+    responses={
+        401: {"description": "This demo needs an access code (DEMO_ACCESS_CODE is set)."},
+        404: {"description": "No such run."},
+        409: {"description": "The run has a result, or another run of the analysis is still working."},
+    },
+)
+def retry_run(run_id: UUID, response: Response, chat: AnalystChatDep) -> Run:
+    """Run a failed, cancelled or rejected run again: a new run of the same analysis with the same task.
+
+    The old run stays in the history. The new one asks for the same approvals.
+    """
+    try:
+        run = chat.retry_run(run_id)
+    except (AnalysisBusyError, RetryNotPossibleError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    response.headers["Location"] = f"/runs/{run.id}"
+    return run
 
 
 @router.delete(

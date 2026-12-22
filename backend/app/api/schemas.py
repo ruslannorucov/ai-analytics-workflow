@@ -62,6 +62,10 @@ class MessageCreate(BaseModel):
     )
 
 
+class MessageRetry(BaseModel):
+    run_id: UUID | None = Field(default=None, description="The run whose tab is open on screen, as in MessageCreate.")
+
+
 class MessageList(BaseModel):
     items: list[AnalysisMessage]  # oldest first
 

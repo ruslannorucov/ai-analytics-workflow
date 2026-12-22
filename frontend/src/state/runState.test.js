@@ -27,6 +27,30 @@ const upTo = (type, nth = 1) => {
 };
 const EDGE_PLAN = { id: 'orchestrator-sql_analysis', source: 'orchestrator', target: 'sql_analysis' };
 
+describe('a stopped run', () => {
+  const stop = (events, tail) => {
+    const seq = events.at(-1).seq;
+    return buildRunState(RUN, [...events, ...tail.map((e, i) => ({ created_at: events.at(-1).created_at, ...e, seq: seq + 1 + i }))]);
+  };
+  const cancelledStep = { event_type: 'node_failed', node_id: 'sql_analysis', payload: { status: 'cancelled', summary: 'Stopped.' } };
+  const end = { event_type: 'run_completed', node_id: null, payload: { status: 'cancelled', error: 'The run was stopped.' } };
+
+  it('is stopping until the step in progress has ended', () => {
+    const working = upTo('approval_received');
+    const asked = { event_type: 'cancel_requested', node_id: null, payload: {} };
+    const stopping = stop(working, [asked]);
+    expect([stopping.stopping, stopping.status]).toEqual([true, 'running']);
+    const stopped = stop(working, [asked, cancelledStep, end]);
+    expect([stopped.stopping, stopped.status, stopped.nodes.sql_analysis.status]).toEqual([false, 'cancelled', 'cancelled']);
+  });
+
+  it('no longer asks for the approval it was waiting for', () => {
+    const state = stop(upTo('awaiting_approval'), [cancelledStep, end]);
+    expect(openApproval(state)).toBeNull();
+    expect(reviewStatus(state, 'sql_analysis')).toBe('cancelled');
+  });
+});
+
 describe('run state from real events', () => {
   it('starts with every node pending', () => {
     const state = initialRunState(RUN);

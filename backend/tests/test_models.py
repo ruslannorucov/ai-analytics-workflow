@@ -38,6 +38,11 @@ PLAN = {
 
 
 def _check_values(table: str) -> set[str]:
+    """The allowed statuses: from the newest migration that replaced the check, or from 003."""
+    for path in sorted(MIGRATION.parent.glob("*.sql"), reverse=True):
+        changed = re.search(rf"ADD CONSTRAINT {table}_status_check CHECK \(status IN \((.*?)\)\)", path.read_text(), re.S)
+        if changed:
+            return set(re.findall(r"'(\w+)'", changed.group(1)))
     sql = MIGRATION.read_text()
     block = re.search(rf"CREATE TABLE app\.{table} \((.*?)\n\);", sql, re.S).group(1)
     check = re.search(r"status IN \((.*?)\)\)", block, re.S).group(1)

@@ -38,7 +38,7 @@ def run(state: WorkflowState, ctx: AgentContext, config: RunnableConfig) -> dict
     tables: list[FileTable] = []
     masked: list[MaskedField] = []
     for table in schema.tables:
-        result = ctx.data_source.execute_query(f"SELECT count(*) AS row_count FROM {schema.schema}.{table.name}")
+        result = ctx.query(f"SELECT count(*) AS row_count FROM {schema.schema}.{table.name}")
         rows = int(result.rows[0][0]) if result.rows else 0
         period = _period(ctx, dataset, table.name)
         tables.append(FileTable(name=table.name, sheet=(table.description or "").removeprefix("Sheet ") or None,
@@ -64,7 +64,7 @@ def _period(ctx: AgentContext, dataset, table: str) -> str | None:
     if dataset.coverage is None or dataset.coverage.view != table:
         return None
     try:
-        result = ctx.data_source.execute_query(dataset.coverage_sql())
+        result = ctx.query(dataset.coverage_sql())
     except DataSourceError:
         return None
     if not result.rows or result.rows[0][0] is None:

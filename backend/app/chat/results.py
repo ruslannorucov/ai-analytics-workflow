@@ -31,6 +31,8 @@ def result_message(run: Run, status: RunStatus, insight: InsightOutput | None, e
         return "answer", error
     if status is RunStatus.REJECTED:
         return "answer", f"Calculation {run.seq} stopped because its SQL was rejected, so there is no new result."
+    if status is RunStatus.CANCELLED:
+        return "answer", f"Calculation {run.seq} was stopped, so there is no new result."
     return "error", f"Calculation {run.seq} ended without a result: {error or 'unknown error'}"
 
 

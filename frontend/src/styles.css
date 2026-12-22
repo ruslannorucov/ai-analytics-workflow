@@ -842,6 +842,10 @@ code {
   gap: 8px;
 }
 
+.composer-error .link-btn {
+  color: inherit;
+  text-decoration: underline;
+}
 .composer-error {
   margin-bottom: 8px;
   padding: 8px 12px;
@@ -952,6 +956,7 @@ code {
   background: var(--sf2);
   color: var(--mu);
 }
+.s-cancelled .tile,
 .s-skipped .tile {
   background: var(--sf2);
   color: var(--mu);
@@ -1808,6 +1813,20 @@ code {
   background: var(--sf2);
   font-size: 12px;
   font-weight: 600;
+}
+.result-tab-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.result-tab-note {
+  flex: 0 0 auto;
+  padding: 1px 8px;
+  border-radius: 10px;
+  background: var(--sf2);
+  color: var(--mu);
+  font-size: 12px;
+  font-weight: 500;
 }
 .result-tabs-bar {
   display: flex;

@@ -1,7 +1,7 @@
 """Statuses and identifiers shared by the API, the run history and (Phase 4) the agents.
 
 The values must match the CHECK constraints of app.runs and app.run_steps in
-db/migrations/003_app_schema.sql; tests/test_models.py checks that they do.
+db/migrations/ (003_app_schema.sql, 017_cancelled_steps.sql); tests/test_models.py checks that they do.
 """
 
 from enum import StrEnum
@@ -25,7 +25,7 @@ class RunStatus(StrEnum):
     COMPLETED = "completed"
     FAILED = "failed"
     REJECTED = "rejected"  # a human rejected the SQL and the run ended
-    CANCELLED = "cancelled"
+    CANCELLED = "cancelled"  # a person stopped the run
 
 
 class StepStatus(StrEnum):
@@ -37,6 +37,7 @@ class StepStatus(StrEnum):
     FAILED = "failed"
     REJECTED = "rejected"
     SKIPPED = "skipped"
+    CANCELLED = "cancelled"  # a person stopped the run during this step
 
 
 #: A run in one of these states will not change any more.
@@ -47,4 +48,5 @@ FINAL_RUN_STATUSES = frozenset({
 #: A step in one of these states has ended.
 FINAL_STEP_STATUSES = frozenset({
     StepStatus.NEEDS_REVIEW, StepStatus.COMPLETED, StepStatus.FAILED, StepStatus.REJECTED, StepStatus.SKIPPED,
+    StepStatus.CANCELLED,
 })

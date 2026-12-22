@@ -18,6 +18,10 @@
 While a run of the analysis is still working the chat waits (AnalysisBusyError):
 the agent answers from finished results only, and one calculation at a time keeps
 the analysis easy to follow.
+
+Trying again: retry_message() answers the question behind the newest error again
+(it is not recorded twice), retry_run() repeats a run that ended without a result
+as a new run with the same task. The earlier error and run stay in the history.
 """
 
 import logging
@@ -27,9 +31,9 @@ from uuid import UUID
 from app.agents.number_check import check_text
 from app.config import Settings
 from app.datasets import DatasetCatalog, UnknownDatasetError
-from app.history import AnalysisMessage, ReportEditConflictError, RunNotFoundError, RunRepository
+from app.history import Analysis, AnalysisMessage, ReportEditConflictError, Run, RunNotFoundError, RunRepository
 from app.llm import LlmError, StructuredLlm, TokenBudget, TokenUsage, create_llm_client
-from app.models.enums import FINAL_RUN_STATUSES
+from app.models.enums import FINAL_RUN_STATUSES, RunStatus
 from app.public_errors import internal_error
 from app.reports.edits import ReportEditError, check_edit
 
@@ -41,6 +45,9 @@ from .final_report import NODE as REPORT_NODE
 logger = logging.getLogger(__name__)
 
 HISTORY_MESSAGES = 6  # earlier messages the agent sees; the results themselves are always in the context
+
+#: Runs that ended without a result: they can be run again.
+RETRYABLE_RUN_STATUSES = frozenset({RunStatus.FAILED, RunStatus.CANCELLED, RunStatus.REJECTED})
 
 LlmFactory = Callable[[str, TokenBudget], StructuredLlm]
 
@@ -55,6 +62,10 @@ class NotEnoughResultsError(Exception):
 
 class OfferNotOpenError(Exception):
     """The message is not an open calculation offer of this analysis (no offer, or already taken)."""
+
+
+class RetryNotPossibleError(Exception):
+    """There is nothing to try again: the message is not the newest error, or the run has a result."""
 
 
 class AnalystChat:
@@ -78,6 +89,56 @@ class AnalystChat:
 
         history = self.repository.list_messages(analysis_id, limit=HISTORY_MESSAGES)
         question = self.repository.add_message(analysis_id, "user", "question", text)
+        return [question, self._answer(analysis, runs, history, text, open_run)]
+
+    def retry_message(self, analysis_id: UUID, message_id: int, open_run: UUID | None = None) -> AnalysisMessage:
+        """Answer the question behind an error again, e.g. after a rate limit; returns the new answer.
+
+        Only the newest message can be tried again. Raises RunNotFoundError,
+        AnalysisBusyError and RetryNotPossibleError.
+        """
+        analysis, runs = self._ready(analysis_id)
+        messages = self.repository.list_messages(analysis_id)
+        error = messages[-1] if messages else None
+        if error is None or error.id != message_id or error.kind != "error" or error.run_id is not None:
+            raise RetryNotPossibleError("Only the newest message can be tried again, when it is an error.")
+        asked = next((i for i in range(len(messages) - 1, -1, -1) if messages[i].role == "user"), None)
+        if asked is None:
+            raise RetryNotPossibleError("The question of this error was not found.")
+        if (error.details or {}).get("retry") == "combine":  # the button, not a question in words
+            return self._combine_by_button(analysis, runs)
+        history = messages[max(0, asked - HISTORY_MESSAGES):asked]
+        return self._answer(analysis, runs, history, messages[asked].content, open_run)
+
+    def retry_run(self, run_id: UUID) -> Run:
+        """Run a failed, stopped or rejected run again: a new run with the same task.
+
+        It asks for the same approvals as the first one. A chat calculation is announced in
+        the chat, where its result comes too. Raises RunNotFoundError, AnalysisBusyError
+        and RetryNotPossibleError.
+        """
+        old = self.repository.get_run(run_id)
+        if old is None:
+            raise RunNotFoundError(f"Run {run_id} not found.")
+        self._ready(old.analysis_id)
+        if old.status not in RETRYABLE_RUN_STATUSES:
+            raise RetryNotPossibleError("This run has a result. Only a run without one can run again.")
+        if old.trigger == "chat":
+            self.repository.add_message(old.analysis_id, "user", "question", f"Run calculation {old.seq} again.")
+        run = self.repository.create_run(old.question, old.model, analysis_id=old.analysis_id, trigger=old.trigger)
+        if old.trigger == "chat":
+            title = next((m.details.get("title") for m in self.repository.list_messages(old.analysis_id)
+                          if m.kind == "calculation" and m.run_id == old.id and m.details), None)
+            reply = f"Calculating {title or 'it'} again. You approve the SQL before it runs; the result comes back here."
+            self._record(old.analysis_id, "calculation", reply, None, old.model, run_id=run.id,
+                         details={"task": old.question, "title": title, "retry_of": str(old.id)})
+        self.start_run(run.id)
+        return run
+
+    def _answer(self, analysis: Analysis, runs: list[Run], history: list[AnalysisMessage], text: str,
+                open_run: UUID | None) -> AnalysisMessage:
+        """Decide what to do with the question `text`, do it, and record the answer."""
+        analysis_id = analysis.id
         model = runs[-1].model if runs else self.settings.llm_model
         calculations = load_calculations(self.repository, runs)
         open_seq = next((run.seq for run in runs if run.id == open_run), None)
@@ -90,26 +151,26 @@ class AnalystChat:
             decision = decide(llm, context, [(m.role, m.content) for m in history], text)
         except LlmError as exc:  # written for users, e.g. "Daily token limit ... is reached."
             logger.warning("Chat of analysis %s got no answer: %s", analysis_id, exc)
-            return [question, self._record(analysis_id, "error", f"I could not answer: {exc}", llm, model)]
+            return self._record(analysis_id, "error", f"I could not answer: {exc}", llm, model)
         except Exception as exc:
             message = internal_error(logger, "The analyst could not answer because of an internal error", exc,
                                      log_message=f"Chat of analysis {analysis_id} failed")
-            return [question, self._record(analysis_id, "error", message, llm, model)]
+            return self._record(analysis_id, "error", message, llm, model)
 
         logger.info("Chat of analysis %s: %s", analysis_id, decision.action)
         if decision.action == "calculate":
             offer = _open_offer(history)  # "yes" to the offer just made: carry it out
-            return [question, self._start_calculation(analysis_id, decision, llm, model, offer)]
+            return self._start_calculation(analysis_id, decision, llm, model, offer)
         if decision.action == "offer_calculation":
             details = {"task": decision.task.strip(), "title": (decision.title or "").strip() or None}
-            return [question, self._record(analysis_id, "offer", decision.reply, llm, model, details=details)]
+            return self._record(analysis_id, "offer", decision.reply, llm, model, details=details)
         if decision.action == "edit_charts":
-            return [question, self._edit_charts(analysis_id, decision, calculations, open_seq, llm, model)]
+            return self._edit_charts(analysis_id, decision, calculations, open_seq, llm, model)
         if decision.action == "combine_results":
-            return [question, self._combine(analysis, calculations, "chat", decision.reply, llm, model)]
+            return self._combine(analysis, calculations, "chat", decision.reply, llm, model)
         if decision.action == "suggest_new_analysis":
             details = {"brief": decision.new_analysis_brief}
-            return [question, self._record(analysis_id, "new_analysis", decision.reply, llm, model, details=details)]
+            return self._record(analysis_id, "new_analysis", decision.reply, llm, model, details=details)
 
         metrics, queries = evidence(calculations)
         known = {m.name for m in metrics} | {q.purpose for q in queries}
@@ -117,7 +178,7 @@ class AnalystChat:
         check = check_text(decision.reply, metrics, queries, cited, ignore_text=f"{text}\n{analysis.brief}")
         details = {"cited": cited, "number_check": check.model_dump(exclude={"finding"})}
         kind = "answer" if decision.action == "answer" else "clarification"
-        return [question, self._record(analysis_id, kind, decision.reply, llm, model, details=details)]
+        return self._record(analysis_id, kind, decision.reply, llm, model, details=details)
 
     def accept_offer(self, analysis_id: UUID, message_id: int) -> list[AnalysisMessage]:
         """The "Calculate" button of an offer: start the offered calculation, with no LLM call.
@@ -150,14 +211,19 @@ class AnalystChat:
         calculations = load_calculations(self.repository, runs)
         if len(results(calculations)) < MIN_RESULTS:
             raise NotEnoughResultsError("A final report combines at least two results. Ask for another calculation first.")
-        model = runs[-1].model if runs else self.settings.llm_model
         question = self.repository.add_message(analysis_id, "user", "question", "Combine the results into a final report.")
+        return [question, self._combine_by_button(analysis, runs)]
+
+    def _combine_by_button(self, analysis: Analysis, runs: list[Run]) -> AnalysisMessage:
+        model = runs[-1].model if runs else self.settings.llm_model
+        calculations = load_calculations(self.repository, runs)
         llm = None
         try:
             llm = self._llm_factory(model, self._budget())
         except LlmError as exc:
-            return [question, self._record(analysis_id, "error", f"I could not write the final report: {exc}", llm, model)]
-        return [question, self._combine(analysis, calculations, "button", None, llm, model)]
+            return self._record(analysis.id, "error", f"I could not write the final report: {exc}", llm, model,
+                                details={"retry": "combine"})
+        return self._combine(analysis, calculations, "button", None, llm, model)
 
     def _combine(self, analysis, calculations: list[Calculation], source: str, reply: str | None, llm,
                  model: str) -> AnalysisMessage:
@@ -167,16 +233,18 @@ class AnalystChat:
             text = ("There is one result so far, and its report already is the final report. "
                     "Ask for another calculation first, then I can combine them.")
             return self._record(analysis.id, "answer", text, llm, model)
+        retry = {"retry": "combine"} if source == "button" else None  # what "Try again" repeats
         try:
             content = write_final_report(llm, analysis, combined, self._dataset_name(analysis.dataset),
                                          self._data_notes(analysis.dataset))
         except LlmError as exc:
             logger.warning("Final report of analysis %s not written: %s", analysis.id, exc)
-            return self._record(analysis.id, "error", f"I could not write the final report: {exc}", llm, model)
+            return self._record(analysis.id, "error", f"I could not write the final report: {exc}", llm, model,
+                                details=retry)
         except Exception as exc:
             message = internal_error(logger, "The final report could not be written because of an internal error",
                                      exc, log_message=f"Final report of analysis {analysis.id} failed")
-            return self._record(analysis.id, "error", message, llm, model)
+            return self._record(analysis.id, "error", message, llm, model, details=retry)
         final = self.repository.add_final_report(
             analysis.id, [c.run.id for c in combined], content, source, getattr(llm, "model_name", model)
         )

@@ -4,7 +4,14 @@ import uuid
 
 import pytest
 
-from app.chat import AnalysisBusyError, AnalystChat, ChatDecision, NotEnoughResultsError, OfferNotOpenError
+from app.chat import (
+    AnalysisBusyError,
+    AnalystChat,
+    ChatDecision,
+    NotEnoughResultsError,
+    OfferNotOpenError,
+    RetryNotPossibleError,
+)
 from app.chat.final_report import FinalReportText
 from app.chat.context import context_text, load_calculations
 from app.history import RunNotFoundError
@@ -333,3 +340,74 @@ def test_colours_asked_in_the_chat_are_checked_and_saved(chat, repository):
     _, refused = c.reply(analysis.id, "rəngi xəttdə dəyiş")
     assert "need a bar chart with one value column" in refused.content and "version" not in refused.details
     assert "colours" in c.llm.calls_for("ChatDecision")[0]["system"].lower()
+
+
+# -- trying again -----------------------------------------------------------------------
+
+def test_try_again_answers_the_same_question_without_recording_it_twice(chat, repository):
+    analysis, _ = finished_analysis(repository)
+    c = chat(ChatDecision(action="answer", reply="Hello."), LlmError("lite: too many requests in one minute (429)."),
+             LlmError("still busy"), ChatDecision(action="answer", reply="It peaked in March."))
+    c.reply(analysis.id, "Hi")
+    question, error = c.reply(analysis.id, "What was the peak?")
+    assert error.kind == "error"
+
+    again = c.service.retry_message(analysis.id, error.id)  # fails again: this error can be tried again too
+    assert again.kind == "error"
+    with pytest.raises(RetryNotPossibleError):
+        c.service.retry_message(analysis.id, error.id)
+    answer = c.service.retry_message(analysis.id, again.id)
+    assert (answer.kind, answer.content) == ("answer", "It peaked in March.")
+
+    messages = repository.list_messages(analysis.id)
+    assert [m.content for m in messages if m.role == "user"] == ["Hi", "What was the peak?"]
+    assert [m.kind for m in messages[-4:]] == ["question", "error", "error", "answer"]  # the errors stay
+    prompt = c.llm.calls_for("ChatDecision")[-1]["user"]
+    assert prompt.endswith("# The user's message\nWhat was the peak?")
+    assert "# The chat so far\nuser: Hi\nassistant: Hello.\n\n" in prompt  # as if it was asked now
+    with pytest.raises(RetryNotPossibleError):  # an answer is not an error
+        c.service.retry_message(analysis.id, answer.id)
+
+
+def test_try_again_after_the_combine_button(chat, repository):
+    analysis, _ = finished_analysis(repository)
+    add_result(repository, analysis)
+    c = chat(reports=[LlmError("busy"), FINAL])
+    _, error = c.service.combine(analysis.id)
+    answer = c.service.retry_message(analysis.id, error.id)
+    assert answer.kind == "final_report" and c.llm.calls_for("ChatDecision") == []
+
+
+@pytest.mark.parametrize("status", [RunStatus.FAILED, RunStatus.CANCELLED, RunStatus.REJECTED])
+def test_run_a_calculation_again(chat, repository, status):
+    analysis, first = finished_analysis(repository)
+    task = "Monthly late delivery rate in SP."
+    c = chat(ChatDecision(action="calculate", reply="Calculating.", task=task, title="SP late rate"))
+    _, calculation = c.reply(analysis.id, "and for SP?")
+    with pytest.raises(AnalysisBusyError):
+        c.service.retry_run(calculation.run_id)
+    repository.finish_run(calculation.run_id, status, error="no result")
+
+    run = c.service.retry_run(calculation.run_id)
+    assert (run.seq, run.trigger, run.question, run.status) == (3, "chat", task, RunStatus.PENDING)
+    assert c.started == [calculation.run_id, run.id]
+    asked, message = repository.list_messages(analysis.id)[-2:]
+    assert (asked.role, asked.content) == ("user", "Run calculation 2 again.")
+    assert (message.kind, message.run_id) == ("calculation", run.id)
+    assert message.details == {"task": task, "title": "SP late rate", "retry_of": str(calculation.run_id)}
+    assert repository.get_run(calculation.run_id).status is status  # the old run stays as it was
+    repository.finish_run(run.id, RunStatus.FAILED, error="stopped in test")
+    with pytest.raises(RetryNotPossibleError):
+        c.service.retry_run(first.id)  # it has a result
+
+
+def test_run_the_main_analysis_again(chat, repository):
+    analysis, run = repository.create_analysis(BRIEF, "test-model")
+    repository.finish_run(run.id, RunStatus.FAILED, error="lite: the daily free quota is used up (429).")
+    c = chat()
+    again = c.service.retry_run(run.id)
+    assert (again.seq, again.trigger, again.question) == (2, "initial", BRIEF)  # so its plan waits for approval too
+    assert repository.list_messages(analysis.id) == [] and c.started == [again.id]
+    repository.finish_run(again.id, RunStatus.FAILED, error="stopped in test")
+    with pytest.raises(RunNotFoundError):
+        c.service.retry_run(uuid.uuid4())

@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { acceptOffer, combineResults, isValidAccessCode, listMessages, sendMessage, setAccessCode } from '../api/client';
+import { acceptOffer, combineResults, isValidAccessCode, listMessages, retryMessage, sendMessage, setAccessCode } from '../api/client';
 import { mergeMessages } from './chat';
 
 /**
  * The chat of one analysis: its messages, and send() that asks the analyst.
- * While the answer is on its way, `pending` holds the user's text (shown at once).
+ * While the answer is on its way, `pending` is { text }: the user's words, shown at once
+ * (null when a recorded question is tried again: it is in the chat already).
  */
 export function useAnalysisChat(analysisId) {
   const [messages, setMessages] = useState([]);
@@ -13,7 +14,7 @@ export function useAnalysisChat(analysisId) {
   const [error, setError] = useState(null);
   const [needsCode, setNeedsCode] = useState(false);
   const current = useRef(analysisId);
-  const refused = useRef(null); // the question the server refused for want of an access code
+  const unsent = useRef(null); // the request that failed, to send it again
 
   const load = useCallback((id) => {
     listMessages(id)
@@ -41,26 +42,29 @@ export function useAnalysisChat(analysisId) {
   /**
    * Returns the answer message, or null when the question was not accepted.
    * runId: the result tab open on screen. offerId: press "Calculate" on that offer
-   * instead; combine: press "Combine results" instead (text is what the chat shows).
+   * instead; combine: press "Combine results" instead (text is what the chat shows);
+   * retryId: try the question behind that error message again (text is null).
    */
   const send = useCallback(
-    async (text, { runId = null, offerId = null, combine = false } = {}) => {
+    async (text, { runId = null, offerId = null, combine = false, retryId = null } = {}) => {
       const id = analysisId;
-      setPending(text);
+      setPending({ text });
       setError(null);
       try {
         let page;
         if (combine) page = await combineResults(id);
+        else if (retryId != null) page = await retryMessage(id, retryId, runId);
         else if (offerId != null) page = await acceptOffer(id, offerId);
         else page = await sendMessage(id, text, runId);
         if (current.current !== id) return null;
         setMessages((now) => mergeMessages(now, page.items));
         setNeedsCode(false);
+        unsent.current = null;
         return page.items.at(-1) ?? null;
       } catch (err) {
         if (current.current !== id) return null;
+        unsent.current = [text, { runId, offerId, combine, retryId }];
         if (err.status === 401) {
-          refused.current = [text, { runId, offerId, combine }];
           setAccessCode('');
           setNeedsCode(true);
           setError('Asking the analyst on this demo needs an access code.');
@@ -75,6 +79,9 @@ export function useAnalysisChat(analysisId) {
     [analysisId],
   );
 
+  /** Send the request that failed again (e.g. the connection was lost). */
+  const resend = useCallback(() => (unsent.current ? send(...unsent.current) : null), [send]);
+
   /** Save the access code in this browser and ask the refused question again. */
   const unlock = useCallback(
     (code) => {
@@ -85,17 +92,17 @@ export function useAnalysisChat(analysisId) {
       setAccessCode(code);
       setNeedsCode(false);
       setError(null);
-      const args = refused.current;
-      refused.current = null;
-      return args ? send(...args) : null;
+      return resend();
     },
-    [send],
+    [resend],
   );
 
   /** The "Calculate" button of an offer (no LLM call); returns the calculation message. */
   const accept = useCallback((offer) => send('Yes, calculate it.', { offerId: offer.id }), [send]);
+  /** "Try again" under an error of the analyst; returns the new answer. */
+  const retry = useCallback((message, runId) => send(null, { retryId: message.id, runId }), [send]);
   /** The "Combine results" button: the Report Agent writes the final report; returns its message. */
   const combine = useCallback(() => send('Combine the results into a final report.', { combine: true }), [send]);
 
-  return { messages, pending, error, needsCode, send, accept, combine, unlock, reload };
+  return { messages, pending, error, needsCode, send, accept, combine, retry, resend, unlock, reload };
 }

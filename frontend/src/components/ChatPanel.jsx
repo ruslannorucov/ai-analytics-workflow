@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 
-import { FINAL_TAB, runLabel, takenOffers, unanswerableRuns, unmatchedNumbers } from '../state/chat';
+import { FINAL_TAB, retryKind, runLabel, takenOffers, unanswerableRuns, unmatchedNumbers } from '../state/chat';
+import { FINAL_RUN_STATUSES } from '../state/runState';
+import { localTimes } from './format';
 import { CloseIcon, RobotIcon, SendIcon } from './icons';
+import { RunAgainButton, StopButton } from './RunButtons';
 import StatusPill from './StatusPill';
 
 /**
@@ -11,7 +14,8 @@ import StatusPill from './StatusPill';
  * shown in the middle like the first one.
  */
 export default function ChatPanel({
-  chat, runs, shownRunId, busy, invitation, suggestions, onSend, onUnlock, onAccept, onShowRun, onNewAnalysis, onClose,
+  chat, runs, shownRunId, busy, invitation, suggestions, onSend, onUnlock, onAccept, onRetry, onResend,
+  onStop, onRunAgain, onShowRun, onNewAnalysis, onClose,
 }) {
   const [draft, setDraft] = useState('');
   const [code, setCode] = useState('');
@@ -92,6 +96,9 @@ export default function ChatPanel({
               locked={busy || Boolean(pending)}
               onDecline={() => setDeclined((now) => new Set(now).add(message.id))}
               onAccept={() => onAccept(message)}
+              onRetry={() => onRetry(message)}
+              onStop={onStop}
+              onRunAgain={onRunAgain}
               onShowRun={onShowRun}
               onNewAnalysis={onNewAnalysis}
             />
@@ -99,7 +106,7 @@ export default function ChatPanel({
         )}
         {pending && (
           <>
-            <div className="bubble-user chat-text">{pending}</div>
+            {pending.text && <div className="bubble-user chat-text">{pending.text}</div>}
             <div className="chat-typing" role="status">
               <span className="sr-only">The analyst is thinking</span>
               <i aria-hidden="true" />
@@ -114,6 +121,11 @@ export default function ChatPanel({
         {error && (
           <div className="composer-error" role="alert">
             {error}
+            {!needsCode && !busy && !pending && (
+              <button type="button" className="link-btn" onClick={onResend}>
+                Try again
+              </button>
+            )}
           </div>
         )}
         {needsCode && (
@@ -155,30 +167,42 @@ export default function ChatPanel({
 }
 
 function AnalystMessage({
-  message, runs, messages, notPossible, shownRunId, declined, taken, locked, onDecline, onAccept, onShowRun, onNewAnalysis,
+  message, runs, messages, notPossible, shownRunId, declined, taken, locked, onDecline, onAccept, onRetry, onStop,
+  onRunAgain, onShowRun, onNewAnalysis,
 }) {
   const unmatched = message.kind === 'answer' ? unmatchedNumbers(message) : [];
   const unanswerable = Boolean(message.details?.unanswerable);
+  const hasResult = !['failed', 'cancelled', 'rejected'].includes(message.details?.status);
+  const again = locked ? null : retryKind(message, messages);
   return (
     <div className={`chat-msg ${message.kind === 'error' ? 'is-error' : ''}`}>
       {message.details?.result_of != null && (
         <div className="label">
-          {unanswerable ? `Calculation ${message.details.result_of} is not possible` : `Result of calculation ${message.details.result_of}`}
+          {unanswerable
+            ? `Calculation ${message.details.result_of} is not possible`
+            : hasResult ? `Result of calculation ${message.details.result_of}` : `Calculation ${message.details.result_of}`}
         </div>
       )}
-      <div className="chat-text">{message.content}</div>
+      <div className="chat-text">{message.kind === 'error' ? localTimes(message.content) : message.content}</div>
       {unmatched.length > 0 && (
         <p className="chat-note">Not found in the results, check before using: {unmatched.join(', ')}</p>
       )}
-      {message.details?.result_of != null && message.run_id && !unanswerable && (
+      {message.details?.result_of != null && message.run_id && hasResult && !unanswerable && (
         <ResultLink message={message} shownRunId={shownRunId} onShowRun={onShowRun} />
       )}
+      {again === 'message' && (
+        <button type="button" className="btn btn-small" onClick={onRetry}>
+          Try again
+        </button>
+      )}
+      {again === 'run' && <RunAgainButton onRunAgain={() => onRunAgain(message.run_id)} />}
       {message.kind === 'calculation' && (
         <CalculationCard
           message={message}
           runs={runs}
           notPossible={notPossible.has(message.run_id)}
           shownRunId={shownRunId}
+          onStop={onStop}
           onShowRun={onShowRun}
         />
       )}
@@ -222,7 +246,7 @@ function AnalystMessage({
   );
 }
 
-function CalculationCard({ message, runs, notPossible, shownRunId, onShowRun }) {
+function CalculationCard({ message, runs, notPossible, shownRunId, onStop, onShowRun }) {
   const run = runs.find((r) => r.id === message.run_id);
   if (!run) return <div className="chat-card muted small">This calculation was removed.</div>;
   return (
@@ -239,6 +263,7 @@ function CalculationCard({ message, runs, notPossible, shownRunId, onShowRun }) 
           Show this calculation
         </button>
       )}
+      {!FINAL_RUN_STATUSES.has(run.status) && <StopButton onStop={() => onStop(run.id)} />}
     </div>
   );
 }

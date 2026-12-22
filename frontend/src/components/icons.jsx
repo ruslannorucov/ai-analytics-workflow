@@ -135,6 +135,11 @@ export const ReplayIcon = (p) => (
     <path d="M3 12a9 9 0 1 0 2.6-6.4L3 8M3 3v5h5" />
   </Svg>
 );
+export const StopIcon = (p) => (
+  <Svg {...p}>
+    <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" />
+  </Svg>
+);
 export const CheckIcon = (p) => (
   <Svg {...p}>
     <path d="M5 12l5 5L20 7" />

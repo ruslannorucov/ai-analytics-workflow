@@ -225,7 +225,7 @@ def dataset_checks(ctx: AgentContext, tables: Iterable[str]) -> list[QualityChec
         if not read & {view.lower() for view in spec.views}:
             continue  # this run did not read the views the check is about
         try:
-            result = ctx.data_source.execute_query(spec.sql)  # a fixed template query, through the SQL guard
+            result = ctx.query(spec.sql)  # a fixed template query, through the SQL guard
             failing = int(result.rows[0][0] or 0) if result.rows else 0
         except (DataSourceError, TypeError, ValueError) as exc:
             logger.warning("Quality check %s could not run: %s", spec.name, exc)
@@ -251,7 +251,7 @@ def freshness_check(ctx: AgentContext, today: dt.date | None = None) -> list[Qua
     if not dataset or not dataset.freshness_days or sql is None:
         return []
     try:
-        rows = ctx.data_source.execute_query(sql).rows
+        rows = ctx.query(sql).rows
     except DataSourceError as exc:
         logger.warning("Freshness check could not run: %s", exc)
         return [QualityCheck(name="freshness", dimension="timeliness", status="info", scope="dataset",
