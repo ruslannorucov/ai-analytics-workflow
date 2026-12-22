@@ -8,7 +8,8 @@ Every agent is wrapped in the same way (_agent_node):
     record node_started -> run the agent -> record node_completed / node_failed
     -> record data_passed when the output moves on to the next node
 An agent that raises becomes a failed AgentResult, so one broken agent ends the
-run cleanly instead of crashing it.
+run cleanly instead of crashing it. Before each node the graph looks at the run's
+cancel token: a stopped run raises RunCancelledError, which leaves the graph.
 
 Routing (M1): the Orchestrator's result carries a route, the agents of this run
 in order, computed by code from the plan. After each node a router reads the
@@ -30,6 +31,7 @@ from langgraph.runtime import Runtime
 
 from app.agents import AGENTS, Agent, AgentContext, WorkflowState
 from app.agents.state import dump
+from app.cancellation import RunCancelledError
 from app.datasource import DataSourceConnectionError, DataSourceError
 from app.llm import LlmError
 from app.models.agent_outputs import AgentResult, AgentStatus, NextAction
@@ -105,12 +107,13 @@ def _agent_node(agent: Agent, outgoing: list[WorkflowEdge], definition: Workflow
 
     def node(state: WorkflowState, runtime: Runtime[WorkflowContext], config: RunnableConfig) -> dict:
         ctx = runtime.context
+        ctx.cancel.check()
         ctx.recorder.node_started(node_id, dump(agent.step_input(state)))
         try:
             update = agent.run(state, ctx, config)
             result: AgentResult = update[node_id]
-        except GraphBubbleUp:
-            raise  # interrupt(): the run pauses here; not an error
+        except (GraphBubbleUp, RunCancelledError):
+            raise  # interrupt(): the run pauses here; or a person stopped it. Not an error
         except Exception as exc:
             result = agent.output_model(
                 status=AgentStatus.FAILED,

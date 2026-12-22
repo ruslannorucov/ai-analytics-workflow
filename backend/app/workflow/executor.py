@@ -8,6 +8,7 @@ and answers immediately; the browser follows the run through its SSE events.
     POST /runs/{id}/approval   -> executor.submit_decision(...)
                                     runner.accept_decision()  now, in the request (fast checks, 409 on error)
                                     runner.continue_run()     later, in a worker
+    POST /runs/{id}/cancel     -> executor.cancel(run_id)           -> runner.cancel()       now, in the request
 
 The pool has MAX_CONCURRENT_RUNS worker threads. More runs wait in its queue with
 status "pending" until a worker is free; that also caps LLM spending per moment.
@@ -42,6 +43,10 @@ class RunExecutor:
         """Accept a reviewer's decision now (raises RunNotResumableError) and continue the run in the background."""
         self.runner.accept_decision(run_id, decision)
         return self._pool.submit(self._execute, self.runner.continue_run, run_id)
+
+    def cancel(self, run_id: UUID) -> None:
+        """Stop a run (raises RunNotCancellableError). A queued one ends now; its worker finds it cancelled."""
+        self.runner.cancel(run_id)
 
     def shutdown(self) -> None:
         """Stop taking work. Queued runs are dropped (the next start marks them failed);

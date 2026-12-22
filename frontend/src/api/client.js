@@ -79,6 +79,9 @@ export const listMessages = (analysisId) => request(`/analyses/${analysisId}/mes
 /** runId: the result tab open on screen (what "this chart" means). */
 export const sendMessage = (analysisId, text, runId = null) =>
   request(`/analyses/${analysisId}/messages`, { method: 'POST', body: JSON.stringify({ text, run_id: runId }) });
+/** Answer the question behind an error message again (the question is not recorded twice). */
+export const retryMessage = (analysisId, messageId, runId = null) =>
+  request(`/analyses/${analysisId}/messages/${messageId}/retry`, { method: 'POST', body: JSON.stringify({ run_id: runId }) });
 /** The "Calculate" button of an offer: starts the offered calculation. */
 export const acceptOffer = (analysisId, messageId) =>
   request(`/analyses/${analysisId}/messages/${messageId}/accept`, { method: 'POST' });
@@ -108,6 +111,11 @@ export const sendApproval = (runId, approved, feedback) =>
     method: 'POST',
     body: JSON.stringify(approved ? { approved: true } : { approved: false, feedback: feedback || null }),
   });
+
+/** Stop a run: a queued or waiting run ends at once, a working one when its current step lets go. */
+export const cancelRun = (runId) => request(`/runs/${runId}/cancel`, { method: 'POST' });
+/** Run a failed, stopped or rejected run again: returns the new run of the same analysis. */
+export const retryRun = (runId) => request(`/runs/${runId}/retry`, { method: 'POST' });
 
 /** The charts a run's report shows: { charts, original (the agents' charts), version (0: not edited) }. */
 export const getReportCharts = (runId) => request(`/runs/${runId}/report/charts`);

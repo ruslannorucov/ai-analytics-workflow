@@ -5,6 +5,8 @@ that the current model is overloaded (503) or out of quota (429), even after the
 SDK's own retries, the same call is sent to the next model, and the client stays
 on that model for the rest of the run (no second wait on a busy model). The
 observer is told (LlmFallback), so the switch is visible in the run's events.
+When every model is busy, the error names the one that is free again first
+(limits.py tells a limit per minute from a used up day).
 """
 
 import logging
@@ -17,10 +19,12 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from pydantic import BaseModel
 
+from app.cancellation import CancelToken, RunCancelledError
 from app.public_errors import internal_error
 
 from .budget import TokenBudget, TokenUsage
-from .errors import LlmCallError, LlmOutputError
+from .errors import LlmCallError, LlmError, LlmOutputError
+from .limits import ProviderLimit, provider_limit
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +58,7 @@ class LlmFallback:
     node: str
     from_model: str
     to_model: str
-    reason: str  # "overloaded (503)" or "quota or rate limit (429)"
+    reason: str  # ProviderLimit.reason, e.g. "overloaded (503)" or "out of its daily quota (429)"
 
 
 class LlmClient:
@@ -70,6 +74,7 @@ class LlmClient:
     ):
         self._models: list[tuple[str, BaseChatModel]] = [(model_name, chat_model), *fallbacks]
         self._active = 0  # index of the model in use; moves forward on a fallback, never back
+        self._limits: list[tuple[str, ProviderLimit]] = []  # what each busy model answered
         self.budget = budget
         self.max_attempts = max_attempts
         self._observer = observer
@@ -128,12 +133,21 @@ class LlmClient:
             try:
                 return runnable.invoke(messages)
             except Exception as exc:  # provider SDKs raise many types; the run needs one
-                busy = _busy_reason(exc)
-                if busy is None or self._active + 1 >= len(self._models):
-                    raise LlmCallError(_describe_provider_error(name, node, exc)) from exc
+                limit = provider_limit(exc)
+                if limit is None:
+                    raise LlmCallError(internal_error(logger, f"The {name} call failed", exc,
+                                                      log_message=f"{name} call for {node} failed")) from exc
+                self._limits.append((name, limit))
+                if self._active + 1 >= len(self._models):
+                    logger.warning("%s is %s for %s: %s", name, limit.reason, node, _short(exc))
+                    # The next try starts with the first model again, so the first one free counts
+                    # (of two with the same limit, the one asked last).
+                    model, soonest = min(reversed(self._limits), key=lambda item: item[1].order)
+                    raise LlmCallError(soonest.message(model)) from exc
                 self._active += 1
-                fallback = LlmFallback(node, name, self.model_name, busy)
-                logger.warning("%s is %s for %s; switching to %s: %s", name, busy, node, self.model_name, _short(exc))
+                fallback = LlmFallback(node, name, self.model_name, limit.reason)
+                logger.warning("%s is %s for %s; switching to %s: %s",
+                               name, limit.reason, node, self.model_name, _short(exc))
                 if self._observer is not None:
                     self._observer(fallback)
 
@@ -145,26 +159,30 @@ class LlmClient:
             self._observer(call)
 
 
-def _busy_reason(exc: Exception) -> str | None:
-    """Why another model may succeed where this one failed, or None when it would not help."""
-    text = f" {exc}"
-    if "RESOURCE_EXHAUSTED" in text or " 429" in text:
-        return "out of quota or rate limited (429)"
-    if "UNAVAILABLE" in text or " 503" in text:
-        return "overloaded (503)"
-    return None
+class CancellableLlm:
+    """The LLM of a run that a person can stop: no new call once the stop was asked for.
 
+    A call that is already on its way cannot be taken back. It finishes, its tokens
+    are counted (the provider bills them), and its answer is dropped.
+    """
 
-def _describe_provider_error(model: str, node: str, exc: Exception) -> str:
-    """A short message for the UI; the full provider error stays in the server log."""
-    text = str(exc)
-    if "RESOURCE_EXHAUSTED" in text or " 429" in f" {text}":
-        logger.warning("%s quota or rate limit for %s: %s", model, node, _short(exc))
-        return f"{model}: the provider's quota or rate limit is reached (429). Try again later or use another model."
-    if "UNAVAILABLE" in text or " 503" in f" {text}":
-        logger.warning("%s overloaded for %s: %s", model, node, _short(exc))
-        return f"{model}: the provider is overloaded (503). Try again in a few minutes."
-    return internal_error(logger, f"The {model} call failed", exc, log_message=f"{model} call for {node} failed")
+    def __init__(self, llm: StructuredLlm, cancel: CancelToken):
+        self._llm = llm
+        self._cancel = cancel
+
+    def structured(self, node: str, schema: type[T], *, system: str, user: str) -> T:
+        self._cancel.check()
+        try:
+            answer = self._llm.structured(node, schema, system=system, user=user)
+        except LlmError as exc:
+            if self._cancel.requested:  # stopped while waiting: the error does not matter any more
+                raise RunCancelledError("The run was stopped.") from exc
+            raise
+        self._cancel.check()
+        return answer
+
+    def usage_for(self, node: str) -> TokenUsage:
+        return self._llm.usage_for(node)
 
 
 def _ms(started: float) -> int:
@@ -173,4 +191,4 @@ def _ms(started: float) -> int:
 
 def _short(error: Exception | None) -> str:
     text = str(error) if error else "no structured answer"
-    return " ".join(text.split())[:400]
+    return " ".join(text.split())[:1500]  # long enough for the quota details of a 429

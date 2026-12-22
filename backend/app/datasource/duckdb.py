@@ -22,6 +22,8 @@ from typing import Any
 
 import duckdb
 
+from app.cancellation import CancelToken
+
 from .base import ColumnInfo, DataSource, TableInfo
 from .errors import DataSourceConnectionError, QueryExecutionError, QueryTimeoutError
 from .sql_guard import GuardedQuery
@@ -76,7 +78,7 @@ class DuckDbDataSource(DataSource):
         return [TableInfo(name, "table", entry["description"], tuple(entry["columns"]))
                 for name, entry in tables.items()]
 
-    def _run(self, query: GuardedQuery) -> tuple[list[str], list[tuple[Any, ...]]]:
+    def _run(self, query: GuardedQuery, cancel: CancelToken) -> tuple[list[str], list[tuple[Any, ...]]]:
         with self._lock:
             timed_out = threading.Event()
 
@@ -87,9 +89,10 @@ class DuckDbDataSource(DataSource):
             timer = threading.Timer(self.timeout_seconds, interrupt)
             timer.start()
             try:
-                cursor = self._conn.execute(query.sql)
-                columns = [column[0] for column in cursor.description or []]
-                rows = [tuple(row) for row in cursor.fetchmany(query.row_limit)]
+                with cancel.stopping(self._conn.interrupt):
+                    cursor = self._conn.execute(query.sql)
+                    columns = [column[0] for column in cursor.description or []]
+                    rows = [tuple(row) for row in cursor.fetchmany(query.row_limit)]
             except duckdb.InterruptException:
                 raise QueryTimeoutError("The query took too long and was cancelled by the timeout.") from None
             except duckdb.Error as exc:

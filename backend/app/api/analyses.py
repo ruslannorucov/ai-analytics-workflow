@@ -18,7 +18,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
-from app.chat import AnalysisBusyError, NotEnoughResultsError, OfferNotOpenError
+from app.chat import AnalysisBusyError, NotEnoughResultsError, OfferNotOpenError, RetryNotPossibleError
 from app.chat.context import load_calculations
 from app.chat.final_report import build_final_content, sections_of
 from app.config import Settings
@@ -44,6 +44,7 @@ from .schemas import (
     FinalReportView,
     MessageCreate,
     MessageList,
+    MessageRetry,
 )
 
 router = APIRouter(prefix="/analyses", tags=["analyses"])
@@ -197,6 +198,30 @@ def accept_offer(analysis_id: UUID, message_id: int, chat: AnalystChatDep) -> Me
     except RunNotFoundError:
         raise HTTPException(status_code=404, detail=f"Analysis {analysis_id} not found.") from None
     except (AnalysisBusyError, OfferNotOpenError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+
+
+@router.post(
+    "/{analysis_id}/messages/{message_id}/retry",
+    response_model=MessageList,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_access_code)],
+    responses={
+        401: {"description": "This demo needs an access code (DEMO_ACCESS_CODE is set)."},
+        404: {"description": "No such analysis."},
+        409: {"description": "A run of the analysis is still working, or the message is not the newest error."},
+    },
+)
+def retry_message(analysis_id: UUID, message_id: int, body: MessageRetry, chat: AnalystChatDep) -> MessageList:
+    """Answer the question behind an error message again (the "Try again" button).
+
+    The question is not recorded a second time: only the new answer is returned.
+    """
+    try:
+        return MessageList(items=[chat.retry_message(analysis_id, message_id, body.run_id)])
+    except RunNotFoundError:
+        raise HTTPException(status_code=404, detail=f"Analysis {analysis_id} not found.") from None
+    except (AnalysisBusyError, RetryNotPossibleError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
 
 

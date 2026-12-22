@@ -53,9 +53,10 @@ with the `Last-Event-ID` header or `?after=<seq>`.
 | `awaiting_approval` | `sql_analysis` | `kind` = `sql_approval`, `attempt`, `max_attempts`, `approach`, `validation`, `queries` (guarded SQL) |
 | `approval_received` | `orchestrator` or `sql_analysis` | `approved`, `feedback` |
 | `node_completed` | node | `status` (`completed` or `needs_review`), `summary`, `tokens`, `output` |
-| `node_failed` | node | `status` (`failed` or `rejected`), `error`, `summary`, `tokens`, `output` |
+| `node_failed` | node | `status` (`failed`, `rejected` or `cancelled`), `error`, `summary`, `tokens`, `output` |
 | `node_skipped` | node | `label`, `status` (`skipped`), `summary` (why: not in the plan's route, or the run ended before it) |
 | `data_passed` | source node | `edge_id`, `source`, `target`, `label`, `summary` |
+| `cancel_requested` | none | empty: someone pressed Stop on a working run; the step in progress still has to end |
 | `run_completed` | none | `status`, `error`, `duration_ms`, `total_tokens`; the stream ends after it |
 
 ## Background execution
@@ -69,6 +70,29 @@ Approving is split in two so the HTTP answer is honest and fast:
 `accept_decision` checks that the run is paused in this process, claims it under a
 lock (a second approval gets 409) and records `approval_received`; `continue_run`
 then does the slow work in a worker.
+
+## Stopping a run
+
+`POST /runs/{id}/cancel` ends a run with status `cancelled`. How fast depends on what
+the run does at that moment:
+
+| The run is | What happens |
+|---|---|
+| queued (`pending`) | Ends at once; its worker finds it cancelled and does nothing |
+| waiting for approval | Ends at once (no thread works on it), also when it was paused before a restart |
+| running SQL | The query is interrupted in the database, then the run ends (well under a second) |
+| waiting for the LLM | The call finishes first: it cannot be taken back and the provider bills it. Its tokens count, its answer is dropped |
+
+Python cannot safely kill a thread, so the stop is cooperative (`app/cancellation.py`):
+each run has a `CancelToken`, a flag that the graph checks before every node, the LLM
+wrapper before and after every call, and the Data Source Layer before and during
+every query. The check raises `RunCancelledError`, which leaves the graph; the runner
+then ends the run: the open step becomes `cancelled`, the steps after it `skipped`.
+
+For a working run `cancel_requested` comes first, so the browser can say "Stopping"
+because the backend said so, and `run_completed` with status `cancelled` ends the stream.
+A stop that arrives when the last step has already finished comes too late: the run
+completes normally.
 
 ## Server restarts
 

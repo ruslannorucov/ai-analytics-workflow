@@ -7,6 +7,7 @@ not configured.
 
 import pytest
 
+from app.cancellation import CancelToken
 from app.config import ConfigError, load_settings
 from app.datasource import (
     DataSourceConfigError,
@@ -145,7 +146,7 @@ def test_database_role_refuses_even_if_guard_is_bypassed(source, sql):
     """Skip the guard on purpose: the read-only role must still refuse the statement."""
     unchecked = GuardedQuery(original_sql=sql, sql=sql, tables=(), row_limit=10, limit_added_by_guard=False)
     with pytest.raises(QueryExecutionError):
-        source._run(unchecked)
+        source._run(unchecked, CancelToken())
 
 
 # -- configuration and connection errors -------------------------------------------

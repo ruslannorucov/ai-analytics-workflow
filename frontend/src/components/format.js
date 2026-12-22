@@ -9,7 +9,7 @@ export const STATUS = {
   needs_review: { label: 'Check result', tone: 'wait' },
   failed: { label: 'Failed', tone: 'bad' },
   rejected: { label: 'Rejected', tone: 'bad' },
-  cancelled: { label: 'Cancelled', tone: 'muted' },
+  cancelled: { label: 'Stopped', tone: 'muted' },
   skipped: { label: 'Skipped', tone: 'muted' },
 };
 export const statusInfo = (status) => STATUS[status] ?? { label: status, tone: 'muted' };
@@ -59,6 +59,22 @@ export function formatMetric(metric) {
 export function humanize(name) {
   const text = name.replace(/^q\d+_/, '').replace(/_/g, ' ');
   return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/**
+ * Error messages of the server name moments in UTC ("2026-12-23 08:00 UTC"), because it does
+ * not know who reads them. Here they become the reader's own time: "12:00 tomorrow".
+ */
+export function localTimes(text, { now = new Date(), timeZone } = {}) {
+  const dayOf = (date) => date.toLocaleDateString('en-US', { day: 'numeric', month: 'short', timeZone });
+  return String(text ?? '').replace(/(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}) UTC/g, (match, day, time) => {
+    const date = new Date(`${day}T${time}:00Z`);
+    if (Number.isNaN(date.getTime())) return match;
+    const clockTime = date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone });
+    if (dayOf(date) === dayOf(now)) return `${clockTime} today`;
+    if (dayOf(date) === dayOf(new Date(now.getTime() + 86400000))) return `${clockTime} tomorrow`;
+    return `${clockTime} on ${dayOf(date)}`;
+  });
 }
 
 export function relativeDay(iso) {

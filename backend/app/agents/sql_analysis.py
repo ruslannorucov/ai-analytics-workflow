@@ -183,7 +183,7 @@ def run_sql(state: WorkflowState, runtime: Runtime[AgentContext]) -> Command[Lit
     outputs, metrics, notes, rows = [], [], [], []
     for number, query in enumerate(state["sql_queries"], start=1):
         try:
-            result = ctx.data_source.execute_query(query.sql)
+            result = ctx.query(query.sql)
         except DataSourceConnectionError as exc:  # the driver's message names hosts: log it, do not show it
             return _fail(internal_error(logger, "The analytics database is not reachable", exc))
         except DataSourceError as exc:  # rejected, timed out or failed in the database

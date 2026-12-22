@@ -21,7 +21,7 @@ PostgreSQL / Supabase, role analytics_reader, schema analytics
 |---|---|
 | `get_schema()` | Approved tables/views with column types and the `COMMENT` descriptions from Phase 1. `SchemaInfo.to_prompt()` renders them as text for the LLM. |
 | `validate_query(sql)` | Runs the SQL guard only and returns a `GuardedQuery` (the SQL that would run, tables read, row limit). Used by the human approval step (Phase 4 to 6). |
-| `execute_query(sql)` | Validates, then runs read-only with a row limit and timeout. Returns a `QueryResult` (columns, rows, duration, `hit_row_limit`). |
+| `execute_query(sql, cancel)` | Validates, then runs read-only with a row limit and timeout. `cancel` (optional) is the `CancelToken` of a run: stopping the run interrupts the query (`RunCancelledError`). Returns a `QueryResult` (columns, rows, duration, `hit_row_limit`). |
 
 `execute_query` always calls the guard first. Database-specific subclasses only
 implement `_load_schema` and `_run`, so no implementation can skip the guard.
@@ -75,6 +75,7 @@ opens it inside the API process; there is no server and no network.
 | Settings | role defaults | `lock_configuration = true`: a query cannot switch the walls off |
 | SQL guard | one `SELECT` on approved views, `LIMIT` | same, and file, settings and catalog functions refused (`read_*`, `glob`, `getenv`, `duckdb_*`, `pragma_*`, `query`, ...) |
 | Timeout | `statement_timeout` | a timer interrupts the query |
+| Stop by a person | cancel request over a second connection | `interrupt()` |
 
 `tests/test_uploads.py` runs forbidden statements past the guard and shows that
 DuckDB itself refuses them.

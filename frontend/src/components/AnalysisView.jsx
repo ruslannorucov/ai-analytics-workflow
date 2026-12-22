@@ -1,16 +1,17 @@
 import { useEffect, useRef } from 'react';
 
 import {
-  calculationSource, chartEditMark, FINAL_TAB, finalReportMark, resultRuns, runLabel,
+  calculationSource, chartEditMark, FINAL_TAB, finalReportMark, mainRun, resultRuns, runLabel, runNote,
 } from '../state/chat';
 import { useFinalReport } from '../state/useFinalReport';
-import { FINAL_RUN_STATUSES, insightReport, isFinished, isUnanswerable, openApproval } from '../state/runState';
+import { endedWithoutResult, FINAL_RUN_STATUSES, insightReport, isFinished, isUnanswerable, openApproval } from '../state/runState';
 import ApprovalCard from './ApprovalCard';
 import FinalReport from './FinalReport';
-import { relativeDay } from './format';
-import { AlertIcon, ReplayIcon } from './icons';
+import { localTimes, relativeDay } from './format';
+import { AlertIcon, ReplayIcon, StopIcon } from './icons';
 import { Notice } from './Notice';
 import Report from './Report';
+import { RunAgainButton } from './RunButtons';
 import SqlDetails from './SqlDetails';
 import WorkflowCanvas from './WorkflowCanvas';
 
@@ -22,6 +23,7 @@ import WorkflowCanvas from './WorkflowCanvas';
 export default function AnalysisView({
   analysis, runId, onPickRun, finalOpen, onCombine, state, workflow, stream, replaying, dataset, onReplay,
   onStopReplay, onFollowUp, messages, onOpenChat,
+  onStop, onRunAgain,
 }) {
   const open = openApproval(state);
   const finished = isFinished(state);
@@ -83,7 +85,8 @@ export default function AnalysisView({
                   title={run.question}
                 >
                   <span className="result-tab-num">{run.seq}</span>
-                  {runLabel(run, messages)}
+                  <span className="result-tab-text">{runLabel(run, messages)}</span>
+                  {runNote(run, messages) && <span className="result-tab-note">{runNote(run, messages)}</span>}
                 </button>
               ))}
               {final && (
@@ -125,12 +128,14 @@ export default function AnalysisView({
           <FromChat
             run={shown}
             source={calculationSource(messages, shown.id)}
-            onBack={() => onPickRun(runs[0].id)}
+            onBack={() => onPickRun(mainRun(runs).id)}
             onOpenChat={onOpenChat}
           />
         )}
 
-        {!showFinal && <WorkflowCanvas key={runId} state={state} workflow={workflow} replaying={replaying} />}
+        {!showFinal && (
+          <WorkflowCanvas key={runId} state={state} workflow={workflow} replaying={replaying} onStop={() => onStop(runId)} />
+        )}
 
         {!showFinal && state.approvals.length > 0 && (
           <section className="stack" aria-label="Your reviews">
@@ -156,6 +161,7 @@ export default function AnalysisView({
               replaying={replaying}
               chartRevision={chartEditMark(messages, state.runId)}
               onReplay={onReplay}
+              onRunAgain={onRunAgain && (() => onRunAgain(runId))}
               onFollowUp={onFollowUp}
             />
           </div>
@@ -206,7 +212,7 @@ function DecisionBubble({ decision, plan }) {
 }
 
 /** The end of the run: the full report and the SQL behind it, or why there is no answer. */
-function Result({ state, dataset, replaying, chartRevision, onReplay, onFollowUp }) {
+function Result({ state, dataset, replaying, chartRevision, onReplay, onRunAgain, onFollowUp }) {
   const report = insightReport(state);
   const replayButton = !replaying && (
     <button type="button" className="btn" onClick={onReplay}>
@@ -217,20 +223,26 @@ function Result({ state, dataset, replaying, chartRevision, onReplay, onFollowUp
 
   if (!report) {
     const message = {
-      rejected: 'You stopped this analysis, so there is no answer. Start a new analysis with more detail for another attempt.',
+      rejected: 'You rejected it, so there is no answer. Run it again, or start a new analysis with more detail.',
+      cancelled: 'You stopped this run, so there is no answer.',
     }[state.status] ?? (state.result?.error || 'The run ended without an answer.');
     // The data cannot answer it (e.g. masked names): an answer from the analyst, not an error.
     const notPossible = isUnanswerable(state);
+    const tone = notPossible ? 'is-wait' : state.status === 'cancelled' ? '' : 'is-bad';
+    const canRunAgain = onRunAgain && !replaying && !notPossible && endedWithoutResult(state.status);
     return (
       <section className="card result-empty" aria-label="Result">
         {notPossible && <div className="label">Not possible with this data</div>}
         <div className="row-gap">
-          <span className={`avatar ${notPossible ? 'is-wait' : 'is-bad'}`} aria-hidden="true">
-            <AlertIcon size={17} />
+          <span className={`avatar ${tone}`} aria-hidden="true">
+            {state.status === 'cancelled' ? <StopIcon size={15} /> : <AlertIcon size={17} />}
           </span>
-          <p className="answer-lead">{message}</p>
+          <p className="answer-lead">{localTimes(message)}</p>
         </div>
-        <div className="actions">{replayButton}</div>
+        <div className="actions">
+          {canRunAgain && <RunAgainButton key={state.runId} onRunAgain={onRunAgain} className="btn btn-primary" />}
+          {replayButton}
+        </div>
       </section>
     );
   }

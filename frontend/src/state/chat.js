@@ -1,6 +1,6 @@
 // The analysis chat without React: what the panel and the robot button decide on.
 
-import { FINAL_RUN_STATUSES } from './runState';
+import { endedWithoutResult, FINAL_RUN_STATUSES } from './runState';
 
 export const DEFAULT_INVITATION = 'Questions about this result? Ask your analyst.';
 
@@ -21,12 +21,16 @@ const LABEL_MAX = 42;
 
 /**
  * Where a calculation came from: the chat's calculation message for the run and the
- * user's question just before it. null for the run of the brief (or an unknown run).
+ * user's question just before it (for a calculation that was run again: the question of the
+ * first try). null for the run of the brief (or an unknown run).
  */
 export function calculationSource(messages, runId) {
   const index = messages.findIndex((m) => m.kind === 'calculation' && m.run_id === runId);
   if (index < 0) return null;
   const calculation = messages[index];
+  const { retry_of: retryOf } = calculation.details ?? {};
+  const first = retryOf && retryOf !== runId ? calculationSource(messages.slice(0, index), retryOf) : null;
+  if (first) return first;
   const question = messages.slice(0, index).reverse().find((m) => m.role === 'user');
   return { title: calculation.details?.title || null, task: calculation.details?.task ?? null, question: question?.content ?? null };
 }
@@ -37,6 +41,27 @@ export function runLabel(run, messages) {
   const text = (run.trigger === 'initial' ? run.question : calculationSource(messages, run.id)?.title || run.question)
     || 'Calculation';
   return text.length > LABEL_MAX ? `${text.slice(0, LABEL_MAX - 1).trimEnd()}…` : text;
+}
+
+/** The run of the brief: the newest one with a result, or the newest try when none has one. */
+export function mainRun(runs) {
+  const tries = runs.filter((run) => run.trigger === 'initial');
+  return tries.findLast((run) => !endedWithoutResult(run.status)) ?? tries.at(-1) ?? runs[0];
+}
+
+/** Why a result tab has no result, in a word or two ('' when it has one, or still works). */
+export function runNote(run, messages) {
+  if (unanswerableRuns(messages).has(run.id)) return 'Not possible';
+  return { failed: 'Failed', cancelled: 'Stopped', rejected: 'Rejected' }[run.status] ?? '';
+}
+
+/** What "again" can repeat for the newest message: 'message' (an unanswered question), 'run' or null. */
+export function retryKind(message, messages) {
+  if (message.id !== messages.at(-1)?.id) return null; // the chat went on
+  if (message.details?.result_of != null) {
+    return message.run_id && !message.details.unanswerable && endedWithoutResult(message.details.status) ? 'run' : null;
+  }
+  return message.kind === 'error' && !message.run_id ? 'message' : null;
 }
 
 /** Offers of a calculation that were taken (by the button or a yes in the chat), by message id. */

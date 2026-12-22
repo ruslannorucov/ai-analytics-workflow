@@ -11,7 +11,7 @@ overloaded or out of quota.
 """
 
 from .budget import TokenBudget, TokenUsage
-from .client import LlmCall, LlmClient, LlmFallback, StructuredLlm
+from .client import CancellableLlm, LlmCall, LlmClient, LlmFallback, StructuredLlm
 from .errors import BudgetExceededError, LlmCallError, LlmError, LlmOutputError
 from .factory import SUPPORTED_PROVIDERS, create_chat_model, create_llm_client
 from .pricing import ModelPrice, price_table
@@ -19,6 +19,7 @@ from .pricing import ModelPrice, price_table
 __all__ = [
     "SUPPORTED_PROVIDERS",
     "BudgetExceededError",
+    "CancellableLlm",
     "LlmCall",
     "LlmCallError",
     "LlmClient",

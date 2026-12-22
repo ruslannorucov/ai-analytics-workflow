@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
+  cancelRun,
   createAnalysis,
   deleteAnalysis,
   deleteUpload,
@@ -13,6 +14,7 @@ import {
   listAnalyses,
   listDatasets,
   listUploads,
+  retryRun,
   setAccessCode,
   uploadFile,
 } from './api/client';
@@ -155,7 +157,7 @@ export default function App() {
   // A calculation from the chat is the newest run: show it in the middle, where its SQL waits
   // for approval (on a phone the chat covers the screen, so it steps aside).
   // A chart the chat changed: show that report, where the change is. A final report: show it.
-  const { send: sendToChat, accept: acceptInChat, combine: combineInChat, unlock: unlockChatCode } = chat;
+  const { send: sendToChat, accept: acceptInChat, combine: combineInChat, retry: retryInChat, resend: resendInChat, unlock: unlockChatCode } = chat;
   const afterAnswer = useCallback(
     (answer) => {
       if (answer?.kind === 'final_report') {
@@ -192,6 +194,34 @@ export default function App() {
   const acceptOffer = useCallback(async (offer) => afterAnswer(await acceptInChat(offer)), [acceptInChat, afterAnswer]);
 
   const unlockChat = useCallback(async (code) => afterAnswer(await unlockChatCode(code)), [unlockChatCode, afterAnswer]);
+
+  const retryMessage = useCallback(
+    async (message) => afterAnswer(await retryInChat(message, finalOpen ? null : runId)),
+    [retryInChat, afterAnswer, runId, finalOpen],
+  );
+  const resend = useCallback(async () => afterAnswer(await resendInChat()), [resendInChat, afterAnswer]);
+
+  // -- stop and run again ---------------------------------------------------------------------
+  // The stopped run is shown while it ends: its events say when that is.
+  const stopRun = useCallback(
+    async (id) => {
+      await cancelRun(id);
+      setPickedRunId(id);
+      refreshAnalysis(analysisId);
+    },
+    [analysisId, refreshAnalysis],
+  );
+  // A new run of the same analysis: the newest one, so it is what the middle shows.
+  const runAgain = useCallback(
+    async (id) => {
+      await retryRun(id);
+      setPickedRunId(null);
+      refreshAnalysis(analysisId);
+      refreshAnalyses();
+      reloadChat();
+    },
+    [analysisId, refreshAnalysis, refreshAnalyses, reloadChat],
+  );
 
   const showRun = useCallback((id) => {
     setPickedRunId(id);
@@ -423,6 +453,8 @@ export default function App() {
             onFollowUp={askAnalyst}
             messages={chat.messages}
             onOpenChat={chatOpen ? null : openChat}
+            onStop={stopRun}
+            onRunAgain={busy ? null : runAgain}
           />
         )}
         {analysisId && !chatOpen && (
@@ -446,6 +478,10 @@ export default function App() {
           onSend={askAnalyst}
           onUnlock={unlockChat}
           onAccept={acceptOffer}
+          onRetry={retryMessage}
+          onResend={resend}
+          onStop={stopRun}
+          onRunAgain={runAgain}
           onShowRun={showRun}
           onNewAnalysis={newAnalysis}
           onClose={() => setChatOpen(false)}
