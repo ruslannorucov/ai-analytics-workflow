@@ -13,7 +13,7 @@ from uuid import UUID
 from pydantic import ValidationError
 
 from app.agents.charts import charts_for
-from app.history import Run, RunStep
+from app.history import ReportEdit, Run, RunStep
 from app.models.agent_outputs import (
     AnalysisPlan,
     CapabilityGap,
@@ -53,7 +53,9 @@ class ReportContent:
     review_note: str | None  # the Insight Agent's warning, shown when the run needs review
     plan: AnalysisPlan | None
     analysis: SqlAnalysisResult | None
-    charts: list[ChartSpec]
+    charts: list[ChartSpec]  # what the report shows: the newest edit, else the agents' charts
+    original_charts: list[ChartSpec]  # the agents' charts (or our suggestion for older runs)
+    edit_version: int  # 0: as the agents made it
     quality: QualityReport | None
     dataset_name: str
     gaps: list[CapabilityGap]  # parts of the question the platform could not do
@@ -63,11 +65,14 @@ class ReportContent:
         return key_metrics(self.insight, self.analysis)
 
 
-def build_report_content(run: Run, steps: list[RunStep], dataset_name: str | None = None) -> ReportContent:
+def build_report_content(
+    run: Run, steps: list[RunStep], dataset_name: str | None = None, edit: ReportEdit | None = None
+) -> ReportContent:
     """Collect the latest result of each agent. Raises ReportNotAvailableError without an insight.
 
-    Charts: the ones the run recorded; a run from before charts gets our code's suggestion,
-    drawn from its stored sample rows.
+    Charts: the newest edit when there is one (app/reports/edits.py checked it before it
+    was stored), else the ones the run recorded; a run from before charts gets our code's
+    suggestion, drawn from its stored sample rows.
     """
     insight_step = _latest_result(steps, NodeId.INSIGHT)
     if insight_step is None:
@@ -88,6 +93,8 @@ def build_report_content(run: Run, steps: list[RunStep], dataset_name: str | Non
         raise ReportNotAvailableError("The stored results of this run cannot be read as a report.") from None
     if insight.payload is None:
         raise ReportNotAvailableError("The Insight Agent recorded no report for this run.")
+    original = (insight.charts or _charts(insight.payload, analysis)) if analysis else []
+    edited = [ChartSpec.model_validate(chart) for chart in edit.charts] if edit else None
 
     return ReportContent(
         run_id=run.id,
@@ -102,7 +109,9 @@ def build_report_content(run: Run, steps: list[RunStep], dataset_name: str | Non
         review_note=insight.error or insight_step.error,
         plan=plan,
         analysis=analysis,
-        charts=(insight.charts or _charts(insight.payload, analysis)) if analysis else [],
+        charts=original if edited is None else edited,
+        original_charts=original,
+        edit_version=edit.version if edit else 0,
         quality=quality,
         dataset_name=dataset_name or run.dataset,
         gaps=orchestrator.capability_gaps if orchestrator else [],

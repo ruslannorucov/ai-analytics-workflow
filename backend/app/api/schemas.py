@@ -5,6 +5,8 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from app.history import Analysis, AnalysisMessage, AnalysisSummary, CapabilityGapRecord, Run, RunStep, Upload
+from app.models.agent_outputs import ChartSpec
+from app.reports import MAX_EDIT_CHARTS
 
 
 class RunCreate(BaseModel):
@@ -71,6 +73,18 @@ class DatasetSummary(BaseModel):
 class DatasetList(BaseModel):
     default: str
     items: list[DatasetSummary]
+
+
+class ReportCharts(BaseModel):
+    charts: list[ChartSpec] = Field(description="The charts the report shows now.")
+    original: list[ChartSpec] = Field(description="The charts the agents made (or suggested for older runs).")
+    version: int = Field(description="The saved edit shown now; 0: the report as the agents made it.")
+
+
+class ReportChartsUpdate(BaseModel):
+    charts: list[ChartSpec] = Field(max_length=MAX_EDIT_CHARTS, description="The charts, in their order.")
+    base_version: int = Field(ge=0, description="The version the edit started from (from GET .../report/charts).")
+    source: Literal["panel", "chat"] = "panel"
 
 
 class RunDetail(Run):

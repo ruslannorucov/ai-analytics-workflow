@@ -215,3 +215,23 @@ export const RobotIcon = (p) => (
     <path d="M10 14.1c1.2.8 2.8.8 4 0M2.5 10v2.5M21.5 10v2.5M8.5 17l-1 3.5M15.5 17l1 3.5" />
   </Svg>
 );
+export const EditIcon = (p) => (
+  <Svg {...p}>
+    <path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4" />
+  </Svg>
+);
+export const UndoIcon = (p) => (
+  <Svg {...p}>
+    <path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3" />
+  </Svg>
+);
+export const ArrowUpIcon = (p) => (
+  <Svg {...p}>
+    <path d="M12 19V5M6 11l6-6 6 6" />
+  </Svg>
+);
+export const ArrowDownIcon = (p) => (
+  <Svg {...p}>
+    <path d="M12 5v14M6 13l6 6 6-6" />
+  </Svg>
+);

@@ -135,6 +135,7 @@ frontend/
       useDataset.js     the dataset of the next analysis, remembered in localStorage
       workflow.js       workflow nodes in display order; the picture of one run (file or database), tested
       uploads.js        uploaded files as datasets, profile summary, file checks, tested
+      charts.js         chart data from query rows, as in the PDF; edit helpers, tested
     components/
       Sidebar.jsx       new analysis, analyses, data sources
       Header.jsx        title, theme switch
@@ -144,6 +145,8 @@ frontend/
       WorkflowCanvas.jsx React Flow graph, the line on what happens now, step details
       ApprovalCard.jsx  plan review and SQL review cards
       Report.jsx        the full report
+      ReportCharts.jsx  figures of a report: draw, PNG, table view, edit panel, save, undo, reset
+      ChartView.jsx     one Chart.js chart (light and dark colours)
       SqlDetails.jsx    guard checks, attempts, SQL that ran
       Notice.jsx        one-line messages
       ChatLauncher.jsx  the robot button and its invitation bubble
@@ -183,8 +186,27 @@ The report on screen has the PDF's order (see [api.md](api.md#report-pdf)): the
 answer first (title, question, key numbers, summary, figures, key findings,
 recommendations, possible causes), then "How this report was made" with
 disclosures for the approach, calculations, data quality and limitations, the
-SQL and the run details. Figures show their title and caption; the chart itself
-is in the PDF until interactive charts arrive (M1 PR 7b).
+SQL and the run details.
+
+**Questions as tabs.** An analysis with more than one run shows a tab per
+question above the canvas: the brief first, then each calculation from the chat,
+named by its short title. Each tab has its own report and PDF.
+
+**Figures (M1 PR 7b).** `ReportCharts.jsx` reads the charts from
+`GET /runs/{id}/report/charts` (the agents' charts with people's edits) and draws
+each with Chart.js (`ChartView.jsx`) from the run's stored query rows in the run
+state; `state/charts.js` holds the rules shared with the PDF (labels, bar limit,
+short numbers, source line). Each figure has a tooltip on hover, a legend only for
+2-3 series, "Show data" (its table view), "Download as PNG" (title, explanation
+and source drawn into the picture) and, outside replays, an edit button.
+
+**Editing.** The edit button opens a form under the figure: title, explanation,
+data (query), chart type, x column, values (number columns only), move up/down,
+remove; "Add chart" adds one from the results. Changes are a draft until Save,
+which stores a new version (the server checks every chart); "Edited" marks charts
+that differ from the agents'. Undo and "Reset to original" go back. Colours:
+the PDF's green, orange and blue, with their own dark-mode steps, both checked
+with the dataviz palette validator.
 
 "PDF" in the report is a plain link to `GET /api/runs/{id}/report.pdf`; the
 browser downloads the file the backend builds (see [api.md](api.md#report-pdf)).
@@ -224,7 +246,3 @@ The workflow picture of a run depends on its data (`workflowFor` in
 `state/workflow.js`): nodes marked `only_for` in `GET /workflow` are left out of
 the other runs. A run about a file starts with the **Excel Agent** (its output is
 the file profile); a database run, and every run from before, has no Excel node.
-
-## Not yet (placeholders only)
-
-- Charts in the report.

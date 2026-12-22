@@ -1,10 +1,11 @@
 import { reportPdfUrl } from '../api/client';
 import {
   activeNodeId, analysisPlan, analysisResult, capabilityGaps, findingCheck, insightReport, isFinished, keyMetrics,
-  qualityReport, reportCharts,
+  qualityReport,
 } from '../state/runState';
 import { formatDuration, formatMetric, formatNumber, humanize } from './format';
 import { AlertIcon, CheckIcon, DownloadIcon, FlaskIcon, QualityIcon } from './icons';
+import ReportCharts from './ReportCharts';
 
 
 /** The Data Quality Agent's checks: problems first, then how many passed. */
@@ -51,27 +52,13 @@ function evidenceText(names, metrics) {
     .join('; ');
 }
 
-/** Figure n: its message as title and one sentence to read it by (the drawing comes with dashboards). */
-function Figure({ number, chart }) {
-  return (
-    <figure className="figure">
-      <figcaption>
-        <div className="figure-title">
-          <span className="muted">Figure {number}</span> {chart.title}
-        </div>
-        {chart.caption && <p className="small">{chart.caption}</p>}
-      </figcaption>
-      <p className="soon-box">The chart is in the PDF. Interactive charts come in the next version.</p>
-    </figure>
-  );
-}
-
 /**
  * The Insight Agent's report in the same order as the PDF: the answer first (title, question,
  * key numbers, summary, figures, findings, recommendations, possible causes), then how it was
  * made (approach, calculations, data quality and limitations, the SQL, run details).
+ * `editable`: the figures can be edited (not while a run is replayed).
  */
-export default function Report({ state, dataset, children }) {
+export default function Report({ state, dataset, editable = false, children }) {
   const report = insightReport(state);
 
   if (!report) {
@@ -91,7 +78,6 @@ export default function Report({ state, dataset, children }) {
   const metrics = keyMetrics(state);
   const analysis = analysisResult(state);
   const plan = analysisPlan(state);
-  const charts = reportCharts(state);
   const rows = analysis?.queries.reduce((sum, q) => sum + q.row_count, 0);
   const quality = qualityReport(state);
   const gaps = capabilityGaps(state);
@@ -148,9 +134,7 @@ export default function Report({ state, dataset, children }) {
         ))}
       </section>
 
-      {charts.map((chart, index) => (
-        <Figure key={`${chart.query}-${chart.title}`} number={index + 1} chart={chart} />
-      ))}
+      {analysis && <ReportCharts runId={state.runId} analysis={analysis} editable={editable} />}
 
       <section className="stack">
         <h3 className="label tone-text-ok">

@@ -1764,3 +1764,142 @@ code {
 .chat-msg .label {
   margin: 0;
 }
+
+/* -- result tabs: one per question of an analysis ------------------------------------------------ */
+.result-tabs {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--bd);
+  scrollbar-width: thin;
+}
+.result-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  max-width: 320px;
+  padding: 8px 12px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--mu);
+  font: inherit;
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.result-tab:hover {
+  color: var(--tx);
+}
+.result-tab.is-on {
+  border-bottom-color: var(--pr);
+  color: var(--tx);
+  font-weight: 600;
+}
+.result-tab-num {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  border-radius: 10px;
+  background: var(--sf2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* -- report figures and their editor ------------------------------------------------------------ */
+.figure-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.figure-tools {
+  display: flex;
+  gap: 2px;
+}
+.chart-box {
+  position: relative;
+  width: 100%;
+}
+.figure-foot {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.edited-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--sf2);
+  color: var(--mu);
+  font-size: 11.5px;
+  font-weight: 600;
+  vertical-align: 2px;
+}
+.data-table-wrap {
+  max-height: 260px;
+  overflow: auto;
+}
+.data-table-wrap th {
+  position: sticky;
+  top: 0;
+  padding: 6px 0;
+  background: var(--sf);
+  text-align: left;
+  font-size: 12.5px;
+  color: var(--mu);
+}
+.data-table-wrap th.num {
+  text-align: right;
+}
+.figure-editing {
+  padding: 12px;
+  border: 1px solid var(--pr);
+  border-radius: 14px;
+}
+.chart-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--bd);
+}
+.editor-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px 14px;
+}
+.editor-grid label,
+.editor-grid fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.editor-grid input,
+.editor-grid select {
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid var(--bd);
+  border-radius: 9px;
+  background: var(--sf);
+  color: var(--tx);
+  font: inherit;
+  font-size: 14px;
+}
+.edit-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}

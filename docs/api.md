@@ -15,14 +15,15 @@ backend/app/
     workflow.py      GET /workflow
     analyses.py      POST /analyses, GET /analyses, GET /analyses/{id}, DELETE /analyses/{id} (M1),
                      GET and POST /analyses/{id}/messages (the analysis chat, M1 PR 5)
-    runs.py          POST /runs, GET /runs, GET /runs/{id}, POST /runs/{id}/approval,
+    runs.py          POST /runs, GET /runs, GET /runs/{id}, POST /runs/{id}/approval
+    reports.py       GET, PUT, DELETE /runs/{id}/report/charts, POST .../undo (chart edits, M1 PR 7b),
                      GET /runs/{id}/report.pdf
     events.py        GET /runs/{id}/events (SSE, Phase 5)
   workflow/          workflow definition, LangGraph graph, runner, background executor
   models/            statuses, node ids and structured agent outputs
   chat/              Analyst Chat Agent: the chat of an analysis (M1 PR 5)
   history/           run history in the app schema (RunRepository, role app_writer)
-  reports/           a run's report as a PDF file (ReportLab, embedded Noto Sans fonts)
+  reports/           a run's report: chart edits and the PDF file (ReportLab, embedded Noto Sans fonts)
   datasource/        Data Source Layer (Phase 2, role analytics_reader)
 ```
 
@@ -58,7 +59,11 @@ from the code, where every endpoint can be tried from the browser.
 | `GET /runs?limit=20&offset=0` | Most recent runs first (limit 1 to 100). | 200 |
 | `GET /runs/{id}` | One run with its steps (`steps` fills as agents run). | 200, 404, 422 not a UUID |
 | `GET /runs/{id}/events` | Live events of the run over SSE, from the start (or after `Last-Event-ID` / `?after=`) to `run_completed`. A finished run is replayed. See [live-events.md](live-events.md). | 200 `text/event-stream`, 404 |
-| `GET /runs/{id}/report.pdf` | The run's report as a PDF download. See "Report PDF" below. | 200 `application/pdf`, 404, 409 no report |
+| `GET /runs/{id}/report.pdf` | The run's report as a PDF download, with the edited charts. See "Report PDF" below. | 200 `application/pdf`, 404, 409 no report |
+| `GET /runs/{id}/report/charts` | The charts the report shows (`charts`), the agents' charts (`original`) and the saved edit shown (`version`, 0 = none). See "Report chart edits" below. | 200, 404, 409 no report |
+| `PUT /runs/{id}/report/charts` | Saves edited charts as a new version. Body: `{"charts": [...], "base_version": 0, "source": "panel"}`, at most 4 charts. Needs the access code. | 200, 401, 404, 409 no report or changed since `base_version`, 422 a chart cannot be drawn (reason in `detail`) |
+| `POST /runs/{id}/report/charts/undo` | Back to the version before the newest one. Needs the access code. | 200, 401, 404, 409 |
+| `DELETE /runs/{id}/report/charts` | Back to the agents' charts (every saved version is removed). Needs the access code. | 200, 401, 404, 409 |
 | `GET /capability-gaps?limit=50&offset=0` | The "I can't do this" log: parts of questions the platform could not do (`kind`: `capability`, `data` or `not_allowed`), with the run's question and dataset, most recent first (limit 1 to 200). Runs removed from the history are left out. See [agents.md](agents.md#i-cant-do-this-log). | 200 |
 | `POST /uploads?filename=Sales.xlsx&name=` | Uploads an Excel (`.xlsx`, `.xlsm`) or CSV (`.csv`, `.txt`) file (M1 PR 6). The body is the file's bytes (`application/octet-stream`), not a form. The file is read, its personal data is masked and its sheets are stored as tables; the original file is not kept. Returns the upload with its `profile` (tables, columns with type and period, masked columns) and a `Location` header. Its `id` (`file_...`) is the `dataset` of an analysis. See [datasets.md](datasets.md#uploaded-files-m1-pr-6). Needs the access code. | 201, 401, 413 larger than `UPLOAD_MAX_BYTES`, 422 empty or unreadable (the reason is in `detail`) |
 | `GET /uploads?limit=50` | Uploaded files, newest first (never their data). | 200 |
@@ -241,3 +246,22 @@ and subject as metadata.
   language the agents answer in (Azerbaijani letters like ə, ş, ğ), so the PDF
   embeds Noto Sans (SIL Open Font License, `app/reports/fonts/OFL.txt`); the
   built-in PDF fonts have only Western European letters.
+
+## Report chart edits
+
+A person can change how a report shows its results, never the results
+(M1 PR 7b). The edit panel in the Report (and, from PR 7c, the chat) saves
+the charts through `PUT /runs/{id}/report/charts`:
+
+- What can change: the chart type (`line`, `bar`, `hbar`), the query it draws,
+  the x column, up to 3 y columns, the title, the explanation (`caption`), the
+  order, and which charts appear (at most 4). Every chart is checked like the
+  Insight Agent's charts (`app/reports/edits.py`, `app/agents/charts.py`): the
+  query and columns exist, y holds numbers and at least 2 rows have a value.
+  The values are always the stored query rows.
+- Versions: each save is a row of `app.report_edits` (migration 014). The
+  agents' outputs in `app.run_steps` never change. `base_version` makes a save
+  fail with 409 when another save came first, so no edit is lost silently. Undo
+  removes the newest version; reset removes them all.
+- The PDF and later exports show the newest version; its "Run details" say that
+  the charts were edited.

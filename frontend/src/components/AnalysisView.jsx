@@ -60,17 +60,19 @@ export default function AnalysisView({
         </section>
 
         {runs.length > 1 && (
-          <div className="run-picker" role="group" aria-label="Calculations of this analysis">
+          <div className="result-tabs" role="tablist" aria-label="Questions of this analysis">
             {runs.map((run) => (
               <button
                 type="button"
+                role="tab"
                 key={run.id}
-                className={`chip ${run.id === runId ? 'is-on' : ''}`}
-                aria-pressed={run.id === runId}
+                className={`result-tab ${run.id === runId ? 'is-on' : ''}`}
+                aria-selected={run.id === runId}
                 onClick={() => onPickRun(run.id)}
                 title={run.question}
               >
-                {run.seq} · {runLabel(run, messages)}
+                <span className="result-tab-num">{run.seq}</span>
+                {runLabel(run, messages)}
               </button>
             ))}
           </div>
@@ -185,7 +187,7 @@ function Result({ state, dataset, replaying, onReplay, onFollowUp }) {
 
   return (
     <section className="card stack-lg" aria-label="Result">
-      <Report state={state} dataset={dataset}>
+      <Report state={state} dataset={dataset} editable={!replaying}>
         <details className="disclosure">
           <summary>Queries (SQL)</summary>
           <SqlDetails state={state} />

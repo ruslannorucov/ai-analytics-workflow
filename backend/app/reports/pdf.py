@@ -385,6 +385,8 @@ def _run_details(content: ReportContent, s: dict[str, ParagraphStyle], width: fl
         rows.append(("Result rows", f"{sum(q.row_count for q in content.analysis.queries):,}"))
     if content.total_tokens:
         rows.append(("Tokens", f"{content.total_tokens:,}"))
+    if content.edit_version:
+        rows.append(("Edits", f"Charts edited by a person (version {content.edit_version}); the numbers are unchanged."))
     data = [[Paragraph(_text(k), s["cell_head"]), Paragraph(_text(v), s["cell"])] for k, v in rows]
     table = Table(data, colWidths=[width * 0.22, width * 0.78])
     table.setStyle(TableStyle([

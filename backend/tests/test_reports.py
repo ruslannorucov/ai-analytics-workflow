@@ -191,3 +191,14 @@ def test_dataset_name_and_gaps():
     assert content.dataset_name == "Olist e-commerce"
     assert [g.request for g in content.gaps] == ["A forecast for 2019"]
     assert build_report_content(_run(), _steps()).dataset_name == "ecommerce"  # the id when no name is known
+
+
+def test_an_edit_replaces_the_charts_and_keeps_the_original():
+    from app.history import ReportEdit
+
+    original = build_report_content(_run(), _steps()).charts
+    edited = ChartSpec(query="Monthly late delivery rate", type="bar", x="month", y=["late_pct"], title="Edited")
+    edit = ReportEdit(run_id=RUN_ID, version=3, charts=[edited.model_dump()], source="panel", created_at=NOW)
+    content = build_report_content(_run(), _steps(), edit=edit)
+    assert content.charts == [edited] and content.original_charts == original and content.edit_version == 3
+    assert render_report_pdf(content).startswith(b"%PDF-")
