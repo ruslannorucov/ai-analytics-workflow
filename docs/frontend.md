@@ -123,23 +123,25 @@ result, and the same suggestions in an empty chat, send the question to the chat
 On the public demo the chat asks for the access code like a new analysis does,
 then sends the question again.
 
-## Dashboard page (M1)
+## Dashboards (M1)
 
-"Dashboards" in the sidebar lists the daily dashboards by name (`GET /dashboards`). An open
-dashboard has the whole screen: the sidebar becomes a drawer behind the menu button at every
-width (`.is-focused` in `styles.css`). From top to bottom: the day with arrows, the branch
-buttons, the key numbers against a usual day, the last four weeks, sales by hour, then bars
-by branch, part of the day and dish, and "How this was updated" with the checks and the
-approved SQL. Everything comes from one `GET /dashboards/{id}`; choosing a branch loads
-nothing. `src/state/dashboard.js` words the changes; the browser computes no number.
+"Add to dashboard" is under every chart of a report, and a plus beside every key number. It
+opens one dialog (`AddToDashboard.jsx`, hosted by `App.jsx`): the list of all dashboards and
+"New dashboard", which asks only for a name. Choosing one adds the result at once; "Undo"
+takes it off again. A chart is added as it is shown, with its edits.
 
-A change has its sign and, from 5%, an arrow and a colour. The line charts have a tooltip and
-"Show as a table"; the bars have their numbers written next to them.
+The dashboard page shows the key numbers, then the charts, in the places the server chose
+(`size` of a card). Each card names its data source and the day of its numbers, has "Show
+data" and "Open analysis", which opens the calculation it came from. The charts are the
+`ChartView` of the reports. See [dashboards.md](dashboards.md).
 
-The robot button opens the same `ChatPanel` as in an analysis, with the dashboard's own chat
-for the day shown (`useDashboardChat`). An offer card says "Needs a new analysis" with "Start
-new analysis" and "Not now". When the analysis starts, its page opens; there "From dashboard:
-..." leads back to that day. See [dashboards.md](dashboards.md#the-chat-of-a-dashboard).
+## Sidebar
+
+- **Dashboards** and **Analyses** are two sections, each with its own "New". A long list ends
+  with "Show all (n)"; the open item is always in the short list.
+- **Data sources** is folded by default and says which source the next analysis uses. The
+  arrow opens the list; the browser remembers it (`useStoredFlag`). The upload button is there
+  in both states.
 
 ## Stop and run again
 
@@ -190,12 +192,12 @@ frontend/
     state/
       runState.js       events -> screen state (+ selectors), tested
       runState.test.js  tests with the events of a real recorded run
-      location.js       #analysis=<id> or #dashboard=<id>&day= in the URL (older #run=<id> links still open), tested
-      dashboard.js      a dashboard without React: branch, days, wording of changes, bar lengths, tested
+      location.js       #analysis=<id> or #dashboard=<id> in the URL (older #run=<id> links still open), tested
+      dashboard.js      a dashboard without React: what is added, groups of cards, long lists, tested
       chat.js           chat rules without React: busy, invitation, message order, tested
       useChat.js        any recorded chat: messages, send, try again, access code
       useAnalysisChat.js the chat of the open analysis
-      useDashboardChat.js the chat of the open dashboard day
+      useStoredFlag.js  a yes/no choice, remembered in localStorage
       useTheme.js       light/dark, remembered in localStorage
       useDataset.js     the dataset of the next analysis, remembered in localStorage
       workflow.js       workflow nodes in display order; the picture of one run (file or database), tested
@@ -203,14 +205,15 @@ frontend/
       charts.js         chart data from query rows, as in the PDF; edit helpers, tested
       chartColors.js    a chart's colour rule -> series and bar colours, as in the PDF; tested
     components/
-      Sidebar.jsx       new analysis, dashboards, analyses, data sources
+      Sidebar.jsx       dashboards, analyses, data sources (folded)
       Header.jsx        title with rename, theme switch
       NewAnalysis.jsx   brief, dataset cards, file upload, sample briefs, access code
       FilePreview.jsx   an uploaded file: sheets, period, masked columns, remove
       AnalysisView.jsx  one analysis: brief, canvas, reviews, result
-      DashboardPage.jsx an open dashboard: loading, its chat, the way to a new analysis
-      DashboardView.jsx one day of a dashboard: key numbers, charts, checks, SQL
-      DashboardChart.jsx a line chart with the usual day dashed, and its table
+      NewDashboard.jsx  asks for the name of a new dashboard
+      DashboardPage.jsx an open dashboard: its cards
+      AddToDashboard.jsx the buttons on a report and the dialog with the dashboards
+      DataTable.jsx     the rows behind a chart
       WorkflowCanvas.jsx React Flow graph, the line on what happens now, step details
       RunButtons.jsx    status with stop, Run again, Continue from a step
       CopyButton.jsx    copies a text, shows a tick
@@ -223,7 +226,7 @@ frontend/
       SqlDetails.jsx    guard checks, attempts, SQL that ran
       Notice.jsx        one-line messages
       ChatLauncher.jsx  the robot button and its invitation bubble
-      ChatPanel.jsx     the chat (analysis or dashboard): messages, offer, calculation, chart change, final report and new analysis cards, input
+      ChatPanel.jsx     the chat of an analysis: messages, offer, calculation, chart change, final report and new analysis cards, input
       FinalReport.jsx   the final report: overall answer, takeaways, one section per result (live charts), appendix
 ```
 

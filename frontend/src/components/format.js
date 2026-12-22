@@ -77,6 +77,13 @@ export function localTimes(text, { now = new Date(), timeZone } = {}) {
   });
 }
 
+/** "22 Dec 2026" */
+export const formatDay = (iso) =>
+  new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+
+/** Shown when a demo visitor changes something without the access code (HTTP 401). */
+export const NEEDS_CODE = 'Changes in this demo need the access code. Start an analysis once to enter it.';
+
 export function relativeDay(iso) {
   const date = new Date(iso);
   const today = new Date();

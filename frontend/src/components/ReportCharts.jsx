@@ -4,11 +4,14 @@ import {
   ApiError, getReportCharts, resetReportCharts, saveReportCharts, undoReportCharts,
 } from '../api/client';
 import {
-  CHART_TYPES, MAX_CHARTS, chartQuery, chartSeries, humanizeColumn, isEdited, move, newChart, numberColumns,
+  CHART_TYPES, MAX_CHARTS, chartQuery, humanizeColumn, isEdited, move, newChart, numberColumns,
   sourceLine,
 } from '../state/charts';
 import { fitColours, HUES } from '../state/chartColors';
+import { chartCard } from '../state/dashboard';
+import { AddToDashboardButton } from './AddToDashboard';
 import ChartView from './ChartView';
+import DataTable from './DataTable';
 import { ArrowDownIcon, ArrowUpIcon, DownloadIcon, EditIcon, PlusIcon, TrashIcon, UndoIcon } from './icons';
 
 const EDIT_LOCKED = 'Editing this demo needs the access code. Start an analysis once to enter it.';
@@ -91,8 +94,11 @@ function figurePng(chartCanvas, title, caption, source) {
   return out.toDataURL('image/png');
 }
 
-/** One figure: its message as title, a sentence to read it by, the chart, the data and the source. */
-function Figure({ number, chart, query, edited, onEdit }) {
+/**
+ * One figure: its message as title, a sentence to read it by, the chart, the data and the source.
+ * runId: the run it can be added to a dashboard from (null while its changes are not saved).
+ */
+function Figure({ number, chart, query, edited, onEdit, runId }) {
   const view = useRef(null);
   const [showData, setShowData] = useState(false);
   const source = sourceLine(chart, query);
@@ -128,41 +134,15 @@ function Figure({ number, chart, query, edited, onEdit }) {
       <ChartView ref={view} chart={chart} query={query} label={`${chart.title}. ${source}`} />
       <div className="figure-foot">
         <span className="muted small">{source}</span>
-        <button type="button" className="link-btn small" onClick={() => setShowData((v) => !v)} aria-expanded={showData}>
-          {showData ? 'Hide data' : 'Show data'}
-        </button>
+        <div className="figure-actions">
+          <button type="button" className="link-btn small" onClick={() => setShowData((v) => !v)} aria-expanded={showData}>
+            {showData ? 'Hide data' : 'Show data'}
+          </button>
+          {runId && <AddToDashboardButton card={chartCard(runId, chart)} label={chart.title} />}
+        </div>
       </div>
       {showData && <DataTable chart={chart} query={query} />}
     </figure>
-  );
-}
-
-/** The values behind a chart: its table view (for screen readers, and to read exact numbers). */
-function DataTable({ chart, query }) {
-  const { labels, series } = chartSeries(chart, query);
-  return (
-    <div className="data-table-wrap">
-      <table className="kv-table">
-        <thead>
-          <tr>
-            <th>{humanizeColumn(chart.x)}</th>
-            {series.map((s) => (
-              <th key={s.column} className="num">{humanizeColumn(s.column)}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {labels.map((label, i) => (
-            <tr key={`${label}-${i}`}>
-              <td>{label}</td>
-              {series.map((s) => (
-                <td key={s.column} className="num">{s.values[i] === null ? '' : s.values[i].toLocaleString('en-US')}</td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
   );
 }
 
@@ -322,6 +302,7 @@ export default function ReportCharts({ runId, analysis, revision = 0 }) {
               query={query}
               edited={isEdited(chart, data.original)}
               onEdit={() => (open === index ? setOpen(null) : start(index))}
+              runId={editing ? null : runId}
             />
             {open === index && (
               <ChartEditor

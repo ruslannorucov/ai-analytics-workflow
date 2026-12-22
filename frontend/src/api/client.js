@@ -100,23 +100,21 @@ export const getFinalReport = (analysisId) => request(`/analyses/${analysisId}/f
 /** The "Combine results" button: a new version of the final report; returns chat messages. */
 export const combineResults = (analysisId) => request(`/analyses/${analysisId}/final-report`, { method: 'POST' });
 
-/** The dashboards by name: { items: [{ id, title, dataset_name, latest_day, updated_at, ... }] }. */
+/** The dashboards, the last changed first: { items: [{ id, title, card_count, updated_at }] }. */
 export const listDashboards = () => request('/dashboards');
-/** One day of a dashboard with all its numbers (day null: the latest day with data). */
-export const getDashboard = (id, day = null) => request(`/dashboards/${encodeURIComponent(id)}${day ? `?day=${day}` : ''}`);
-
-const dashboardMessages = (id, day, rest = '') => `/dashboards/${encodeURIComponent(id)}/messages${rest}?day=${day}`;
-/** The chat of one day of a dashboard: { items: [messages, oldest first] }. */
-export const listDashboardMessages = (id, day) => request(dashboardMessages(id, day));
-/** Ask about that day. scope: the branch chosen on screen; editOf: as in sendMessage. */
-export const sendDashboardMessage = (id, day, text, scope = null, editOf = null) =>
-  request(dashboardMessages(id, day), { method: 'POST', body: JSON.stringify({ text, scope, edit_of: editOf }) });
-/** Answer the question behind an error message again. */
-export const retryDashboardMessage = (id, day, messageId, scope = null) =>
-  request(dashboardMessages(id, day, `/${messageId}/retry`), { method: 'POST', body: JSON.stringify({ scope }) });
-/** The "Start new analysis" button of an offer: the answer's details.analysis_id is the new analysis. */
-export const acceptDashboardOffer = (id, day, messageId) =>
-  request(dashboardMessages(id, day, `/${messageId}/accept`), { method: 'POST' });
+/** One dashboard with its cards in page order. */
+export const getDashboard = (id) => request(`/dashboards/${encodeURIComponent(id)}`);
+/** A new dashboard, empty or with its first card (chartCard, numberCard in state/dashboard.js). */
+export const createDashboard = (title, card = null) =>
+  request('/dashboards', { method: 'POST', body: JSON.stringify({ title, card }) });
+export const renameDashboard = (id, title) =>
+  request(`/dashboards/${id}`, { method: 'PATCH', body: JSON.stringify({ title }) });
+/** Remove a dashboard from the list; the analyses behind its cards stay. */
+export const deleteDashboard = (id) => request(`/dashboards/${id}`, { method: 'DELETE' });
+/** Copy a result of a finished run to a dashboard; returns { id } of the new card. */
+export const addDashboardCard = (id, card) =>
+  request(`/dashboards/${id}/cards`, { method: 'POST', body: JSON.stringify(card) });
+export const removeDashboardCard = (id, cardId) => request(`/dashboards/${id}/cards/${cardId}`, { method: 'DELETE' });
 
 /** Uploaded Excel/CSV files, newest first: { items: [{ id, name, filename, profile, ... }] }. */
 export const listUploads = () => request('/uploads');

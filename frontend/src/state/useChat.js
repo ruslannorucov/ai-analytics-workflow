@@ -5,7 +5,7 @@ import { mergeMessages } from './chat';
 
 /**
  * A recorded chat: its messages, and send() that asks the analyst. `id` says which chat it is
- * (null: none). `calls` are its requests (useAnalysisChat, useDashboardChat), each returning { items }:
+ * (null: none). `calls` are its requests (useAnalysisChat), each returning { items }:
  *   list(id)
  *   send(id, text, { shown, offerId, combine, retryId, editOf })
  * While the answer is on its way, `pending` is { text, editOf }: the user's words, shown at once

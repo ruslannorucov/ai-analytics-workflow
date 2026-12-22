@@ -16,7 +16,6 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 
-from app.datasets import UnknownDatasetError
 from app.history import ReportEditConflictError, RunRepository
 from app.reports import (
     EXPORT_FORMATS,
@@ -128,7 +127,7 @@ def _content(runs: RunRepository, run_id: UUID, datasets=None) -> ReportContent:
     run = runs.get_run(run_id)
     if run is None:
         raise HTTPException(status_code=404, detail=f"Run {run_id} not found.")
-    name = _dataset_name(datasets, run.dataset) if datasets is not None else None
+    name = datasets.name_of(run.dataset) if datasets is not None else None
     try:
         return build_report_content(run, runs.list_steps(run_id), name, runs.latest_report_edit(run_id))
     except ReportNotAvailableError as exc:
@@ -137,10 +136,3 @@ def _content(runs: RunRepository, run_id: UUID, datasets=None) -> ReportContent:
 
 def _charts(content: ReportContent) -> ReportCharts:
     return ReportCharts(charts=content.charts, original=content.original_charts, version=content.edit_version)
-
-
-def _dataset_name(datasets, dataset_id: str) -> str:
-    try:
-        return datasets.get(dataset_id).name
-    except UnknownDatasetError:  # a removed upload or a dataset this server no longer offers
-        return "Uploaded file (removed)" if dataset_id.startswith("file_") else dataset_id

@@ -4,7 +4,7 @@ import datetime as dt
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.dashboards import DashboardSummary
 from app.history import Analysis, AnalysisMessage, AnalysisSummary, CapabilityGapRecord, Run, RunStep, Upload
@@ -87,18 +87,6 @@ class MessageRetry(BaseModel):
     run_id: UUID | None = Field(default=None, description="The run whose tab is open on screen, as in MessageCreate.")
 
 
-class DashboardMessageCreate(BaseModel):
-    text: str = Field(min_length=1, description="A question about the dashboard, in any language.",
-                      examples=["Which branch did best?"])
-    scope: str | None = Field(default=None, max_length=200,
-                              description="The branch chosen on screen: what \"here\" means. Empty: all.")
-    edit_of: int | None = Field(default=None, description="The id of your newest question, when this text replaces it.")
-
-
-class DashboardMessageRetry(BaseModel):
-    scope: str | None = Field(default=None, max_length=200, description="As in DashboardMessageCreate.")
-
-
 class MessageList(BaseModel):
     items: list[AnalysisMessage]  # oldest first
 
@@ -118,7 +106,35 @@ class DatasetList(BaseModel):
 
 
 class DashboardList(BaseModel):
-    items: list[DashboardSummary]
+    items: list[DashboardSummary]  # the last changed first
+
+
+class DashboardCardCreate(BaseModel):
+    """A result of a finished run to put on a dashboard: one of its charts, or one of its numbers."""
+
+    run_id: UUID
+    chart: ChartSpec | None = Field(default=None, description="The chart as the report shows it.")
+    metric: str | None = Field(default=None, min_length=1, description="The name of a number of the analysis.",
+                               examples=["q1_late_rate_latest"])
+
+    @model_validator(mode="after")
+    def _one_result(self):
+        if (self.chart is None) == (self.metric is None):
+            raise ValueError("Give either a chart or a metric.")
+        return self
+
+
+class DashboardCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=TITLE_LENGTH, examples=["Branch sales"])
+    card: DashboardCardCreate | None = Field(default=None, description="Its first card. Empty: an empty dashboard.")
+
+
+class DashboardUpdate(BaseModel):
+    title: str = Field(min_length=1, max_length=TITLE_LENGTH, description="A new name for the dashboard.")
+
+
+class DashboardCardAdded(BaseModel):
+    id: UUID = Field(description="The new card, to take it off again.")
 
 
 class ReportCharts(BaseModel):

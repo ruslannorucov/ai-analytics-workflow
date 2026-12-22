@@ -25,9 +25,11 @@ class Analysis(_Record):
     title: str
     brief: str
     dataset: str
-    kind: str  # analysis | dashboard (the chat of a dashboard day, without runs)
+    kind: str  # analysis | dashboard (the chat of a dashboard, without runs)
     created_at: dt.datetime
-    dashboard: str | None = None  # the dashboard it is the chat of, or whose chat started it
+    # The dashboard it is the chat of, or whose chat started it. So far only the daily
+    # dashboard of December 2026, which is gone; its analyses stay.
+    dashboard: str | None = None
     dashboard_day: dt.date | None = None
 
 
@@ -86,17 +88,30 @@ class FinalReport(_Record):
     created_at: dt.datetime
 
 
-class DashboardSnapshot(_Record):
-    """The computed numbers of a daily dashboard for one day (app.dashboard_snapshots)."""
+class Dashboard(_Record):
+    """A dashboard a person built (app.dashboards)."""
 
-    dashboard: str
-    day: dt.date
-    dataset: str
-    version: str  # fingerprint of the queries that made the numbers
-    content: dict[str, Any]  # DashboardNumbers (app/dashboards/models.py)
-    complete: bool
+    id: UUID
+    title: str
     created_at: dt.datetime
     updated_at: dt.datetime
+    card_count: int
+
+
+class DashboardCard(_Record):
+    """A result of an analysis on a dashboard (app.dashboard_cards), copied when it was added."""
+
+    id: UUID
+    dashboard_id: UUID
+    analysis_id: UUID
+    analysis_title: str | None  # None: the analysis was deleted
+    run_id: UUID
+    dataset: str  # the data source of this card
+    kind: str  # chart | number
+    content: dict[str, Any]  # CardContent (app/dashboards/models.py)
+    data_at: dt.datetime
+    position: int
+    created_at: dt.datetime
 
 
 class ReportEdit(_Record):

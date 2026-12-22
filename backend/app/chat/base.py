@@ -2,7 +2,7 @@
 
 A chat is a row of app.analyses with messages. A subclass says what the question is
 about (_ready) and how to answer it (_answer): AnalystChat for an analysis
-(service.py), DashboardChat for a day of a dashboard (app/dashboards/chat.py).
+(service.py), DashboardChat for a dashboard (app/dashboards/chat.py).
 """
 
 import logging
@@ -67,8 +67,7 @@ class RecordedChat:
         """Record the user's message and the agent's answer (in that order) and return both.
 
         shown: what the user has open on screen (what "this chart" means): the run whose tab is
-        open, or the branch chosen on a dashboard. edit_of: the newest question, which `text`
-        replaces. Raises what _ready raises, and EditNotPossibleError.
+        open. edit_of: the newest question, which `text` replaces. Raises what _ready raises, and EditNotPossibleError.
         """
         chat, basis = self._ready(chat_id)
         history = current_messages(self.repository.list_messages(chat_id))

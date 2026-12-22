@@ -37,7 +37,8 @@ from .models import (
     AnalysisMessage,
     AnalysisSummary,
     CapabilityGapRecord,
-    DashboardSnapshot,
+    Dashboard,
+    DashboardCard,
     FinalReport,
     ReportEdit,
     Run,
@@ -58,7 +59,10 @@ _ANALYSIS_COLUMNS = "id, title, brief, dataset, kind, created_at, dashboard, das
 _UPLOAD_COLUMNS = "id, name, filename, size_bytes, profile, data_bytes, created_at"
 _EDIT_COLUMNS = "run_id, version, charts, source, created_at"
 _FINAL_COLUMNS = "analysis_id, version, run_ids, content, source, model, created_at"
-_SNAPSHOT_COLUMNS = "dashboard, day, dataset, version, content, complete, created_at, updated_at"
+_DASHBOARD_COLUMNS = """d.id, d.title, d.created_at, d.updated_at,
+    (SELECT count(*) FROM app.dashboard_cards c WHERE c.dashboard_id = d.id) AS card_count"""
+_CARD_COLUMNS = """c.id, c.dashboard_id, c.analysis_id, c.run_id, c.dataset, c.kind, c.content, c.data_at, c.position,
+    c.created_at, CASE WHEN a.hidden_at IS NULL THEN a.title END AS analysis_title"""
 _MESSAGE_COLUMNS = "id, analysis_id, seq, role, kind, content, run_id, details, model, total_tokens, created_at"
 TITLE_LENGTH = 120
 _EVENT_COLUMNS = "id, run_id, seq, event_type, node_id, payload, created_at"
@@ -76,6 +80,18 @@ class RunHistoryUnavailableError(RunHistoryError):
 
 class RunNotFoundError(RunHistoryError):
     """No run (or step) with that id, or it is already finished."""
+
+
+class DashboardNotFoundError(RunHistoryError):
+    """No dashboard (or card on it) with that id, or it was deleted."""
+
+
+class DashboardCardExistsError(RunHistoryError):
+    """The same result is already on the dashboard."""
+
+
+class DashboardFullError(RunHistoryError):
+    """The dashboard holds as many cards as a page can show."""
 
 
 class ReportEditConflictError(RunHistoryError):
@@ -371,43 +387,99 @@ class RunRepository:
             ).one()
         return FinalReport.model_validate(row)
 
-    # -- dashboard snapshots ----------------------------------------------------------
+    # -- dashboards ---------------------------------------------------------------------
 
-    def get_dashboard_snapshot(self, dashboard: str, day: dt.date) -> DashboardSnapshot | None:
+    def create_dashboard(self, title: str) -> Dashboard:
         with self._transaction() as conn:
             row = conn.execute(
-                text(f"SELECT {_SNAPSHOT_COLUMNS} FROM app.dashboard_snapshots "
-                     "WHERE dashboard = :dashboard AND day = :day"),
-                {"dashboard": dashboard, "day": day},
-            ).one_or_none()
-        return DashboardSnapshot.model_validate(row) if row else None
+                text("INSERT INTO app.dashboards (title) VALUES (:title) "
+                     "RETURNING id, title, created_at, updated_at, 0 AS card_count"),
+                {"title": title},
+            ).one()
+        return Dashboard.model_validate(row)
 
-    def latest_dashboard_snapshots(self) -> dict[str, DashboardSnapshot]:
-        """The snapshot of the newest day of every dashboard, by dashboard id."""
+    def list_dashboards(self) -> list[Dashboard]:
+        """The last changed first."""
         with self._transaction() as conn:
             rows = conn.execute(
-                text(f"SELECT DISTINCT ON (dashboard) {_SNAPSHOT_COLUMNS} FROM app.dashboard_snapshots "
-                     "ORDER BY dashboard, day DESC")
+                text(f"SELECT {_DASHBOARD_COLUMNS} FROM app.dashboards d WHERE d.hidden_at IS NULL "
+                     "ORDER BY d.updated_at DESC, d.id")
             ).all()
-        return {row.dashboard: DashboardSnapshot.model_validate(row) for row in rows}
+        return [Dashboard.model_validate(row) for row in rows]
 
-    def save_dashboard_snapshot(self, dashboard: str, day: dt.date, dataset: str, version: str,
-                                content: dict[str, Any], complete: bool) -> DashboardSnapshot:
-        """Store the numbers of a day; computing the same day again replaces them."""
+    def get_dashboard(self, dashboard_id: UUID) -> Dashboard:
+        """Raises DashboardNotFoundError."""
         with self._transaction() as conn:
             row = conn.execute(
-                text(
-                    f"""INSERT INTO app.dashboard_snapshots (dashboard, day, dataset, version, content, complete)
-                    VALUES (:dashboard, :day, :dataset, :version, CAST(:content AS jsonb), :complete)
-                    ON CONFLICT (dashboard, day) DO UPDATE SET dataset = EXCLUDED.dataset,
-                        version = EXCLUDED.version, content = EXCLUDED.content, complete = EXCLUDED.complete,
-                        updated_at = now()
-                    RETURNING {_SNAPSHOT_COLUMNS}"""
-                ),
-                {"dashboard": dashboard, "day": day, "dataset": dataset, "version": version,
-                 "content": _json(content), "complete": complete},
+                text(f"SELECT {_DASHBOARD_COLUMNS} FROM app.dashboards d WHERE d.id = :id AND d.hidden_at IS NULL"),
+                {"id": dashboard_id},
+            ).one_or_none()
+        if row is None:
+            raise DashboardNotFoundError(f"Dashboard {dashboard_id} not found.")
+        return Dashboard.model_validate(row)
+
+    def rename_dashboard(self, dashboard_id: UUID, title: str) -> None:
+        with self._transaction() as conn:
+            _change_dashboard(conn, dashboard_id, "title = :title", title=title)
+
+    def hide_dashboard(self, dashboard_id: UUID) -> None:
+        """Remove a dashboard from the list (soft delete); the analyses behind its cards stay."""
+        with self._transaction() as conn:
+            _change_dashboard(conn, dashboard_id, "hidden_at = now()")
+
+    def list_dashboard_cards(self, dashboard_id: UUID) -> list[DashboardCard]:
+        """The cards of a dashboard, in the order in which they were added."""
+        with self._transaction() as conn:
+            rows = conn.execute(
+                text(f"SELECT {_CARD_COLUMNS} FROM app.dashboard_cards c JOIN app.analyses a ON a.id = c.analysis_id "
+                     "WHERE c.dashboard_id = :id ORDER BY c.position"),
+                {"id": dashboard_id},
+            ).all()
+        return [DashboardCard.model_validate(row) for row in rows]
+
+    def add_dashboard_card(self, dashboard_id: UUID, run: Run, kind: str, content: dict[str, Any], *,
+                           max_cards: int) -> DashboardCard:
+        """Put a result of a finished run on a dashboard, after its other cards.
+
+        Raises DashboardNotFoundError, DashboardCardExistsError and DashboardFullError.
+        """
+        values = {"dashboard": dashboard_id, "run": run.id, "analysis": run.analysis_id, "dataset": run.dataset,
+                  "kind": kind, "content": _json(content), "data_at": run.finished_at}
+        with self._transaction() as conn:
+            _change_dashboard(conn, dashboard_id)  # also locks it: one card at a time gets the next position
+            count, same = conn.execute(
+                text("SELECT count(*), count(*) FILTER (WHERE run_id = :run AND content = CAST(:content AS jsonb)) "
+                     "FROM app.dashboard_cards WHERE dashboard_id = :dashboard"),
+                values,
             ).one()
-        return DashboardSnapshot.model_validate(row)
+            if same:
+                raise DashboardCardExistsError("This is already on the dashboard.")
+            if count >= max_cards:
+                raise DashboardFullError(f"A dashboard holds at most {max_cards} cards. Use another one.")
+            row = conn.execute(
+                text(
+                    f"""WITH c AS (
+                        INSERT INTO app.dashboard_cards
+                            (dashboard_id, analysis_id, run_id, dataset, kind, content, data_at, position)
+                        SELECT :dashboard, :analysis, :run, :dataset, :kind, CAST(:content AS jsonb), :data_at,
+                               COALESCE(max(position), 0) + 1
+                        FROM app.dashboard_cards WHERE dashboard_id = :dashboard RETURNING *)
+                    SELECT {_CARD_COLUMNS} FROM c JOIN app.analyses a ON a.id = c.analysis_id"""
+                ),
+                values,
+            ).one()
+        return DashboardCard.model_validate(row)
+
+    def remove_dashboard_card(self, dashboard_id: UUID, card_id: UUID) -> None:
+        """Take a card off a dashboard. It is a copy: the analysis keeps its result."""
+        with self._transaction() as conn:
+            _change_dashboard(conn, dashboard_id)
+            removed = conn.execute(
+                text("DELETE FROM app.dashboard_cards WHERE id = :card AND dashboard_id = :dashboard RETURNING id"),
+                {"card": card_id, "dashboard": dashboard_id},
+            ).one_or_none()
+            if removed is None:
+                raise DashboardNotFoundError(f"Card {card_id} is not on this dashboard.")
 
     # -- report edits ---------------------------------------------------------------
 
@@ -906,6 +978,17 @@ def _lock_run(conn: Connection, run_id: UUID) -> None:
     found = conn.execute(text("SELECT 1 FROM app.runs WHERE id = :id FOR UPDATE"), {"id": run_id}).one_or_none()
     if found is None:
         raise RunNotFoundError(f"Run {run_id} does not exist.")
+
+
+def _change_dashboard(conn: Connection, dashboard_id: UUID, change: str = "", **values: Any) -> None:
+    """Every change of a dashboard goes through its row: locks it and says when it was changed."""
+    found = conn.execute(
+        text(f"UPDATE app.dashboards SET updated_at = now(){', ' + change if change else ''} "
+             "WHERE id = :id AND hidden_at IS NULL RETURNING id"),
+        {"id": dashboard_id, **values},
+    ).one_or_none()
+    if found is None:
+        raise DashboardNotFoundError(f"Dashboard {dashboard_id} not found.")
 
 
 def _not_final(column: str, steps: bool = False) -> str:

@@ -115,6 +115,7 @@ def check_reader() -> None:
         expect_denied(conn, "read uploaded files app.uploads", "SELECT * FROM app.uploads LIMIT 1")
         expect_denied(conn, "read report edits app.report_edits", "SELECT * FROM app.report_edits LIMIT 1")
         expect_denied(conn, "read final reports app.final_reports", "SELECT * FROM app.final_reports LIMIT 1")
+        expect_denied(conn, "read dashboards app.dashboard_cards", "SELECT * FROM app.dashboard_cards LIMIT 1")
         expect_denied(conn, "create table", "CREATE TABLE analytics.hack (id int)")
         expect_denied(conn, "create temp table", "CREATE TEMP TABLE hack (id int)")
         expect_denied(conn, "delete through a view", "DELETE FROM analytics.orders")
@@ -155,8 +156,14 @@ def check_writer() -> None:
                          "VALUES (%s, 1, ARRAY[%s]::uuid[], '{}', 'button', 'test-model')", [analysis_id, run_id])
             conn.execute("INSERT INTO app.analysis_messages (analysis_id, seq, role, kind, content) "
                          "VALUES (%s, 2, 'assistant', 'final_report', 'verify')", [analysis_id])
-            report(True, "write analysis, run, steps, event, chat message, upload, report edit, final report and "
-                         "capability gap (rolled back)")
+            dashboard_id = conn.execute("INSERT INTO app.dashboards (title) VALUES ('verify') RETURNING id").fetchone()[0]
+            conn.execute("INSERT INTO app.dashboard_cards (dashboard_id, analysis_id, run_id, dataset, kind, content, "
+                         "data_at, position) VALUES (%s, %s, %s, 'ecommerce', 'chart', '{}', now(), 1)",
+                         [dashboard_id, analysis_id, run_id])
+            conn.execute("DELETE FROM app.dashboard_cards WHERE dashboard_id = %s", [dashboard_id])
+            conn.execute("UPDATE app.dashboards SET hidden_at = now() WHERE id = %s", [dashboard_id])
+            report(True, "write analysis, run, steps, event, chat message, upload, report edit, final report, "
+                         "capability gap, dashboard and card (rolled back)")
         except psycopg.Error as exc:
             report(False, "write run history", str(exc).splitlines()[0])
         finally:
@@ -176,6 +183,7 @@ def check_writer() -> None:
         expect_denied(conn, "delete analyses", "DELETE FROM app.analyses")
         expect_denied(conn, "change chat messages", "UPDATE app.analysis_messages SET content = ''")
         expect_denied(conn, "change an uploaded file", "UPDATE app.uploads SET data = ''")
+        expect_denied(conn, "delete dashboards", "DELETE FROM app.dashboards")
         expect_denied(conn, "delete uploaded files", "DELETE FROM app.uploads")
         expect_denied(conn, "change the capability gaps log", "DELETE FROM app.capability_gaps")
         expect_denied(conn, "read company data analytics.orders", "SELECT * FROM analytics.orders LIMIT 1")
