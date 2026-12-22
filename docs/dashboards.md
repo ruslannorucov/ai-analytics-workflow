@@ -4,8 +4,8 @@ The owner opens the app in the morning and sees yesterday: sales, checks, guests
 and dishes, compared with a usual day. Code computes every number. No AI writes or changes
 the SQL.
 
-Built in three steps: the numbers and the API (this page), the screen, and the AI comment
-with the daily job.
+Built in three steps: the numbers and the API, the page with its chat, and the AI comment
+with the daily job (next).
 
 ```
 GET /dashboards/restaurant_overview
@@ -26,6 +26,8 @@ GET /dashboards/restaurant_overview
 | `app/datasets/model.py`, `DashboardSpec` | The shape of that section; mistakes are refused at startup. |
 | `app/dashboards/compute.py` | From rows to numbers. Pure functions, tested with small hand-made rows. |
 | `app/dashboards/service.py` | When a day is computed and where it is kept. |
+| `app/dashboards/chat.py` | The chat: what the agent reads, its answers, the offer of a new analysis. |
+| `app/dashboards/agent.py` | The chat's LLM call: prompt and `DashboardDecision`. |
 | `app/api/dashboards.py` | The endpoints ([api.md](api.md#endpoints)). |
 
 ## What "usual" means
@@ -81,7 +83,48 @@ day is not over. When yesterday's data has not arrived, the latest day is shown 
 `notice`. When the analytics database cannot be reached, the last saved snapshot is shown
 with a `notice`.
 
+## The page
+
+"Dashboards" in the sidebar lists each dashboard by name. It opens on a page of its own
+(`#dashboard=<id>`, with `&day=` for an earlier day): the sidebar waits behind the menu
+button, and only the dashboard is on screen. See [frontend.md](frontend.md#dashboard-page-m1).
+
+## The chat of a dashboard
+
+The robot button opens "Ask about this dashboard". It answers from the numbers of the open
+day. It never starts anything by itself:
+
+```
+question --> the numbers of that day (snapshot) --> one LLM call --> DashboardDecision
+   answer, clarify   a reply; its numbers are checked against the dashboard
+   offer_analysis    "This needs a new analysis. Start it?"   nothing runs yet
+        |
+        |  the button (no LLM call) or a "yes" in words
+        v
+   a new analysis with its own page, in the list of analyses; its plan and SQL are
+   approved as usual. The dashboard does not change.
+```
+
+- **Consent is a rule of the code, not of the prompt.** `start_analysis` works only when the
+  last answer was an open offer, and it starts exactly the brief that was offered. Without an
+  offer the code turns it into one.
+- **No arithmetic by the model.** The differences to a usual day are calculated by code and
+  given to the model. A number that is not on the dashboard is listed under the answer
+  ("Not found on the dashboard, check before using").
+- **A cause needs an analysis.** The dashboard shows what happened, not why.
+- **One chat per day.** The chat is a row of `app.analyses` with `kind = 'dashboard'` and no
+  runs, for one dashboard and day (migration 019), so an old answer never stands next to new
+  numbers. The endpoints of analyses do not see these rows.
+- The new analysis keeps `dashboard` and `dashboard_day`: its page says "From dashboard: ..."
+  and leads back.
+
+`app/chat/base.py` holds what this chat shares with the analysis chat: recording, editing the
+newest question, trying again after an error, the token budget.
+
 ## Tests
+
+`python -m pytest tests/test_dashboard_chat.py`: the chat with a fake LLM and the real run
+history; no test calls a model.
 
 `python -m pytest tests/test_dashboards.py`: the calculation, the snapshot rules with a fake
 database, and the numbers of the demo against independent SQL on another view

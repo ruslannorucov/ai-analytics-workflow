@@ -123,6 +123,24 @@ result, and the same suggestions in an empty chat, send the question to the chat
 On the public demo the chat asks for the access code like a new analysis does,
 then sends the question again.
 
+## Dashboard page (M1)
+
+"Dashboards" in the sidebar lists the daily dashboards by name (`GET /dashboards`). An open
+dashboard has the whole screen: the sidebar becomes a drawer behind the menu button at every
+width (`.is-focused` in `styles.css`). From top to bottom: the day with arrows, the branch
+buttons, the key numbers against a usual day, the last four weeks, sales by hour, then bars
+by branch, part of the day and dish, and "How this was updated" with the checks and the
+approved SQL. Everything comes from one `GET /dashboards/{id}`; choosing a branch loads
+nothing. `src/state/dashboard.js` words the changes; the browser computes no number.
+
+A change has its sign and, from 5%, an arrow and a colour. The line charts have a tooltip and
+"Show as a table"; the bars have their numbers written next to them.
+
+The robot button opens the same `ChatPanel` as in an analysis, with the dashboard's own chat
+for the day shown (`useDashboardChat`). An offer card says "Needs a new analysis" with "Start
+new analysis" and "Not now". When the analysis starts, its page opens; there "From dashboard:
+..." leads back to that day. See [dashboards.md](dashboards.md#the-chat-of-a-dashboard).
+
 ## Stop and run again
 
 - The **status of a run that has not ended is also its stop button**: a turning ring,
@@ -172,9 +190,12 @@ frontend/
     state/
       runState.js       events -> screen state (+ selectors), tested
       runState.test.js  tests with the events of a real recorded run
-      location.js       #analysis=<id> in the URL (older #run=<id> links still open), tested
+      location.js       #analysis=<id> or #dashboard=<id>&day= in the URL (older #run=<id> links still open), tested
+      dashboard.js      a dashboard without React: branch, days, wording of changes, bar lengths, tested
       chat.js           chat rules without React: busy, invitation, message order, tested
-      useAnalysisChat.js the chat of the open analysis: messages, send, access code
+      useChat.js        any recorded chat: messages, send, try again, access code
+      useAnalysisChat.js the chat of the open analysis
+      useDashboardChat.js the chat of the open dashboard day
       useTheme.js       light/dark, remembered in localStorage
       useDataset.js     the dataset of the next analysis, remembered in localStorage
       workflow.js       workflow nodes in display order; the picture of one run (file or database), tested
@@ -182,11 +203,14 @@ frontend/
       charts.js         chart data from query rows, as in the PDF; edit helpers, tested
       chartColors.js    a chart's colour rule -> series and bar colours, as in the PDF; tested
     components/
-      Sidebar.jsx       new analysis, analyses, data sources
+      Sidebar.jsx       new analysis, dashboards, analyses, data sources
       Header.jsx        title with rename, theme switch
       NewAnalysis.jsx   brief, dataset cards, file upload, sample briefs, access code
       FilePreview.jsx   an uploaded file: sheets, period, masked columns, remove
       AnalysisView.jsx  one analysis: brief, canvas, reviews, result
+      DashboardPage.jsx an open dashboard: loading, its chat, the way to a new analysis
+      DashboardView.jsx one day of a dashboard: key numbers, charts, checks, SQL
+      DashboardChart.jsx a line chart with the usual day dashed, and its table
       WorkflowCanvas.jsx React Flow graph, the line on what happens now, step details
       RunButtons.jsx    status with stop, Run again, Continue from a step
       CopyButton.jsx    copies a text, shows a tick
@@ -194,11 +218,12 @@ frontend/
       ApprovalCard.jsx  plan review and SQL review cards
       Report.jsx        the full report
       ReportCharts.jsx  figures of a report: draw, PNG, table view, edit panel, save, undo, reset
-      ChartView.jsx     one Chart.js chart (light and dark colours)
+      ChartView.jsx     one Chart.js chart of a report
+      chartTheme.js     Chart.js setup and the chart colours (light and dark)
       SqlDetails.jsx    guard checks, attempts, SQL that ran
       Notice.jsx        one-line messages
       ChatLauncher.jsx  the robot button and its invitation bubble
-      ChatPanel.jsx     the analysis chat: messages, offer, calculation, chart change, final report and new analysis cards, input
+      ChatPanel.jsx     the chat (analysis or dashboard): messages, offer, calculation, chart change, final report and new analysis cards, input
       FinalReport.jsx   the final report: overall answer, takeaways, one section per result (live charts), appendix
 ```
 

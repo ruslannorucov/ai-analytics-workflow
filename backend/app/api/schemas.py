@@ -87,6 +87,18 @@ class MessageRetry(BaseModel):
     run_id: UUID | None = Field(default=None, description="The run whose tab is open on screen, as in MessageCreate.")
 
 
+class DashboardMessageCreate(BaseModel):
+    text: str = Field(min_length=1, description="A question about the dashboard, in any language.",
+                      examples=["Which branch did best?"])
+    scope: str | None = Field(default=None, max_length=200,
+                              description="The branch chosen on screen: what \"here\" means. Empty: all.")
+    edit_of: int | None = Field(default=None, description="The id of your newest question, when this text replaces it.")
+
+
+class DashboardMessageRetry(BaseModel):
+    scope: str | None = Field(default=None, max_length=200, description="As in DashboardMessageCreate.")
+
+
 class MessageList(BaseModel):
     items: list[AnalysisMessage]  # oldest first
 

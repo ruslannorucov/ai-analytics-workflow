@@ -12,7 +12,7 @@ from fastapi import Depends, Header, HTTPException, Request, status
 
 from app.chat import AnalystChat
 from app.config import Settings
-from app.dashboards import DashboardService
+from app.dashboards import DashboardChat, DashboardService
 from app.datasets import DatasetCatalog
 from app.history import RunRepository
 from app.workflow.executor import RunExecutor
@@ -53,6 +53,16 @@ def get_analyst_chat(
 
 
 AnalystChatDep = Annotated[AnalystChat, Depends(get_analyst_chat)]
+
+
+def get_dashboard_chat(
+    settings: SettingsDep, runs: RunRepositoryDep, dashboards: DashboardsDep, executor: RunExecutorDep
+) -> DashboardChat:
+    """The chat of the dashboards; an analysis it starts goes to the same background executor as every run."""
+    return DashboardChat(settings, runs, dashboards, start_run=executor.start)
+
+
+DashboardChatDep = Annotated[DashboardChat, Depends(get_dashboard_chat)]
 
 
 ACCESS_CODE_HEADER = "X-Access-Code"

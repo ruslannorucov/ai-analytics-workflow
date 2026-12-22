@@ -2,8 +2,9 @@ import { useState } from 'react';
 
 import { UPLOAD_ACCEPT } from '../state/uploads';
 import { isFileDataset } from '../state/workflow';
+import { shortDay } from '../state/dashboard';
 import { formatNumber, relativeDay, statusInfo } from './format';
-import { CheckIcon, CloseIcon, DatabaseIcon, LogoIcon, PlusIcon, SheetIcon, TrashIcon, UploadIcon } from './icons';
+import { ChartIcon, CheckIcon, CloseIcon, DatabaseIcon, LogoIcon, PlusIcon, SheetIcon, TrashIcon, UploadIcon } from './icons';
 import StatusPill from './StatusPill';
 
 // How the newest calculation ended, when the analysis is shown by an earlier result.
@@ -17,13 +18,13 @@ const LAST_PROBLEM = {
 const WORKING = new Set(['pending', 'running', 'awaiting_approval']);
 
 /**
- * Left column: new analysis, the analyses (each opens with its runs)
+ * Left column: new analysis, the dashboards by name, the analyses (each opens with its runs)
  * and the data sources (databases and uploaded files). Picking a data source chooses the
  * dataset of the next analysis.
  */
 export default function Sidebar({
   analyses, activeId, health, datasets, dataset, onPickDataset, open, onClose, onSelect, onNew, onDelete,
-  uploading, onUpload,
+  uploading, onUpload, dashboards, activeDashboard, onOpenDashboard,
 }) {
   const [confirmId, setConfirmId] = useState(null); // the analysis whose "Delete?" question is open
   const [deleting, setDeleting] = useState(false);
@@ -76,6 +77,29 @@ export default function Sidebar({
       </div>
 
       <nav className="side-list">
+        {dashboards.length > 0 && (
+          <div className="side-dashboards">
+            <div className="label side-day">Dashboards</div>
+            {dashboards.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className={`hist hist-dashboard ${item.id === activeDashboard ? 'is-active' : ''}`}
+                onClick={() => onOpenDashboard(item.id)}
+                aria-current={item.id === activeDashboard ? 'page' : undefined}
+              >
+                <span className="mini-tile" aria-hidden="true">
+                  <ChartIcon size={14} />
+                </span>
+                <span className="source-name">
+                  <span className="hist-q">{item.title}</span>
+                  <span className="hist-ds">{item.latest_day ? `Daily · ${shortDay(item.latest_day)}` : 'Daily'}</span>
+                </span>
+              </button>
+            ))}
+            <div className="side-section">Analyses</div>
+          </div>
+        )}
         {analyses.length === 0 && <p className="side-empty">Your analyses appear here.</p>}
         {groups.map((group) => (
           <div key={group.day}>
@@ -98,6 +122,7 @@ export default function Sidebar({
                     )}
                     {datasets.length > 1 && <span className="hist-ds">{nameOf(item.dataset)}</span>}
                   </span>
+                  {item.dashboard && <span className="hist-ds">From a dashboard</span>}
                   {item.last_problem && <span className="hist-ds">{LAST_PROBLEM[item.last_problem]}</span>}
                 </button>
                 {confirmId === item.id ? (

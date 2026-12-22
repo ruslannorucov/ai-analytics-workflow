@@ -54,7 +54,7 @@ _RUN_COLUMNS = """id, analysis_id, seq, trigger, question, model, dataset, statu
     prompt_tokens, completion_tokens, total_tokens, cost_estimate_usd, final_result, error"""
 _STEP_COLUMNS = """id, run_id, node_id, attempt, status, started_at, finished_at, duration_ms,
     prompt_tokens, completion_tokens, input, output, error"""
-_ANALYSIS_COLUMNS = "id, title, brief, dataset, kind, created_at"
+_ANALYSIS_COLUMNS = "id, title, brief, dataset, kind, created_at, dashboard, dashboard_day"
 _UPLOAD_COLUMNS = "id, name, filename, size_bytes, profile, data_bytes, created_at"
 _EDIT_COLUMNS = "run_id, version, charts, source, created_at"
 _FINAL_COLUMNS = "analysis_id, version, run_ids, content, source, model, created_at"
@@ -111,25 +111,53 @@ class RunRepository:
 
     # -- analyses ------------------------------------------------------------------
 
-    def create_analysis(self, brief: str, model: str, dataset: str = "ecommerce") -> tuple[Analysis, Run]:
-        """Record an analysis and its first run (seq 1, the brief as its question), in one transaction."""
+    def create_analysis(self, brief: str, model: str, dataset: str = "ecommerce", *, title: str | None = None,
+                        dashboard: str | None = None, dashboard_day: dt.date | None = None) -> tuple[Analysis, Run]:
+        """Record an analysis and its first run (seq 1, the brief as its question), in one transaction.
+
+        dashboard, dashboard_day: the dashboard whose chat started it.
+        """
         with self._transaction() as conn:
             analysis = Analysis.model_validate(conn.execute(
-                text(f"INSERT INTO app.analyses (title, brief, dataset) VALUES (:title, :brief, :dataset) "
-                     f"RETURNING {_ANALYSIS_COLUMNS}"),
-                {"title": analysis_title(brief), "brief": brief, "dataset": dataset},
+                text(f"INSERT INTO app.analyses (title, brief, dataset, dashboard, dashboard_day) "
+                     f"VALUES (:title, :brief, :dataset, :dashboard, :day) RETURNING {_ANALYSIS_COLUMNS}"),
+                {"title": analysis_title(title or brief), "brief": brief, "dataset": dataset,
+                 "dashboard": dashboard, "day": dashboard_day},
             ).one())
             run = self._insert_run(conn, analysis.id, 1, "initial", brief, model, dataset)
         logger.info("Analysis %s created with run %s (model %s, dataset %s)", analysis.id, run.id, model, dataset)
         return analysis, run
 
-    def get_analysis(self, analysis_id: UUID) -> Analysis | None:
+    def get_analysis(self, analysis_id: UUID, kind: str = "analysis") -> Analysis | None:
         with self._transaction() as conn:
             row = conn.execute(
-                text(f"SELECT {_ANALYSIS_COLUMNS} FROM app.analyses WHERE id = :id AND hidden_at IS NULL"),
-                {"id": analysis_id},
+                text(f"SELECT {_ANALYSIS_COLUMNS} FROM app.analyses "
+                     "WHERE id = :id AND kind = :kind AND hidden_at IS NULL"),
+                {"id": analysis_id, "kind": kind},
             ).one_or_none()
         return Analysis.model_validate(row) if row else None
+
+    def get_dashboard_chat(self, dashboard: str, day: dt.date) -> Analysis | None:
+        """The chat of a dashboard day; None when nobody asked anything yet."""
+        with self._transaction() as conn:
+            row = conn.execute(
+                text(f"SELECT {_ANALYSIS_COLUMNS} FROM app.analyses "
+                     "WHERE kind = 'dashboard' AND dashboard = :dashboard AND dashboard_day = :day"),
+                {"dashboard": dashboard, "day": day},
+            ).one_or_none()
+        return Analysis.model_validate(row) if row else None
+
+    def open_dashboard_chat(self, dashboard: str, day: dt.date, title: str, dataset: str) -> Analysis:
+        """The chat of a dashboard day, created by its first question."""
+        with self._transaction() as conn:
+            conn.execute(
+                text("INSERT INTO app.analyses (title, brief, dataset, kind, dashboard, dashboard_day) "
+                     "VALUES (:title, :brief, :dataset, 'dashboard', :dashboard, :day) "
+                     "ON CONFLICT (dashboard, dashboard_day) WHERE kind = 'dashboard' DO NOTHING"),
+                {"title": title, "brief": f"{title}, {day.isoformat()}", "dataset": dataset,
+                 "dashboard": dashboard, "day": day},
+            )
+        return self.get_dashboard_chat(dashboard, day)
 
     def list_analyses(self, limit: int = 20, offset: int = 0) -> list[AnalysisSummary]:
         """Most recently active first, each with the status of its main result (see AnalysisSummary)."""
@@ -140,7 +168,7 @@ class RunRepository:
         with self._transaction() as conn:
             rows = conn.execute(
                 text(
-                    f"""SELECT a.id, a.title, a.brief, a.dataset, a.kind, a.created_at,
+                    f"""SELECT a.id, a.title, a.brief, a.dataset, a.kind, a.created_at, a.dashboard, a.dashboard_day,
                               shown.status, shown.not_possible, last.created_at AS updated_at, last.run_count,
                               CASE WHEN shown.status NOT IN ('completed', 'needs_review')
                                      OR last.status IN ('completed', 'needs_review') THEN NULL
@@ -157,7 +185,7 @@ class RunRepository:
                         ORDER BY {_not_final('r.status')} DESC, r.status IN ('completed', 'needs_review') DESC,
                                  r.trigger = 'initial' DESC, r.seq DESC LIMIT 1
                     ) shown ON true
-                    WHERE a.hidden_at IS NULL
+                    WHERE a.hidden_at IS NULL AND a.kind = 'analysis'
                     ORDER BY last.created_at DESC, a.id LIMIT :limit OFFSET :offset"""
                 ),
                 {"limit": limit, "offset": offset, "unanswerable": UNANSWERABLE},
@@ -184,7 +212,7 @@ class RunRepository:
         with self._transaction() as conn:
             row = conn.execute(
                 text("UPDATE app.analyses SET title = :title, brief = COALESCE(:brief, brief) "
-                     f"WHERE id = :id AND hidden_at IS NULL RETURNING {_ANALYSIS_COLUMNS}"),
+                     f"WHERE id = :id AND kind = 'analysis' AND hidden_at IS NULL RETURNING {_ANALYSIS_COLUMNS}"),
                 {"id": analysis_id, "title": title, "brief": brief},
             ).one_or_none()
         if row is None:
@@ -204,7 +232,8 @@ class RunRepository:
         """Remove an analysis and its runs from the history (soft delete). Refused while a run is active."""
         with self._transaction() as conn:
             exists = conn.execute(
-                text("SELECT 1 FROM app.analyses WHERE id = :id AND hidden_at IS NULL FOR UPDATE"), {"id": analysis_id}
+                text("SELECT 1 FROM app.analyses WHERE id = :id AND kind = 'analysis' AND hidden_at IS NULL FOR UPDATE"),
+                {"id": analysis_id},
             ).one_or_none()
             if exists is None:
                 raise RunNotFoundError(f"Analysis {analysis_id} not found.")
