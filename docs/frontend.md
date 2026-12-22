@@ -179,6 +179,13 @@ If the API runs elsewhere, start Vite with `API_TARGET=http://host:port` (PowerS
 
 ## PDF download
 
+The report on screen has the PDF's order (see [api.md](api.md#report-pdf)): the
+answer first (title, question, key numbers, summary, figures, key findings,
+recommendations, possible causes), then "How this report was made" with
+disclosures for the approach, calculations, data quality and limitations, the
+SQL and the run details. Figures show their title and caption; the chart itself
+is in the PDF until interactive charts arrive (M1 PR 7b).
+
 "PDF" in the report is a plain link to `GET /api/runs/{id}/report.pdf`; the
 browser downloads the file the backend builds (see [api.md](api.md#report-pdf)).
 The workflow graph is fitted again whenever its box changes width.

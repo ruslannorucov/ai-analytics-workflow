@@ -12,13 +12,18 @@ from uuid import UUID
 
 from pydantic import ValidationError
 
+from app.agents.charts import charts_for
 from app.history import Run, RunStep
 from app.models.agent_outputs import (
     AnalysisPlan,
+    CapabilityGap,
+    ChartSpec,
+    DataQualityOutput,
     InsightOutput,
     InsightReport,
     Metric,
     OrchestratorOutput,
+    QualityReport,
     SqlAnalysisOutput,
     SqlAnalysisResult,
 )
@@ -48,14 +53,22 @@ class ReportContent:
     review_note: str | None  # the Insight Agent's warning, shown when the run needs review
     plan: AnalysisPlan | None
     analysis: SqlAnalysisResult | None
+    charts: list[ChartSpec]
+    quality: QualityReport | None
+    dataset_name: str
+    gaps: list[CapabilityGap]  # parts of the question the platform could not do
 
     @property
     def key_metrics(self) -> list[Metric]:
         return key_metrics(self.insight, self.analysis)
 
 
-def build_report_content(run: Run, steps: list[RunStep]) -> ReportContent:
-    """Collect the latest result of each agent. Raises ReportNotAvailableError without an insight."""
+def build_report_content(run: Run, steps: list[RunStep], dataset_name: str | None = None) -> ReportContent:
+    """Collect the latest result of each agent. Raises ReportNotAvailableError without an insight.
+
+    Charts: the ones the run recorded; a run from before charts gets our code's suggestion,
+    drawn from its stored sample rows.
+    """
     insight_step = _latest_result(steps, NodeId.INSIGHT)
     if insight_step is None:
         raise ReportNotAvailableError(
@@ -64,9 +77,12 @@ def build_report_content(run: Run, steps: list[RunStep]) -> ReportContent:
     try:
         insight = InsightOutput.model_validate(insight_step.output)
         plan_step = _latest_result(steps, NodeId.ORCHESTRATOR)
-        plan = OrchestratorOutput.model_validate(plan_step.output).payload if plan_step else None
+        orchestrator = OrchestratorOutput.model_validate(plan_step.output) if plan_step else None
+        plan = orchestrator.payload if orchestrator else None
         analysis_step = _latest_result(steps, NodeId.SQL_ANALYSIS)
         analysis = SqlAnalysisOutput.model_validate(analysis_step.output).payload if analysis_step else None
+        quality_step = _latest_result(steps, NodeId.DATA_QUALITY)
+        quality = DataQualityOutput.model_validate(quality_step.output).payload if quality_step else None
     except ValidationError:
         logger.warning("Run %s: stored results do not validate as a report", run.id, exc_info=True)
         raise ReportNotAvailableError("The stored results of this run cannot be read as a report.") from None
@@ -86,7 +102,16 @@ def build_report_content(run: Run, steps: list[RunStep]) -> ReportContent:
         review_note=insight.error or insight_step.error,
         plan=plan,
         analysis=analysis,
+        charts=(insight.charts or _charts(insight.payload, analysis)) if analysis else [],
+        quality=quality,
+        dataset_name=dataset_name or run.dataset,
+        gaps=orchestrator.capability_gaps if orchestrator else [],
     )
+
+
+def _charts(report: InsightReport, analysis: SqlAnalysisResult) -> list[ChartSpec]:
+    evidence = [item for finding in report.verified_findings for item in finding.evidence]
+    return charts_for(report.charts, analysis.queries, evidence)
 
 
 def _latest_result(steps: list[RunStep], node_id: NodeId) -> RunStep | None:

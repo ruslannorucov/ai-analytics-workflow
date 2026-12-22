@@ -1,6 +1,7 @@
 import { reportPdfUrl } from '../api/client';
 import {
-  activeNodeId, analysisResult, capabilityGaps, findingCheck, insightReport, isFinished, keyMetrics, qualityReport,
+  activeNodeId, analysisPlan, analysisResult, capabilityGaps, findingCheck, insightReport, isFinished, keyMetrics,
+  qualityReport, reportCharts,
 } from '../state/runState';
 import { formatDuration, formatMetric, formatNumber, humanize } from './format';
 import { AlertIcon, CheckIcon, DownloadIcon, FlaskIcon, QualityIcon } from './icons';
@@ -13,10 +14,10 @@ function DataQuality({ report }) {
     .sort((a, b) => ['fail', 'warning', 'info'].indexOf(a.status) - ['fail', 'warning', 'info'].indexOf(b.status));
   const passed = report.checks.length - problems.length;
   return (
-    <section className="stack" aria-label="Data quality">
-      <h3 className="label">
-        <QualityIcon size={15} /> Data quality
-      </h3>
+    <div className="stack" aria-label="Data quality checks">
+      <p className="row-gap small">
+        <QualityIcon size={15} /> Data quality checks
+      </p>
       <p className="muted small">
         {passed} of {report.checks.length} checks passed
         {problems.length === 0 ? '. Nothing found that affects this answer.' : '.'}
@@ -29,7 +30,7 @@ function DataQuality({ report }) {
           {check.recommendation && <p className="small muted">{check.recommendation}</p>}
         </div>
       ))}
-    </section>
+    </div>
   );
 }
 
@@ -39,8 +40,38 @@ function numbersNote(check) {
   return check.checked.length > 0 ? ' · Numbers match the evidence' : '';
 }
 
-/** The Insight Agent's full report, with the numbers behind it (the result of an analysis). */
-export default function Report({ state, dataset }) {
+/** Evidence names -> the metrics' plain descriptions, as in the PDF ("Highest monthly late rate"). */
+function evidenceText(names, metrics) {
+  const byName = new Map((metrics ?? []).map((m) => [m.name.toLowerCase(), m]));
+  return names
+    .map((name) => {
+      const metric = byName.get(name.trim().toLowerCase());
+      return metric ? metric.description || humanize(metric.name) : name;
+    })
+    .join('; ');
+}
+
+/** Figure n: its message as title and one sentence to read it by (the drawing comes with dashboards). */
+function Figure({ number, chart }) {
+  return (
+    <figure className="figure">
+      <figcaption>
+        <div className="figure-title">
+          <span className="muted">Figure {number}</span> {chart.title}
+        </div>
+        {chart.caption && <p className="small">{chart.caption}</p>}
+      </figcaption>
+      <p className="soon-box">The chart is in the PDF. Interactive charts come in the next version.</p>
+    </figure>
+  );
+}
+
+/**
+ * The Insight Agent's report in the same order as the PDF: the answer first (title, question,
+ * key numbers, summary, figures, findings, recommendations, possible causes), then how it was
+ * made (approach, calculations, data quality and limitations, the SQL, run details).
+ */
+export default function Report({ state, dataset, children }) {
   const report = insightReport(state);
 
   if (!report) {
@@ -59,21 +90,32 @@ export default function Report({ state, dataset }) {
 
   const metrics = keyMetrics(state);
   const analysis = analysisResult(state);
+  const plan = analysisPlan(state);
+  const charts = reportCharts(state);
   const rows = analysis?.queries.reduce((sum, q) => sum + q.row_count, 0);
   const quality = qualityReport(state);
   const gaps = capabilityGaps(state);
+  const notes = [...report.limitations, ...(analysis?.notes ?? [])];
+  const started = state.startedAt ? new Date(state.startedAt) : null;
   const meta = [
     dataset?.name,
-    rows != null && `${formatNumber(rows)} result rows`,
-    state.result?.duration_ms != null && formatDuration(state.result.duration_ms),
-    state.model,
+    started && started.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }),
+    state.status !== 'completed' && `Status: ${state.status.replace('_', ' ')}`,
   ].filter(Boolean);
+  const details = [
+    ['AI model', state.model],
+    ['Duration', state.result?.duration_ms != null && formatDuration(state.result.duration_ms)],
+    ['Result rows', rows != null && formatNumber(rows)],
+    ['Run', state.runId],
+  ].filter(([, value]) => value);
 
   return (
     <article className="report">
       <header className="report-head">
         <div>
+          <div className="eyebrow">Analytics report</div>
           <h2 className="report-title">{report.headline}</h2>
+          {state.question && <p className="report-subtitle">{state.question}</p>}
           <p className="muted small">{meta.join(' · ')}</p>
         </div>
         <a className="btn btn-small" href={reportPdfUrl(state.runId)} download title="Download this report as a PDF file">
@@ -100,15 +142,19 @@ export default function Report({ state, dataset }) {
       )}
 
       <section>
-        <h3 className="label">Answer</h3>
+        <h3 className="label">Summary</h3>
         {report.answer.split(/\n\s*\n/).map((paragraph) => (
           <p key={paragraph.slice(0, 40)}>{paragraph}</p>
         ))}
       </section>
 
+      {charts.map((chart, index) => (
+        <Figure key={`${chart.query}-${chart.title}`} number={index + 1} chart={chart} />
+      ))}
+
       <section className="stack">
         <h3 className="label tone-text-ok">
-          <CheckIcon size={15} /> Verified findings
+          <CheckIcon size={15} /> Key findings
         </h3>
         {report.verified_findings.length === 0 && <p className="muted">No finding could be verified with the data.</p>}
         {report.verified_findings.map((finding, index) => {
@@ -117,7 +163,7 @@ export default function Report({ state, dataset }) {
             <div className="finding" key={finding.statement}>
               <p>{finding.statement}</p>
               <p className="evidence">
-                Based on: {finding.evidence.join(', ')}
+                Calculated from: {evidenceText(finding.evidence, analysis?.metrics)}
                 {check?.unmatched.length === 0 && numbersNote(check)}
               </p>
               {check?.unmatched.length > 0 && (
@@ -128,46 +174,12 @@ export default function Report({ state, dataset }) {
         })}
       </section>
 
-      {report.hypotheses.length > 0 && (
-        <section className="stack">
-          <h3 className="label tone-text-hyp">
-            <FlaskIcon size={15} /> Hypotheses to check
-          </h3>
-          {report.hypotheses.map((h) => (
-            <div className="hypothesis" key={h.statement}>
-              <p>
-                {h.statement} <span className="confidence">{h.confidence} confidence</span>
-              </p>
-              <p className="small">
-                <span className="muted">Why: </span>
-                {h.rationale}
-              </p>
-              <p className="small">
-                <span className="muted">How to check: </span>
-                {h.how_to_verify}
-              </p>
-            </div>
-          ))}
-        </section>
-      )}
-
       {report.recommendations.length > 0 && (
         <section>
           <h3 className="label">Recommendations</h3>
           <ul className="value-list">
             {report.recommendations.map((r) => (
               <li key={r}>{r}</li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      {report.limitations.length > 0 && (
-        <section>
-          <h3 className="label">Limitations</h3>
-          <ul className="value-list muted">
-            {report.limitations.map((l) => (
-              <li key={l}>{l}</li>
             ))}
           </ul>
         </section>
@@ -188,9 +200,107 @@ export default function Report({ state, dataset }) {
         </section>
       )}
 
-      {quality && <DataQuality report={quality} />}
+      {report.hypotheses.length > 0 && (
+        <section className="stack">
+          <h3 className="label tone-text-hyp">
+            <FlaskIcon size={15} /> Possible causes to check
+          </h3>
+          <p className="muted small">Explanations that fit the results but that the data does not prove.</p>
+          {report.hypotheses.map((h) => (
+            <div className="hypothesis" key={h.statement}>
+              <p>
+                {h.statement} <span className="confidence">{h.confidence} confidence</span>
+              </p>
+              <p className="small">
+                <span className="muted">Why: </span>
+                {h.rationale}
+              </p>
+              <p className="small">
+                <span className="muted">How to check: </span>
+                {h.how_to_verify}
+              </p>
+            </div>
+          ))}
+        </section>
+      )}
 
-      <p className="soon-box">Charts come in a later version.</p>
+      <section className="appendix stack" aria-label="How this report was made">
+        <h3 className="label">How this report was made</h3>
+        {plan && (
+          <details className="disclosure">
+            <summary>Approach</summary>
+            <div className="stack">
+              {plan.objective && <p>{plan.objective}</p>}
+              <ol className="plan-steps">
+                {plan.steps.map((step) => (
+                  <li key={step.step_id}>{step.task}</li>
+                ))}
+              </ol>
+              {plan.assumptions?.length > 0 && (
+                <>
+                  <p className="small muted">Assumptions</p>
+                  <ul className="value-list small">
+                    {plan.assumptions.map((a) => (
+                      <li key={a}>{a}</li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </div>
+          </details>
+        )}
+        {analysis?.metrics.length > 0 && (
+          <details className="disclosure">
+            <summary>Calculations</summary>
+            <p className="muted small">Every metric was computed by code from the query results, not by the AI model.</p>
+            <table className="kv-table">
+              <tbody>
+                {analysis.metrics.map((m) => (
+                  <tr key={m.name}>
+                    <td>
+                      {m.description || humanize(m.name)}
+                      <div className="muted small mono">{m.name}</div>
+                    </td>
+                    <td className="num">
+                      {formatMetric(m)}
+                      {m.unit && m.unit !== '%' ? ` ${m.unit}` : ''}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </details>
+        )}
+        {(quality || notes.length > 0) && (
+          <details className="disclosure">
+            <summary>Data quality and limitations</summary>
+            <div className="stack">
+              {quality && <DataQuality report={quality} />}
+              {notes.length > 0 && (
+                <ul className="value-list">
+                  {notes.map((note) => (
+                    <li key={note}>{note}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </details>
+        )}
+        {children}
+        <details className="disclosure">
+          <summary>Run details</summary>
+          <table className="kv-table">
+            <tbody>
+              {details.map(([label, value]) => (
+                <tr key={label}>
+                  <td className="muted">{label}</td>
+                  <td className="mono small">{value}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </details>
+      </section>
     </article>
   );
 }

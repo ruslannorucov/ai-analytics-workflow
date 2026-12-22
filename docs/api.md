@@ -208,10 +208,28 @@ still working answers `409`. With `DEMO_ACCESS_CODE` set it needs the
 
 `GET /runs/{id}/report.pdf` returns the Insight Agent's report as a file
 (`Content-Disposition: attachment`, named `analytics-report-<date>-<run>.pdf`).
-It has the same sections as the report on screen (headline, question, key numbers,
-answer, verified findings, hypotheses, recommendations, limitations), then an
-appendix "How this answer was made" with the plan, every SQL query that ran with
-a few sample rows, and all computed metrics.
+The layout follows the "answer first" convention of business reports (BLUF, the
+pyramid principle; also how Power BI and Tableau exports lead with the summary
+and the visuals), and the report on screen shows the same sections in the same
+order:
+
+1. **The report.** Title (the headline), the question as subtitle, data source
+   and date; key numbers with what each one is; a short summary; up to 2 figures,
+   each titled with its message, one sentence to read it by and a source line
+   (query, rows shown); key findings with the metrics they were calculated from;
+   recommendations; parts that were not possible; possible causes to check.
+2. **Appendix "How this report was made"** on a new page, sections A, B, C ...:
+   approach (objective, steps, assumptions), calculations (every metric with its
+   value), data quality and limitations, the SQL queries with sample rows,
+   questions to ask next, run details (data, run id, model, duration, tokens).
+
+Charts are ReportLab vector graphics (`app/reports/charts.py`) drawn from the
+stored query rows (see the Insight Agent in [agents.md](agents.md)); runs from
+before charts get a chart suggested from their stored rows. Titles state the
+message (IBCS "say"), value axes start at zero on round steps, a legend appears
+only for 2-3 series, and colour is never the only cue (legend and axis labels;
+palette checked for colour-blind separation). The PDF carries its title, author
+and subject as metadata.
 
 - Built only from the recorded run history (`app/reports/content.py` reads the
   latest successful step of each agent). No LLM call, so a download costs no

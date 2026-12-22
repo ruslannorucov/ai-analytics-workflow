@@ -106,6 +106,16 @@ Azerbaijani. View names, column names, SQL and metric names stay in English.
      12 and numbers from the question are skipped; decimal commas and
      "k/million/min" words are read. The result is `InsightOutput.finding_checks`,
      shown in the report of the analysis.
+   - Charts (M1 PR 7a, `app/agents/charts.py`): the report may choose up to 2
+     charts (`ChartSpec`: query, `line`/`bar`/`hbar`, x, up to 3 y columns of the
+     same scale, a title that states the message, a one-sentence caption). Our code
+     keeps only what can be drawn: the query and columns must exist, y must hold
+     numbers, and at least 2 rows must have a value. When none is left, code
+     suggests charts from the data (a date column -> line, a label column -> bars,
+     horizontal for more than 12; the measure the findings cite first). The result
+     is `InsightOutput.charts`. The LLM never writes a value: every point is drawn
+     from the query rows, and `QueryOutput.chart_rows` keeps up to 400 rows (4,000
+     cells) of a result for that, so a report never queries again.
 
 Resuming after `interrupt()` runs the interrupted node again from its first line.
 That is why the LLM call (`write_sql`, `make_plan`) and the pause (`review_sql`,

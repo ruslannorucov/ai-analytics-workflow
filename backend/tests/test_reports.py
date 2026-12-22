@@ -9,6 +9,7 @@ import pytest
 from app.history import Run, RunStep
 from app.models.agent_outputs import (
     AnalysisPlan,
+    ChartSpec,
     InsightOutput,
     InsightReport,
     OrchestratorOutput,
@@ -35,7 +36,11 @@ QUERY = QueryOutput(
     row_count=24,
     hit_row_limit=False,
     duration_ms=120,
-    sample_rows=[{"month": "2018-03", "late_pct": 21.4}, {"month": "2018-04", "late_pct": None}],
+    sample_rows=[
+        {"month": "2018-03", "late_pct": 21.4},
+        {"month": "2018-04", "late_pct": None},
+        {"month": "2018-05", "late_pct": 12.0},
+    ],
 )
 ANALYSIS = SqlAnalysisResult(
     queries=[QUERY],
@@ -152,8 +157,37 @@ def test_render_pdf(status):
     pdf = render_report_pdf(build_report_content(_run(status), _steps()), generated_at=NOW)
     assert pdf.startswith(b"%PDF-") and pdf.rstrip().endswith(b"%%EOF")
     assert b"NotoSans" in pdf  # the embedded font that has the Azerbaijani letters
-    assert re.findall(rb"/Count (\d+)", pdf) == [b"2"]  # the report, then the appendix with the SQL
+    # The report (with its figure), then the appendix on pages of its own.
+    [pages] = re.findall(rb"/Count (\d+)", pdf)
+    assert int(pages) >= 3
 
 
 def test_filename():
     assert report_filename(build_report_content(_run(), _steps())) == "analytics-report-2026-12-19-12345678.pdf"
+
+
+def test_charts_of_the_run_or_our_suggestion_for_older_runs():
+    # This run is from before charts: the report gets our code's suggestion from the stored rows.
+    [chart] = build_report_content(_run(), _steps()).charts
+    assert (chart.query, chart.type, chart.x, chart.y) == ("Monthly late delivery rate", "line", "month", ["late_pct"])
+
+    chosen = ChartSpec(query="Monthly late delivery rate", type="bar", x="month", y=["late_pct"],
+                       title="March was the worst month", caption="The bar for March is the tallest.")
+    steps = _steps()
+    steps[3] = _step("insight", InsightOutput(status="completed", summary="Done.", next_action="stop",
+                                              payload=REPORT, charts=[chosen]), step_id=4)
+    content = build_report_content(_run(), steps)
+    assert content.charts == [chosen]
+    assert render_report_pdf(content).startswith(b"%PDF-")
+
+
+def test_dataset_name_and_gaps():
+    steps = _steps()
+    steps[0] = _step("orchestrator", OrchestratorOutput(
+        status="completed", summary="Plan.", next_action="continue", payload=PLAN,
+        capability_gaps=[{"request": "A forecast for 2019", "kind": "capability", "reason": "No forecasts yet."}],
+    ))
+    content = build_report_content(_run(), steps, "Olist e-commerce")
+    assert content.dataset_name == "Olist e-commerce"
+    assert [g.request for g in content.gaps] == ["A forecast for 2019"]
+    assert build_report_content(_run(), _steps()).dataset_name == "ecommerce"  # the id when no name is known

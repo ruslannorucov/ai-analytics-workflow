@@ -116,7 +116,7 @@ CHECKPOINT_TYPES: list[tuple[str, str]] = [
         DataQualityOutput, agent_outputs.QualityReport, agent_outputs.QualityCheck,
         SqlAnalysisOutput, agent_outputs.SqlAnalysisResult, agent_outputs.QueryOutput, agent_outputs.Metric,
         InsightOutput, agent_outputs.InsightReport, agent_outputs.VerifiedFinding, agent_outputs.Hypothesis,
-        agent_outputs.FindingCheck,
+        agent_outputs.FindingCheck, agent_outputs.ChartSpec,
         CheckedQuery, ColumnPair,
     )
 ]

@@ -32,6 +32,9 @@ from .enums import NodeId
 # A value that is safe to store as JSON, show in the UI and put in an LLM prompt.
 JsonScalar = str | int | float | bool | None
 
+CHART_ROWS = 400  # rows of a result kept for charts (a daily series of a year)
+CHART_CELLS = 4000  # and at most this many values
+
 
 class _Model(BaseModel):
     # Unknown fields are an error, not silently ignored: a typo in an agent's
@@ -192,6 +195,14 @@ class QueryOutput(_Model):
     hit_row_limit: bool = Field(description="True when the result was cut at the row limit.")
     duration_ms: int = Field(ge=0)
     sample_rows: list[dict[str, JsonScalar]] = Field(default_factory=list)
+    chart_rows: list[dict[str, JsonScalar]] = Field(
+        default_factory=list,
+        description="More rows for charts (up to CHART_ROWS) when the sample does not hold them all; never in prompts.",
+    )
+
+    @property
+    def rows_for_charts(self) -> list[dict[str, JsonScalar]]:
+        return self.chart_rows or self.sample_rows
 
     @classmethod
     def from_query_result(cls, purpose: str, result: QueryResult, sample_size: int = 10) -> "QueryOutput":
@@ -199,6 +210,13 @@ class QueryOutput(_Model):
         sample = [
             {column: to_json_scalar(value) for column, value in zip(result.columns, row)}
             for row in result.rows[:sample_size]
+        ]
+        # A daily series of a year does not fit the sample: charts get up to CHART_ROWS rows
+        # (fewer for wide results), stored with the run so a report never queries again.
+        limit = min(CHART_ROWS, CHART_CELLS // max(1, len(result.columns)))
+        chart = [] if len(result.rows) <= len(sample) else [
+            {column: to_json_scalar(value) for column, value in zip(result.columns, row)}
+            for row in result.rows[:limit]
         ]
         return cls(
             purpose=purpose,
@@ -208,6 +226,7 @@ class QueryOutput(_Model):
             hit_row_limit=result.hit_row_limit,
             duration_ms=result.duration_ms,
             sample_rows=sample,
+            chart_rows=chart,
         )
 
 
@@ -293,6 +312,24 @@ class Hypothesis(_Model):
     confidence: Confidence
 
 
+class ChartSpec(_Model):
+    """One chart of a query result: the Insight Agent chooses it, our code checks and draws it."""
+
+    query: str = Field(min_length=1, description="The purpose of the query to chart, copied exactly.")
+    type: Literal["line", "bar", "hbar"] = Field(
+        description="line: change over time (x is a date or period); bar: compare a few categories; "
+                    "hbar: rank many categories or long names."
+    )
+    x: str = Field(min_length=1, description="The column for the dates or categories, copied exactly.")
+    y: list[str] = Field(min_length=1, max_length=3,
+                         description="1 to 3 numeric columns on the same scale (e.g. two money amounts), copied exactly.")
+    title: str = Field(min_length=1, max_length=90,
+                       description="The chart's message as a short title, in the language of the question.")
+    caption: str = Field(default="", max_length=240, description=(
+        "One sentence on what the reader should see in the chart, in the language of the question. "
+        "No number that is not on the chart."))
+
+
 class InsightReport(_Model):
     headline: str = Field(min_length=1, description="One-sentence answer to the user's question.")
     answer: str = Field(min_length=1, description="Business-oriented explanation in a few short paragraphs.")
@@ -306,6 +343,14 @@ class InsightReport(_Model):
         default_factory=list,
         max_length=3,
         description="Up to 3 short next questions the user could ask, answerable with the same data.",
+    )
+    charts: list[ChartSpec] = Field(
+        default_factory=list,
+        max_length=2,
+        description=(
+            "Up to 2 charts that show the main findings, from the query results listed. Leave empty when a "
+            "chart would not help (e.g. a single number)."
+        ),
     )
     chat_invitation: str = Field(
         default="",
@@ -333,6 +378,9 @@ class InsightOutput(AgentResult):
     payload: InsightReport | None = None
     # Filled by code after the LLM answered, never by the LLM (not part of InsightReport).
     finding_checks: list[FindingCheck] = Field(default_factory=list)
+    # The charts that can really be drawn: the report's choice checked against the data, or our
+    # code's suggestion when it chose none (app/agents/charts.py).
+    charts: list[ChartSpec] = Field(default_factory=list)
 
 
 # -- helpers ----------------------------------------------------------------------------
