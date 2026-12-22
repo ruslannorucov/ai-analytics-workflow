@@ -12,6 +12,7 @@ from fastapi import Depends, Header, HTTPException, Request, status
 
 from app.chat import AnalystChat
 from app.config import Settings
+from app.dashboards import DashboardService
 from app.datasets import DatasetCatalog
 from app.history import RunRepository
 from app.workflow.executor import RunExecutor
@@ -33,10 +34,15 @@ def get_run_executor(request: Request) -> RunExecutor:
     return request.app.state.run_executor
 
 
+def get_dashboards(request: Request) -> DashboardService:
+    return request.app.state.dashboards
+
+
 SettingsDep = Annotated[Settings, Depends(get_settings_dep)]
 DatasetsDep = Annotated[DatasetCatalog, Depends(get_datasets)]
 RunRepositoryDep = Annotated[RunRepository, Depends(get_run_repository)]
 RunExecutorDep = Annotated[RunExecutor, Depends(get_run_executor)]
+DashboardsDep = Annotated[DashboardService, Depends(get_dashboards)]
 
 
 def get_analyst_chat(

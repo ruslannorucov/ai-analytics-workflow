@@ -84,6 +84,19 @@ class FinalReport(_Record):
     created_at: dt.datetime
 
 
+class DashboardSnapshot(_Record):
+    """The computed numbers of a daily dashboard for one day (app.dashboard_snapshots)."""
+
+    dashboard: str
+    day: dt.date
+    dataset: str
+    version: str  # fingerprint of the queries that made the numbers
+    content: dict[str, Any]  # DashboardNumbers (app/dashboards/models.py)
+    complete: bool
+    created_at: dt.datetime
+    updated_at: dt.datetime
+
+
 class ReportEdit(_Record):
     """One saved version of the charts of a run's report (app.report_edits)."""
 

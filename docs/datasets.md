@@ -74,6 +74,8 @@ views = ["payments"]              # the check runs only when a run read one of t
 sql = "SELECT count(*) AS failing_rows FROM ..."   # one number: rows with the problem (0 = pass)
 severity = "warning"              # info, warning (default) or fail
 recommendation = "Remove the second payment before summing payments."
+
+[dashboard]           # optional: the daily dashboard, its approved SQL and layout (dashboards.md)
 ```
 
 A quality check is a fixed query of the template, like a dbt test or a Soda check.

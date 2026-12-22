@@ -6,6 +6,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from app.dashboards import DashboardSummary
 from app.history import Analysis, AnalysisMessage, AnalysisSummary, CapabilityGapRecord, Run, RunStep, Upload
 from app.history.repository import TITLE_LENGTH
 from app.models.agent_outputs import ChartSpec
@@ -102,6 +103,10 @@ class DatasetSummary(BaseModel):
 class DatasetList(BaseModel):
     default: str
     items: list[DatasetSummary]
+
+
+class DashboardList(BaseModel):
+    items: list[DashboardSummary]
 
 
 class ReportCharts(BaseModel):

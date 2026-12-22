@@ -48,6 +48,10 @@ from their recorded events; the two lower pictures show one run at an earlier mo
   people can change a chart's type, columns, title and explanation, add or remove
   charts, undo or reset. The values always come from the stored query results.
 
+- **A daily dashboard computed by code** (backend ready, the page is next): yesterday
+  against a usual day, from SQL that people approved once in the dataset template.
+  See [docs/dashboards.md](docs/dashboards.md).
+
 ## Architecture
 
 ```mermaid

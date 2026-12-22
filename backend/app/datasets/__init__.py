@@ -19,6 +19,10 @@ from .catalog import (
 )
 from .model import (
     Coverage,
+    DashboardBreakdown,
+    DashboardKpi,
+    DashboardSpec,
+    DashboardSql,
     DatasetTemplate,
     Dimension,
     Metric,
@@ -31,6 +35,10 @@ from .model import (
 __all__ = [
     "TEMPLATES_DIR",
     "Coverage",
+    "DashboardBreakdown",
+    "DashboardKpi",
+    "DashboardSpec",
+    "DashboardSql",
     "DatasetCatalog",
     "DatasetError",
     "DatasetTemplate",
