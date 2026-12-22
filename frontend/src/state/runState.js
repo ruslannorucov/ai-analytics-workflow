@@ -202,6 +202,10 @@ export const sqlApprovals = (state) => state.approvals.filter((a) => a.kind !== 
 export const insightReport = (state) => state.nodes.insight?.output?.payload ?? null;
 export const analysisResult = (state) => state.nodes.sql_analysis?.output?.payload ?? null;
 /** The Data Quality Agent's report, or null (runs from before the agent, or it did not run). */
+/** The Orchestrator's plan (null before it plans, or when it could not). */
+export const analysisPlan = (state) => state.nodes.orchestrator?.output?.payload ?? null;
+/** The report's charts as the run recorded them (runs from before charts have none here). */
+export const reportCharts = (state) => state.nodes.insight?.output?.charts ?? [];
 export const qualityReport = (state) => state.nodes.data_quality?.output?.payload ?? null;
 /** What the Orchestrator said the platform cannot do for this question (the "I can't do this" log). */
 export const capabilityGaps = (state) => state.nodes.orchestrator?.output?.capability_gaps ?? [];
@@ -236,3 +240,4 @@ export const UNANSWERABLE = 'The question cannot be answered with the approved d
 export const isUnanswerable = (state) =>
   state.status === 'failed' && state.nodes.orchestrator?.status === 'failed' &&
   state.nodes.orchestrator?.summary === UNANSWERABLE;
+

@@ -38,8 +38,10 @@ Example question: *"Analyze why customer delivery delays increased during the la
 - **Database independence.** Agents talk to a `DataSource` interface, not to
   Supabase. PostgreSQL today; other SQL databases plug in behind the same interface.
 - **Provider-independent LLM layer** with a token budget guard (per run and per day).
-- **Reports to keep.** Every answered run downloads as a PDF report: findings,
-  hypotheses and recommendations, plus the plan, the SQL that ran and the metrics.
+- **Reports to keep.** Every answered run downloads as a PDF report, answer first:
+  key numbers, summary, charts that state their message, findings and
+  recommendations; then an appendix with the approach, calculations, data quality,
+  the SQL that ran and the run details.
 
 ## Architecture
 

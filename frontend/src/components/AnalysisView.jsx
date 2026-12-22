@@ -185,11 +185,12 @@ function Result({ state, dataset, replaying, onReplay, onFollowUp }) {
 
   return (
     <section className="card stack-lg" aria-label="Result">
-      <Report state={state} dataset={dataset} />
-      <details className="disclosure">
-        <summary>SQL behind this answer</summary>
-        <SqlDetails state={state} />
-      </details>
+      <Report state={state} dataset={dataset}>
+        <details className="disclosure">
+          <summary>Queries (SQL)</summary>
+          <SqlDetails state={state} />
+        </details>
+      </Report>
       {report.follow_up_questions?.length > 0 && !replaying && (
         <div className="ask-next">
           <div className="muted small">Ask your analyst next</div>

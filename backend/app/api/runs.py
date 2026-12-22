@@ -12,6 +12,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from app.agents import ApprovalDecision
+from app.datasets import UnknownDatasetError
 from app.history import Run, RunStillActiveError
 from app.models.enums import RunStatus
 from app.reports import ReportNotAvailableError, build_report_content, render_report_pdf, report_filename
@@ -73,7 +74,7 @@ def get_run(run_id: UUID, runs: RunRepositoryDep) -> RunDetail:
         409: {"description": "The run has no report (still working, or it ended before the Insight Agent)."},
     },
 )
-def download_report_pdf(run_id: UUID, runs: RunRepositoryDep) -> Response:
+def download_report_pdf(run_id: UUID, runs: RunRepositoryDep, datasets: DatasetsDep) -> Response:
     """The Insight Agent's report, with the plan, SQL and metrics behind it, as a PDF file.
 
     Built from the recorded run history only: no LLM call, so it costs no tokens
@@ -83,7 +84,7 @@ def download_report_pdf(run_id: UUID, runs: RunRepositoryDep) -> Response:
     if run is None:
         raise HTTPException(status_code=404, detail=f"Run {run_id} not found.")
     try:
-        content = build_report_content(run, runs.list_steps(run_id))
+        content = build_report_content(run, runs.list_steps(run_id), _dataset_name(datasets, run.dataset))
     except ReportNotAvailableError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
     return Response(
@@ -151,3 +152,10 @@ def delete_run(run_id: UUID, runs: RunRepositoryDep) -> Response:
     except RunStillActiveError:
         raise HTTPException(status_code=409, detail="This run is still working. Wait until it ends.") from None
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+def _dataset_name(datasets, dataset_id: str) -> str:
+    try:
+        return datasets.get(dataset_id).name
+    except UnknownDatasetError:  # a removed upload or a dataset this server no longer offers
+        return "Uploaded file (removed)" if dataset_id.startswith("file_") else dataset_id

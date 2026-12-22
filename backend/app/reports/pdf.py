@@ -2,8 +2,12 @@
 
 ReportLab's "Platypus" layout engine works like a word processor: we hand it a
 list of flowables (paragraphs, tables, spacers) and it breaks them into pages.
-The PDF has the same sections as the Report tab, then an appendix that shows
-how the answer was made: the plan, the SQL that ran and the computed metrics.
+The layout follows the "answer first" convention of business reports (BLUF,
+the pyramid principle): title, the question as subtitle, key numbers, a short
+summary, figures that each state their message, findings and recommendations.
+How the report was made (approach, calculations, data quality, SQL, run
+details) follows in an appendix on its own page. The Report tab in the
+interface shows the same sections in the same order.
 
 Fonts: the built-in PDF fonts know only Western European letters, but answers
 can be in Azerbaijani (ə, ş, ğ, ı) or other languages, so we embed Noto Sans
@@ -25,10 +29,11 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen.canvas import Canvas
 from reportlab.platypus import (
-    CondPageBreak,
+    HRFlowable,
     KeepTogether,
     ListFlowable,
     ListItem,
+    PageBreak,
     Paragraph,
     SimpleDocTemplate,
     Spacer,
@@ -36,13 +41,13 @@ from reportlab.platypus import (
     TableStyle,
 )
 
-from app.models.agent_outputs import JsonScalar, Metric, QueryOutput
+from app.models.agent_outputs import ChartSpec, JsonScalar, Metric, QueryOutput
 from app.models.enums import RunStatus
 
+from .charts import chart_caption, draw_chart
 from .content import ReportContent
 
 APP_NAME = "AI Analytics Workflow"
-DATA_SOURCE_LABEL = "Olist e-commerce"  # the only data source so far (see app/datasource)
 
 # Colours of the interface's light theme (frontend/src/styles.css).
 TEXT = colors.HexColor("#131815")
@@ -83,11 +88,16 @@ def _styles() -> dict[str, ParagraphStyle]:
         "body": base,
         "small": small,
         "eyebrow": ParagraphStyle("eyebrow", parent=small, fontName="Sans-Bold", textColor=PRIMARY, spaceAfter=4),
-        "title": ParagraphStyle("title", parent=base, fontName="Sans-Bold", fontSize=17, leading=22, spaceAfter=8),
+        "body_tight": ParagraphStyle("body_tight", parent=base, spaceAfter=2),
+        "title": ParagraphStyle("title", parent=base, fontName="Sans-Bold", fontSize=18, leading=23, spaceAfter=6),
+        "subtitle": ParagraphStyle("subtitle", parent=base, fontSize=11.5, leading=16, textColor=MUTED, spaceAfter=6),
         "h2": ParagraphStyle(
-            "h2", parent=base, fontName="Sans-Bold", fontSize=12, leading=16, spaceBefore=12, spaceAfter=6
+            "h2", parent=base, fontName="Sans-Bold", fontSize=12, leading=16, spaceBefore=12, spaceAfter=6,
+            keepWithNext=1,
         ),
-        "h3": ParagraphStyle("h3", parent=base, fontName="Sans-Bold", fontSize=10, spaceBefore=6, spaceAfter=3),
+        "h3": ParagraphStyle(
+            "h3", parent=base, fontName="Sans-Bold", fontSize=10, spaceBefore=6, spaceAfter=3, keepWithNext=1
+        ),
         "tile_value": ParagraphStyle("tile_value", parent=base, fontName="Sans-Bold", fontSize=15, leading=19),
         "tile_caption": ParagraphStyle("tile_caption", parent=small, spaceAfter=0),
         "code": ParagraphStyle(
@@ -136,14 +146,15 @@ def report_filename(content: ReportContent) -> str:
 
 
 def _report_story(content: ReportContent, s: dict[str, ParagraphStyle], width: float) -> list:
+    """The report itself: the answer first, the way it was made in the appendix (BLUF order)."""
     report = content.insight
     story: list = [
         Paragraph("ANALYTICS REPORT", s["eyebrow"]),
         Paragraph(_text(report.headline), s["title"]),
-        _box([Paragraph(f"<b>Question</b><br/>{_text(content.question)}", s["body"])], width, SURFACE, BORDER),
-        Spacer(0, 6),
+        Paragraph(_text(content.question), s["subtitle"]),
         Paragraph(" · ".join(_text(part) for part in _meta(content)), s["small"]),
-        Spacer(0, 10),
+        Spacer(0, 6),
+        HRFlowable(width="100%", thickness=0.6, color=BORDER, spaceAfter=10),
     ]
 
     if content.status is RunStatus.NEEDS_REVIEW:
@@ -154,20 +165,26 @@ def _report_story(content: ReportContent, s: dict[str, ParagraphStyle], width: f
 
     metrics = content.key_metrics
     if metrics:
-        story.append(_metric_tiles(metrics, s, width))
+        story += [_metric_tiles(metrics, s, width), Spacer(0, 4)]
 
-    story.append(Paragraph("Answer", s["h2"]))
+    story.append(Paragraph("Summary", s["h2"]))
     story += [Paragraph(_text(p), s["body"]) for p in _paragraphs(report.answer)]
 
-    story.append(Paragraph("Verified findings", s["h2"]))
+    queries = {q.purpose: q for q in content.analysis.queries} if content.analysis else {}
+    for number, spec in enumerate(content.charts, start=1):
+        query = queries.get(spec.query)
+        if query is not None:
+            story.append(_chart_block(number, spec, query, s, width))
+
+    story.append(Paragraph("Key findings", s["h2"]))
     if not report.verified_findings:
         story.append(Paragraph("No finding could be verified with the data.", s["small"]))
     for finding in report.verified_findings:
         story.append(
             _marked(
                 [
-                    Paragraph(_text(finding.statement), s["body"]),
-                    Paragraph(f"Based on: {_text(', '.join(finding.evidence))}", s["small"]),
+                    Paragraph(_text(finding.statement), s["body_tight"]),
+                    Paragraph(f"Calculated from: {_text(_evidence(finding.evidence, content))}", s["small"]),
                 ],
                 width,
                 OK,
@@ -175,9 +192,18 @@ def _report_story(content: ReportContent, s: dict[str, ParagraphStyle], width: f
             )
         )
 
+    if report.recommendations:
+        story += [Paragraph("Recommendations", s["h2"]), _bullets(report.recommendations, s["body"])]
+
+    if content.gaps:
+        story += [
+            Paragraph("Not possible yet", s["h2"]),
+            _bullets([f"{gap.request}. {gap.reason}" for gap in content.gaps], s["body"]),
+        ]
+
     if report.hypotheses:
-        story.append(Paragraph("Hypotheses to check", s["h2"]))
-        story.append(Paragraph("Possible explanations that the data does not prove.", s["small"]))
+        story.append(Paragraph("Possible causes to check", s["h2"]))
+        story.append(Paragraph("Explanations that fit the results but that the data does not prove.", s["small"]))
         story.append(Spacer(0, 4))
         for h in report.hypotheses:
             story.append(
@@ -186,7 +212,7 @@ def _report_story(content: ReportContent, s: dict[str, ParagraphStyle], width: f
                         Paragraph(
                             f"{_text(h.statement)} <font color='{HYP.hexval()}' size='8.5'>"
                             f"· {h.confidence.value} confidence</font>",
-                            s["body"],
+                            s["body_tight"],
                         ),
                         Paragraph(f"<b>Why:</b> {_text(h.rationale)}", s["small"]),
                         Paragraph(f"<b>How to check:</b> {_text(h.how_to_verify)}", s["small"]),
@@ -196,26 +222,41 @@ def _report_story(content: ReportContent, s: dict[str, ParagraphStyle], width: f
                     HYP_SOFT,
                 )
             )
-
-    if report.recommendations:
-        story += [Paragraph("Recommendations", s["h2"]), _bullets(report.recommendations, s["body"])]
-    if report.limitations:
-        story += [Paragraph("Limitations", s["h2"]), _bullets(report.limitations, s["body"])]
-    if report.follow_up_questions:
-        story += [Paragraph("Questions to ask next", s["h2"]), _bullets(report.follow_up_questions, s["body"])]
     return story
 
 
 def _meta(content: ReportContent) -> list[str]:
-    parts = [DATA_SOURCE_LABEL, f"{content.created_at:%d %b %Y}"]
-    if content.analysis is not None:
-        rows = sum(q.row_count for q in content.analysis.queries)
-        parts.append(f"{rows:,} result rows")
-    if content.duration_ms is not None:
-        parts.append(_duration(content.duration_ms))
-    parts.append(content.model)
-    parts.append(f"Status: {content.status.value.replace('_', ' ')}")
+    parts = [content.dataset_name, f"{content.created_at:%d %b %Y}"]
+    if content.status is not RunStatus.COMPLETED:
+        parts.append(f"Status: {content.status.value.replace('_', ' ')}")
     return parts
+
+
+def _chart_block(number: int, spec: ChartSpec, query: QueryOutput, s: dict[str, ParagraphStyle],
+                 width: float) -> KeepTogether:
+    """Figure n: the message as title, one sentence to read it by, the chart, then its source."""
+    parts: list = [
+        Paragraph(f"<font color='{MUTED.hexval()}'>Figure {number}</font>  {_text(spec.title)}", s["h3"]),
+    ]
+    if spec.caption:
+        parts.append(Paragraph(_text(spec.caption), s["body_tight"]))
+    parts += [
+        Spacer(0, 4),
+        draw_chart(spec, query, width),
+        Paragraph(_text(chart_caption(spec, query)), s["small"]),
+        Spacer(0, 8),
+    ]
+    return KeepTogether(parts)
+
+
+def _evidence(names: list[str], content: ReportContent) -> str:
+    """Metric names -> their plain descriptions ("Late delivery share, Nov 2017") where we have them."""
+    by_name = {m.name.lower(): m for m in content.analysis.metrics} if content.analysis else {}
+    labels = []
+    for name in names:
+        metric = by_name.get(name.strip().lower())
+        labels.append(metric.description or _humanize(metric.name) if metric else name)
+    return "; ".join(labels)
 
 
 def _metric_tiles(metrics: list[Metric], s: dict[str, ParagraphStyle], width: float) -> Table:
@@ -243,33 +284,34 @@ def _metric_tiles(metrics: list[Metric], s: dict[str, ParagraphStyle], width: fl
     return table
 
 
-# -- appendix: how the answer was made ------------------------------------------------------
+# -- appendix: how the report was made ------------------------------------------------------
 
 
 def _appendix_story(content: ReportContent, s: dict[str, ParagraphStyle], width: float) -> list:
-    if content.plan is None and content.analysis is None:
-        return []
+    """Method, calculations, data quality and notes: after the report, on a page of their own."""
+    report = content.insight
     story: list = [
-        CondPageBreak(60 * mm),
-        Spacer(0, 8),
-        Paragraph("How this answer was made", s["h2"]),
+        PageBreak(),
+        Paragraph("APPENDIX", s["eyebrow"]),
+        Paragraph("How this report was made", s["title"]),
         Paragraph(
             "Three AI agents worked on this question. The Orchestrator planned the analysis, the SQL &amp; Data "
-            "Agent queried the approved database views (read-only) and computed the metrics, and the Insight "
-            "Agent wrote the report from those results.",
+            "Agent queried the approved data (read-only) and computed every number with code, and the Insight "
+            "Agent wrote the report from those results. Each number in the report was checked against the "
+            "computed results.",
             s["small"],
         ),
-        Spacer(0, 6),
+        Spacer(0, 4),
     ]
+    section = _Sections(s)
 
     plan = content.plan
     if plan is not None:
-        story.append(Paragraph("Plan", s["h3"]))
+        story.append(section.next("Approach"))
         story.append(Paragraph(f"<b>Objective:</b> {_text(plan.objective)}", s["body"]))
         story.append(_bullets([f"{step.step_id}. {step.task}" for step in plan.steps], s["body"], bullet=False))
         if plan.assumptions:
-            story.append(Paragraph("<b>Assumptions</b>", s["body"]))
-            story.append(_bullets(plan.assumptions, s["body"]))
+            story += [Paragraph("<b>Assumptions</b>", s["body"]), _bullets(plan.assumptions, s["body"])]
         if plan.relationship_checks:
             story.append(Paragraph("<b>Relationships checked</b>", s["body"]))
             story.append(_bullets(
@@ -278,16 +320,79 @@ def _appendix_story(content: ReportContent, s: dict[str, ParagraphStyle], width:
             ))
 
     analysis = content.analysis
-    if analysis is not None:
+    if analysis is not None and analysis.metrics:
+        story += [
+            section.next("Calculations"),
+            Paragraph("Every metric was computed by code from the query results, not by the AI model.", s["small"]),
+            Spacer(0, 4),
+            _metrics_table(analysis.metrics, s, width),
+        ]
+
+    notes = _quality_notes(content) + list(report.limitations) + (list(analysis.notes) if analysis else [])
+    if notes:
+        story += [section.next("Data quality and limitations"), _bullets(notes, s["body"])]
+
+    if analysis is not None and analysis.queries:
+        story.append(section.next("Queries"))
         for number, query in enumerate(analysis.queries, start=1):
             story += _query_section(number, query, s, width)
-        if analysis.metrics:
-            story.append(Paragraph("Computed metrics", s["h3"]))
-            story.append(_metrics_table(analysis.metrics, s, width))
-        if analysis.notes:
-            story.append(Paragraph("Data notes", s["h3"]))
-            story.append(_bullets(analysis.notes, s["body"]))
+
+    if report.follow_up_questions:
+        story += [section.next("Questions to ask next"), _bullets(report.follow_up_questions, s["body"])]
+
+    story += [section.next("Run details"), _run_details(content, s, width)]
     return story
+
+
+class _Sections:
+    """Numbers the appendix sections A, B, C ... in the order they appear."""
+
+    def __init__(self, styles: dict[str, ParagraphStyle]):
+        self._styles = styles
+        self._count = 0
+
+    def next(self, title: str) -> Paragraph:
+        letter = chr(ord("A") + self._count)
+        self._count += 1
+        return Paragraph(f"{letter}. {_text(title)}", self._styles["h2"])
+
+
+def _quality_notes(content: ReportContent) -> list[str]:
+    if content.quality is None:
+        return []
+    notes = []
+    for check in content.quality.problems:
+        if check.status == "info":
+            continue
+        note = f"{check.status.capitalize()}: {check.detail}"
+        notes.append(note if not check.recommendation else f"{note} {check.recommendation}")
+    if not notes and content.quality.checks:
+        notes.append(f"All {len(content.quality.checks)} data quality checks passed.")
+    return notes
+
+
+def _run_details(content: ReportContent, s: dict[str, ParagraphStyle], width: float) -> Table:
+    rows = [
+        ("Data", content.dataset_name),
+        ("Run", str(content.run_id)),
+        ("Started", f"{content.created_at:%Y-%m-%d %H:%M} UTC"),
+        ("Status", content.status.value.replace("_", " ")),
+        ("AI model", content.model),
+    ]
+    if content.duration_ms is not None:
+        rows.append(("Duration", _duration(content.duration_ms)))
+    if content.analysis is not None:
+        rows.append(("Result rows", f"{sum(q.row_count for q in content.analysis.queries):,}"))
+    if content.total_tokens:
+        rows.append(("Tokens", f"{content.total_tokens:,}"))
+    data = [[Paragraph(_text(k), s["cell_head"]), Paragraph(_text(v), s["cell"])] for k, v in rows]
+    table = Table(data, colWidths=[width * 0.22, width * 0.78])
+    table.setStyle(TableStyle([
+        ("LINEBELOW", (0, 0), (-1, -1), 0.5, BORDER),
+        ("TOPPADDING", (0, 0), (-1, -1), 3),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+    ]))
+    return table
 
 
 def _query_section(number: int, query: QueryOutput, s: dict[str, ParagraphStyle], width: float) -> list:

@@ -25,6 +25,7 @@ from langchain_core.runnables import RunnableConfig
 from app.models.agent_outputs import AgentStatus, InsightOutput, InsightReport, NextAction
 from app.models.enums import NodeId
 
+from . import charts as chart_rules
 from . import number_check
 from .base import Agent
 from .context import AgentContext
@@ -60,6 +61,13 @@ Rules:
   in plain business language. recommendations: concrete actions.
 - follow_up_questions: up to 3 short questions (under 80 characters) a business
   user could ask next to go deeper, answerable from the same approved data.
+- charts: up to 2 charts that show the main findings. Use a query purpose and its
+  column names exactly as listed. line for change over time (x is a date or period),
+  bar for a few categories, hbar for many categories or long names. y: 1-3 numeric
+  columns on the same scale (never a count next to a money amount). title states the
+  message ("Khatai evening sales fell from September"), not just the measure. caption:
+  one sentence on what to see in the chart. Our code draws every value from the query
+  rows. No chart for a single number.
 - chat_invitation: one short, friendly sentence (under 120 characters) that invites
   the user to ask you follow-up questions about this result in the chat.
 - Data quality: our code checked the data (list below). Put every warning or fail
@@ -133,6 +141,14 @@ def run(state: WorkflowState, ctx: AgentContext, config: RunnableConfig) -> dict
     if quality is not None and quality.payload is not None and quality.payload.count("fail"):
         reasons.append(f"{quality.payload.count('fail')} data quality checks failed")
 
+    evidence = [item for finding in report.verified_findings for item in finding.evidence]
+    charts = chart_rules.charts_for(report.charts, analysis.queries, evidence)
+    if report.charts and len(chart_rules.check_charts(report.charts, analysis.queries)) < len(report.charts):
+        ctx.log(NODE, "Some charts did not match the query results and were left out", level="warning")
+    if charts:
+        ctx.log(NODE, "Charts: " + "; ".join(f"{c.title} ({c.type})" for c in charts)
+                + ("" if chart_rules.check_charts(report.charts, analysis.queries) else " (chosen by code)"))
+
     ctx.log(NODE, f"{len(report.verified_findings)} verified findings, {len(report.hypotheses)} hypotheses")
     summary = report.headline if len(report.headline) <= 500 else report.headline[:497] + "..."
     return {NODE: InsightOutput(
@@ -142,6 +158,7 @@ def run(state: WorkflowState, ctx: AgentContext, config: RunnableConfig) -> dict
         next_action=NextAction.STOP,  # last agent of the workflow
         payload=report,
         finding_checks=checks,
+        charts=charts,
     )}
 
 

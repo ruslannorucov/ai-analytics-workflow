@@ -160,6 +160,9 @@ def test_approved_run_completes_and_records_everything(make_runner, repository):
     # The Insight Agent saw the real query rows and metric names.
     insight_prompt = llm.calls_for("InsightReport")[0]["user"]
     assert "q1_late_rate_pct_latest" in insight_prompt and "2018-08-01" in insight_prompt
+    # The report chose no chart, so our code suggested one from the real rows: a monthly line.
+    [chart] = steps[4].output["charts"][:1]
+    assert chart["query"] == "Monthly late delivery rate" and chart["type"] == "line"
 
 
 STATE_REVIEWS_SQL = """
