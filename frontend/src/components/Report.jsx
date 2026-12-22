@@ -3,8 +3,10 @@ import {
   activeNodeId, analysisPlan, analysisResult, capabilityGaps, findingCheck, insightReport, isFinished, keyMetrics,
   qualityReport,
 } from '../state/runState';
+import { numberCard } from '../state/dashboard';
 import { formatDuration, formatMetric, formatNumber, humanize } from './format';
 import { AlertIcon, CheckIcon, FlaskIcon, QualityIcon } from './icons';
+import { AddToDashboardButton } from './AddToDashboard';
 import CopyButton from './CopyButton';
 import ExportMenu from './ExportMenu';
 import ReportCharts from './ReportCharts';
@@ -129,7 +131,11 @@ export default function Report({ state, dataset, chartRevision = 0, children }) 
         <section aria-label="Key numbers" className="tiles">
           {metrics.map((metric) => (
             <div className="tile-num" key={metric.name}>
-              <div className="tile-value">{formatMetric(metric)}</div>
+              <div className="row-between">
+                <div className="tile-value">{formatMetric(metric)}</div>
+                <AddToDashboardButton small card={numberCard(state.runId, metric)}
+                  label={metric.description || humanize(metric.name)} />
+              </div>
               <div className="tile-caption">{metric.description || humanize(metric.name)}</div>
             </div>
           ))}

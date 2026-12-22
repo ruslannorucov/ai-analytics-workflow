@@ -14,11 +14,10 @@ describe('location hash', () => {
     expect(analysisHash(null)).toBe('');
   });
 
-  it('reads and writes a dashboard with or without a day', () => {
-    for (const open of [{ id: 'restaurant_overview', day: null }, { id: 'restaurant_overview', day: '2026-12-21' }]) {
-      expect(parseHash(dashboardHash(open)).dashboard).toEqual(open);
-    }
-    expect(dashboardHash({ id: 'sales', day: '2026-12-21' })).toBe('#dashboard=sales&day=2026-12-21');
-    expect(parseHash('#dashboard=sales&day=yesterday').dashboard).toEqual({ id: 'sales', day: null });
+  it('reads and writes a dashboard', () => {
+    expect(dashboardHash('d1')).toBe('#dashboard=d1');
+    expect(parseHash(dashboardHash('d1'))).toEqual({ analysis: null, run: null, dashboard: 'd1' });
+    // A link to a day of the earlier daily dashboard still opens the dashboard page, which says that it is gone.
+    expect(parseHash('#dashboard=restaurant_overview&day=2026-12-21').dashboard).toBe('restaurant_overview');
   });
 });

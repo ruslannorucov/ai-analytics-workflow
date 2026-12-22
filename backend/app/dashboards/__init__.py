@@ -1,29 +1,25 @@
-"""Daily dashboards: yesterday compared with a usual day, computed by code from approved SQL.
+"""Dashboards people build from the results of their analyses. No AI, no query of company data.
 
-    service = DashboardService(catalog, repository)
-    service.summaries()                   # the dashboards of the datasets
-    service.view("restaurant_overview")   # the latest day; day=... for an earlier one
+    service = DashboardService(repository, catalog)
+    service.create("Branch sales")
+    service.add_card(dashboard_id, run_id, chart=spec)   # or metric="q1_total_sales"
+    service.view(dashboard_id)                           # the cards, placed by layout.py
 
-The SQL and the layout of a dashboard are in its dataset template ([dashboard]);
-compute.py turns the rows into numbers, service.py decides when to compute and
-keeps one snapshot per day (app.dashboard_snapshots).
-
-    DashboardChat(settings, repository, service, start_run).ask(id, day, "Why is Khatai up?")
-
-chat.py answers questions from these numbers; agent.py is its LLM call. Any other
-number needs a new analysis, which starts only after the user agrees.
+models.py    what a card keeps, and what the page gets
+service.py   from a recorded result to a card
+layout.py    the place of every card
+chat.py, agent.py   answers from given numbers and offers new analyses; no page uses it yet
 """
 
-from .chat import DashboardChat
-from .models import DashboardNumbers, DashboardSummary, DashboardView
-from .service import DashboardService, DayNotAvailableError, UnknownDashboardError
+from .models import CardContent, DashboardCardView, DashboardSummary, DashboardView
+from .service import MAX_CARDS, CardNotPossibleError, DashboardService
 
 __all__ = [
-    "DashboardChat",
-    "DashboardNumbers",
+    "MAX_CARDS",
+    "CardContent",
+    "CardNotPossibleError",
+    "DashboardCardView",
     "DashboardService",
     "DashboardSummary",
     "DashboardView",
-    "DayNotAvailableError",
-    "UnknownDashboardError",
 ]

@@ -3,8 +3,8 @@ import { useState } from 'react';
 import { EditIcon, MenuIcon, MoonIcon, SunIcon } from './icons';
 
 /**
- * onRename(title): saves another name for the open analysis (null: there is nothing to rename).
- * section: where the page belongs, in front of its title ("Dashboards / Restaurant overview").
+ * onRename(title): saves another name for the open analysis or dashboard (null: there is nothing to rename).
+ * section: where the page belongs, in front of its title ("Dashboards / Branch sales").
  */
 export default function Header({ title, section, theme, onTheme, onMenu, onRename }) {
   return (
@@ -47,7 +47,7 @@ function Title({ title, onRename }) {
       <div className="main-title-box">
         <h1 className="main-title" title={title}>{title}</h1>
         {onRename && (
-          <button type="button" className="icon-btn icon-btn-small" title="Rename" aria-label="Rename this analysis"
+          <button type="button" className="icon-btn icon-btn-small" title="Rename" aria-label="Rename"
             onClick={() => setDraft(title)}>
             <EditIcon size={15} />
           </button>
@@ -68,7 +68,7 @@ function Title({ title, onRename }) {
   };
   return (
     <form className="main-title-box" onSubmit={save}>
-      <input className="field title-field" value={draft} maxLength={120} autoFocus aria-label="Name of the analysis"
+      <input className="field title-field" value={draft} maxLength={120} autoFocus aria-label="Name"
         onChange={(event) => setDraft(event.target.value)}
         onKeyDown={(event) => event.key === 'Escape' && setDraft(null)} />
       <button type="submit" className="btn btn-small btn-primary">Save</button>

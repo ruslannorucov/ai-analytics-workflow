@@ -135,6 +135,13 @@ class DatasetCatalog:
             return self._file_template(dataset_id)
         raise UnknownDatasetError(f"Unknown dataset {dataset_id!r}. Available: {', '.join(self._templates)}.")
 
+    def name_of(self, dataset_id: str) -> str:
+        """The name to show for a dataset that a stored result came from, also when it is gone."""
+        try:
+            return self.get(dataset_id).name
+        except UnknownDatasetError:  # a removed upload or a dataset this server no longer offers
+            return "Uploaded file (removed)" if dataset_id.startswith(FILE_PREFIX) else dataset_id
+
     def data_source(self, dataset_id: str) -> DataSource:
         template = self.get(dataset_id)
         if template.kind == "file":

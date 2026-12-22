@@ -48,7 +48,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Uploaded Excel/CSV files are datasets too, read with DuckDB (M1 Excel Agent).
         app.state.datasets.attach_uploads(app.state.run_repository, max_rows=app_settings.sql_max_rows,
                                           timeout_seconds=app_settings.sql_timeout_seconds)
-        app.state.dashboards = DashboardService(app.state.datasets, app.state.run_repository)
+        app.state.dashboards = DashboardService(app.state.run_repository, app.state.datasets)
         # Paused runs are saved in PostgreSQL, so they survive a restart (M0).
         checkpointer = create_postgres_checkpointer(
             app_settings.app_database_url.get_secret_value(), max_connections=app_settings.max_concurrent_runs + 1

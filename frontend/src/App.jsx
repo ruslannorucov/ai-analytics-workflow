@@ -5,6 +5,7 @@ import {
   changeBrief,
   createAnalysis,
   deleteAnalysis,
+  deleteDashboard,
   deleteUpload,
   getAccessCode,
   getAnalysis,
@@ -22,15 +23,18 @@ import {
   uploadFile,
 } from './api/client';
 import { useRunStream } from './api/useRunStream';
+import { AddToDashboardContext, AddToDashboardDialog } from './components/AddToDashboard';
 import AnalysisView from './components/AnalysisView';
 import ChatLauncher from './components/ChatLauncher';
 import ChatPanel from './components/ChatPanel';
 import DashboardPage from './components/DashboardPage';
 import Header from './components/Header';
 import NewAnalysis from './components/NewAnalysis';
+import NewDashboard from './components/NewDashboard';
 import { Notice } from './components/Notice';
 import Sidebar from './components/Sidebar';
 import { FINAL_TAB, invitationSeen, invitationText, isAnalysisBusy, markInvitationSeen } from './state/chat';
+import { NEW_DASHBOARD } from './state/dashboard';
 import { analysisHash, dashboardHash, parseHash } from './state/location';
 import { buildRunState, FINAL_RUN_STATUSES, insightReport } from './state/runState';
 import { useAnalysisChat } from './state/useAnalysisChat';
@@ -40,9 +44,9 @@ import { checkFile, uploadAsDataset } from './state/uploads';
 import { isFileDataset, workflowFor } from './state/workflow';
 
 /**
- * The whole screen: analyses on the left, the open analysis (or a new one) in the middle,
- * its chat on the right when opened with the robot button at the bottom right.
- * An open dashboard has the screen for itself: the left column waits behind the menu button.
+ * The whole screen: dashboards and analyses on the left, the open one (or a new one) in the
+ * middle, the chat of an analysis on the right when opened with the robot button at the
+ * bottom right.
  * Data sources are the server's datasets and the Excel/CSV files uploaded here.
  */
 export default function App() {
@@ -63,7 +67,8 @@ export default function App() {
   const [analyses, setAnalyses] = useState([]);
   const [analysisId, setAnalysisId] = useState(() => parseHash(window.location.hash).analysis);
   const [dashboards, setDashboards] = useState([]); // GET /dashboards
-  const [dashboard, setDashboard] = useState(() => parseHash(window.location.hash).dashboard); // { id, day } or null
+  const [dashboard, setDashboard] = useState(() => parseHash(window.location.hash).dashboard); // its id, NEW_DASHBOARD or null
+  const [adding, setAdding] = useState(null); // { card, label }: the result "Add to dashboard" asks about
   const [analysis, setAnalysis] = useState(null); // GET /analyses/{id}: the analysis with its runs
   const [pickedRunId, setPickedRunId] = useState(null); // null = the latest run of the analysis
   const [draft, setDraft] = useState('');
@@ -277,20 +282,29 @@ export default function App() {
   }, [analysisId, dashboard]);
 
   // -- actions ------------------------------------------------------------------------------
-  const openAnalysis = useCallback((id) => {
+  const openAnalysis = useCallback((id, run = null) => {
     setDashboard(null);
     setAnalysisId(id);
-    setPickedRunId(null);
+    setPickedRunId(run);
     setSideOpen(false);
     setSendError(null);
     setLoadError(null);
   }, []);
 
-  const openDashboard = useCallback((id, day = null) => {
+  const openDashboard = useCallback((id) => {
     openAnalysis(null);
-    setDashboard({ id, day });
+    setDashboard(id);
   }, [openAnalysis]);
-  const openDashboardDay = useCallback((day) => setDashboard((now) => now && { ...now, day }), []);
+  const createdDashboard = useCallback((id) => {
+    refreshDashboards();
+    openDashboard(id);
+  }, [refreshDashboards, openDashboard]);
+  const removeDashboard = useCallback(async (id) => {
+    await deleteDashboard(id);
+    if (id === dashboard) openAnalysis(null);
+    refreshDashboards();
+  }, [dashboard, openAnalysis, refreshDashboards]);
+  const askDashboard = useCallback((card, label) => setAdding({ card, label }), []);
 
   const newAnalysis = useCallback(
     (brief = '') => {
@@ -421,7 +435,7 @@ export default function App() {
     datasets?.items.find((d) => d.id === analysis?.dataset) ??
     (isFileDataset(analysis?.dataset) ? { id: analysis.dataset, name: 'Removed file', kind: 'file' } : dataset);
   return (
-    <div className={`app ${dashboard ? 'is-focused' : ''}`}>
+    <div className="app">
       <Sidebar
         analyses={analyses}
         activeId={analysisId}
@@ -437,24 +451,32 @@ export default function App() {
         uploading={uploading}
         onUpload={upload}
         dashboards={dashboards}
-        activeDashboard={dashboard?.id}
+        activeDashboard={dashboard}
         onOpenDashboard={openDashboard}
+        onDeleteDashboard={removeDashboard}
       />
       {sideOpen && <button type="button" className="scrim" aria-label="Close menu" onClick={() => setSideOpen(false)} />}
 
-      {dashboard ? (
+      {dashboard === NEW_DASHBOARD && (
+        <main className="main">
+          <Header title="New dashboard" section="Dashboards" theme={theme} onTheme={setTheme} onMenu={() => setSideOpen(true)} />
+          <NewDashboard onCreated={createdDashboard} />
+        </main>
+      )}
+      {dashboard && dashboard !== NEW_DASHBOARD && (
         <DashboardPage
-          key={dashboard.id}
-          open={dashboard}
-          title={dashboards.find((d) => d.id === dashboard.id)?.title ?? 'Dashboard'}
+          key={dashboard}
+          id={dashboard}
+          title={dashboards.find((d) => d.id === dashboard)?.title}
           theme={theme}
           onTheme={setTheme}
           onMenu={() => setSideOpen(true)}
-          onDay={openDashboardDay}
           onAnalysis={openAnalysis}
-          onLoaded={refreshDashboards}
+          onNewAnalysis={() => newAnalysis()}
+          onChanged={refreshDashboards}
         />
-      ) : (
+      )}
+      {!dashboard && (
         <main className="main">
           <Header
             title={analysisId ? analysis?.title || 'Loading…' : 'New analysis'}
@@ -490,25 +512,25 @@ export default function App() {
             </div>
           )}
           {analysisId && runId && (
-            <AnalysisView
-              analysis={analysis}
-              runId={runId}
-              onPickRun={setPickedRunId}
-              finalOpen={finalOpen}
-              onCombine={busy ? null : combineResults}
-              state={state}
-              workflow={runWorkflow}
-              stream={stream}
-              dataset={analysisDatasetInfo}
-              onFollowUp={askAnalyst}
-              messages={chat.messages}
-              onOpenChat={chatOpen ? null : openChat}
-              onStop={stopRun}
-              onRunAgain={busy ? null : runAgain}
-              onChangeBrief={busy ? null : planAgain}
-              dashboards={dashboards}
-              onOpenDashboard={openDashboard}
-            />
+            <AddToDashboardContext.Provider value={askDashboard}>
+              <AnalysisView
+                analysis={analysis}
+                runId={runId}
+                onPickRun={setPickedRunId}
+                finalOpen={finalOpen}
+                onCombine={busy ? null : combineResults}
+                state={state}
+                workflow={runWorkflow}
+                stream={stream}
+                dataset={analysisDatasetInfo}
+                onFollowUp={askAnalyst}
+                messages={chat.messages}
+                onOpenChat={chatOpen ? null : openChat}
+                onStop={stopRun}
+                onRunAgain={busy ? null : runAgain}
+                onChangeBrief={busy ? null : planAgain}
+              />
+            </AddToDashboardContext.Provider>
           )}
           {analysisId && !chatOpen && (
             <ChatLauncher
@@ -539,6 +561,19 @@ export default function App() {
           onShowRun={showRun}
           onNewAnalysis={newAnalysis}
           onClose={() => setChatOpen(false)}
+        />
+      )}
+      {adding && (
+        <AddToDashboardDialog
+          card={adding.card}
+          label={adding.label}
+          dashboards={dashboards}
+          onChanged={refreshDashboards}
+          onOpen={(id) => {
+            setAdding(null);
+            openDashboard(id);
+          }}
+          onClose={() => setAdding(null)}
         />
       )}
     </div>

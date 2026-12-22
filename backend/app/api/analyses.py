@@ -34,7 +34,7 @@ from .deps import (
     SettingsDep,
     require_access_code,
 )
-from .reports import _dataset_name, file_response
+from .reports import file_response
 from .schemas import (
     AnalysisCreate,
     AnalysisCreated,
@@ -332,7 +332,7 @@ def download_final_report(analysis_id: UUID, export_format: ExportFormat, runs: 
     final = runs.latest_final_report(analysis_id) if analysis else None
     if final is None:
         raise HTTPException(status_code=404, detail="This analysis has no final report yet.")
-    content = build_final_content(runs, analysis, final, _dataset_name(datasets, analysis.dataset))
+    content = build_final_content(runs, analysis, final, datasets.name_of(analysis.dataset))
     return file_response(*export_final(content, export_format))
 
 

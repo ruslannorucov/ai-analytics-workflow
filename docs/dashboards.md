@@ -1,131 +1,85 @@
-# Daily dashboard (M1)
+# Dashboards (M1)
 
-The owner opens the app in the morning and sees yesterday: sales, checks, guests, branches
-and dishes, compared with a usual day. Code computes every number. No AI writes or changes
-the SQL.
+A dashboard puts results of several analyses side by side. People build it themselves: every
+chart and number on it is the result of an analysis they ran, and one dashboard can mix
+analyses of different data sources.
 
-Built in three steps: the numbers and the API, the page with its chat, and the AI comment
-with the daily job (next).
+Built in five steps. **Step 1 (this page): create a dashboard and add results to it.** Next:
+adding from the dashboard and editing (2), the chat (3), the daily refresh with a short
+insight per chart (4), a whole dashboard from a written brief (5).
 
 ```
-GET /dashboards/restaurant_overview
+finished analysis: "Add to dashboard" under a chart, + beside a key number
    |
-   |  which days have data?            template.period_sql(), remembered for 5 minutes
-   |  is there a good snapshot? --yes--> return it
+   |  POST /dashboards/{id}/cards   {run_id, chart} or {run_id, metric: "q1_net_sales"}
    v
- approved queries of the template      Data Source Layer: SQL guard, read-only role, timeout
+ service.py    reads the recorded results of that run, checks the chart against them,
+   |           copies chart or number + SQL + rows into a card
    v
- compute.py                            usual day, change, checks (no database, no AI)
+ app.dashboards 1 --- n app.dashboard_cards        (migration 020)
+   |
+   |  GET /dashboards/{id}          no company database, no AI call
    v
- app.dashboard_snapshots               one row per dashboard and day (migration 018)
+ layout.py     decides the place of every card
 ```
 
 | File | What it does |
 |---|---|
-| `app/datasets/templates/restaurant.toml`, `[dashboard]` | The queries, key numbers and charts. |
-| `app/datasets/model.py`, `DashboardSpec` | The shape of that section; mistakes are refused at startup. |
-| `app/dashboards/compute.py` | From rows to numbers. Pure functions, tested with small hand-made rows. |
-| `app/dashboards/service.py` | When a day is computed and where it is kept. |
-| `app/dashboards/chat.py` | The chat: what the agent reads, its answers, the offer of a new analysis. |
-| `app/dashboards/agent.py` | The chat's LLM call: prompt and `DashboardDecision`. |
+| `app/dashboards/service.py` | Create, rename, delete; copies a result into a card. |
+| `app/dashboards/layout.py` | The placement rule. A pure function. |
+| `app/dashboards/models.py` | What a card holds (`CardContent`) and what the page gets (`DashboardView`). |
 | `app/api/dashboards.py` | The endpoints ([api.md](api.md#endpoints)). |
+| `app/dashboards/chat.py`, `agent.py` | The chat of a dashboard, kept for step 3. No page uses it yet. |
 
-## What "usual" means
+## A card is a copy
 
-A usual day is the average of the **same weekday in the four weeks before**. A Monday is
-never compared with a Sunday, and one odd Monday does not decide the comparison.
+A card keeps the chart (or number), the SQL that ran and the rows it draws. So
 
-The comparison is like for like:
+- a dashboard opens without a query and shows the same numbers until step 4 refreshes them;
+- editing the chart in the report later does not change the dashboard, and the reverse;
+- deleting the analysis leaves the card, which then says "Analysis deleted".
 
-- **A branch without any sales on the day** is named in `missing` and is on neither side. A
-  data gap does not look like a drop in sales.
-- **A usual day without sales** (closed, a POS outage) is left out of that branch's average.
-- **A branch with fewer than two usual days** (new) counts in the total, not in the change
-  (`not_compared`).
+The browser only says **which** result to add. The numbers always come from the stored
+results of the run, and a chart that these rows cannot draw is refused. Only a finished run
+can be added, the same result only once per dashboard, and at most 24 cards.
 
-Every measure is a sum, so branches and days can be added. Ratios are divided at the end:
-the average check of all branches is all sales / all checks, not an average of averages.
+## The data source belongs to the card
 
-## Approved SQL
+There is no data source on a dashboard. Every card names its own (`dataset`), with the day
+of its numbers, so results from PostgreSQL, an Excel file or a later connector stand next to
+each other. Each query still runs in its own source; a dashboard never joins data of two.
 
-The queries are part of the template, so a person approves them once, by reviewing the pull
-request. Code puts in only dates, as `DATE '2026-12-21'` literals: `{day}`, `{usual_days}`
-(the four earlier weekdays) and `{first_day}`. Nothing a visitor sends reaches the SQL,
-except a day that was parsed as a date.
+## Placement
 
-- `[dashboard.daily]` returns one row per day and branch: `day`, `scope` and the measures.
-- `[[dashboard.kpis]]` names a measure, or one measure `per` another.
-- `[[dashboard.breakdowns]]` returns `scope`, `item`, `value` (the day) and `usual_total`
-  (the sum over the usual days; code divides it by the days that have sales).
+People do not drag cards. `arrange()` places them:
 
-A query that reaches the row limit stops the calculation: a cut result would give wrong
-totals.
+1. key numbers in a row at the top,
+2. time series (line charts) over the full width,
+3. all other charts two in a row; the last one gets the full width when it is alone.
 
-## Checks
+Within a group the order of adding stays. On a narrow page the charts stand in one column.
 
-| Check | When it is not `pass` |
-|---|---|
-| `scopes_reported`, `day_has_sales` | A branch that normally sells on this weekday, or every branch, has no sales. |
-| `usual_days` | Fewer than four earlier weekdays to compare with. |
-| `parts_add_up` | The hours or the parts of the day (`total_of`) do not add up to the net sales. |
+## Deleting
 
-## Snapshots
+A deleted dashboard is hidden (`hidden_at`), like an analysis. A removed card is deleted: it
+is only a copy, and the analysis still has the result.
 
-The key is (dashboard, day), so computing a day twice changes nothing: a daily job and a
-visitor can ask for the same day. A day is computed again when
+## What was there before
 
-- the queries or the layout in the template changed (`version` is their fingerprint),
-- it is not `complete` and ten minutes passed,
-- somebody calls `POST /dashboards/{id}/refresh`, e.g. after a correction in the data.
+Until December 2026 the app had one fixed daily dashboard for the restaurant demo, defined in
+the dataset template. It is gone. Its table `app.dashboard_snapshots` stays unused, and
+analyses that were started from it still say "From the daily dashboard".
 
-"Yesterday" is decided in the `timezone` of the dashboard. Today is never shown, because the
-day is not over. When yesterday's data has not arrived, the latest day is shown with a
-`notice`. When the analytics database cannot be reached, the last saved snapshot is shown
-with a `notice`.
+## The chat, kept for step 3
 
-## The page
-
-"Dashboards" in the sidebar lists each dashboard by name. It opens on a page of its own
-(`#dashboard=<id>`, with `&day=` for an earlier day): the sidebar waits behind the menu
-button, and only the dashboard is on screen. See [frontend.md](frontend.md#dashboard-page-m1).
-
-## The chat of a dashboard
-
-The robot button opens "Ask about this dashboard". It answers from the numbers of the open
-day. It never starts anything by itself:
-
-```
-question --> the numbers of that day (snapshot) --> one LLM call --> DashboardDecision
-   answer, clarify   a reply; its numbers are checked against the dashboard
-   offer_analysis    "This needs a new analysis. Start it?"   nothing runs yet
-        |
-        |  the button (no LLM call) or a "yes" in words
-        v
-   a new analysis with its own page, in the list of analyses; its plan and SQL are
-   approved as usual. The dashboard does not change.
-```
-
-- **Consent is a rule of the code, not of the prompt.** `start_analysis` works only when the
-  last answer was an open offer, and it starts exactly the brief that was offered. Without an
-  offer the code turns it into one.
-- **No arithmetic by the model.** The differences to a usual day are calculated by code and
-  given to the model. A number that is not on the dashboard is listed under the answer
-  ("Not found on the dashboard, check before using").
-- **A cause needs an analysis.** The dashboard shows what happened, not why.
-- **One chat per day.** The chat is a row of `app.analyses` with `kind = 'dashboard'` and no
-  runs, for one dashboard and day (migration 019), so an old answer never stands next to new
-  numbers. The endpoints of analyses do not see these rows.
-- The new analysis keeps `dashboard` and `dashboard_day`: its page says "From dashboard: ..."
-  and leads back.
-
-`app/chat/base.py` holds what this chat shares with the analysis chat: recording, editing the
-newest question, trying again after an error, the token budget.
+`DashboardChat` answers from the content of a dashboard and never starts anything by itself:
+when a question needs new numbers it offers a new analysis, and starts exactly that brief
+after a "yes". Consent is a rule of the code, not of the prompt. Numbers in an answer that
+are not on the dashboard are listed under it. `app/chat/base.py` holds what it shares with
+the analysis chat.
 
 ## Tests
 
-`python -m pytest tests/test_dashboard_chat.py`: the chat with a fake LLM and the real run
-history; no test calls a model.
-
-`python -m pytest tests/test_dashboards.py`: the calculation, the snapshot rules with a fake
-database, and the numbers of the demo against independent SQL on another view
-(`daily_branch_sales`).
+- `tests/test_dashboards.py`: placement, copying, mixed data sources, refusals, the endpoints.
+- `tests/test_dashboard_chat.py`: the chat with a fake LLM.
+- `frontend/src/state/dashboard.test.js`: what the browser sends, groups and long lists.

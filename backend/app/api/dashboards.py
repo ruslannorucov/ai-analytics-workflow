@@ -1,124 +1,123 @@
-"""Dashboards: yesterday's numbers of a dataset, compared with a usual day.
+"""Dashboards people build from the results of their analyses.
 
-GET needs no access code: a day is computed once from fixed queries and then read
-from its snapshot, and no AI is called. Computing a day again (refresh) does need it.
+GET    /dashboards                       the list
+POST   /dashboards                       a new one: empty, or with its first card
+GET    /dashboards/{id}                  its cards, placed by code
+PATCH  /dashboards/{id}                  another name
+DELETE /dashboards/{id}                  remove it (the analyses stay)
+POST   /dashboards/{id}/cards            add a chart or a key number of a finished run
+DELETE /dashboards/{id}/cards/{card_id}  take a card off
 
-Every day has a chat (/messages?day=...). It answers from the numbers of that day; when
-a question needs other numbers it offers a new analysis, which starts only when the user
-accepts. Asking and accepting need the access code, reading does not.
+Every card is a stored result: opening a dashboard runs no query and calls no AI. Reading
+stays open to demo visitors; every change needs the access code.
 """
 
-import datetime as dt
 from collections.abc import Iterator
 from contextlib import contextmanager
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 
-from app.chat import EditNotPossibleError, OfferNotOpenError, RetryNotPossibleError
-from app.dashboards import DashboardView, DayNotAvailableError, UnknownDashboardError
-from app.history import RunNotFoundError
+from app.dashboards import CardNotPossibleError, DashboardView
+from app.history import DashboardCardExistsError, DashboardFullError, DashboardNotFoundError
+from app.reports import ReportEditError, ReportNotAvailableError
 
-from .analyses import check_message
-from .deps import DashboardChatDep, DashboardsDep, SettingsDep, require_access_code
-from .schemas import DashboardList, DashboardMessageCreate, DashboardMessageRetry, MessageList
+from .deps import DashboardsDep, require_access_code
+from .schemas import DashboardCardAdded, DashboardCardCreate, DashboardCreate, DashboardList, DashboardUpdate
 
 router = APIRouter(prefix="/dashboards", tags=["dashboards"])
 
-NOT_FOUND = {404: {"description": "No such dashboard, or no data for that day."}}
-NEEDS_CODE = {401: {"description": "This demo needs an access code (DEMO_ACCESS_CODE is set)."}}
+NOT_FOUND = {404: {"description": "No such dashboard, card or run."}}
+CHANGE = {
+    "dependencies": [Depends(require_access_code)],
+    "responses": {**NOT_FOUND, 401: {"description": "This demo needs an access code (DEMO_ACCESS_CODE is set)."}},
+}
+ADD = {
+    "dependencies": CHANGE["dependencies"],
+    "responses": {
+        **CHANGE["responses"],
+        409: {"description": "Already on the dashboard, the dashboard is full, or the run has no result."},
+        422: {"description": "The chart or number is not in the results of the run."},
+    },
+}
 
 
 @router.get("", response_model=DashboardList)
 def list_dashboards(dashboards: DashboardsDep) -> DashboardList:
-    """The dashboards by name, each with the newest day that was computed."""
+    """The dashboards, the last changed first."""
     return DashboardList(items=dashboards.summaries())
 
 
+@router.post("", response_model=DashboardView, status_code=status.HTTP_201_CREATED, **ADD)
+def create_dashboard(body: DashboardCreate, response: Response, dashboards: DashboardsDep) -> DashboardView:
+    """A new dashboard. When its first card cannot be added, no dashboard is created."""
+    title = _title(body.title)
+    with _http_errors():
+        if body.card is None:
+            view = dashboards.create(title)
+        else:
+            view = dashboards.create(title, body.card.run_id, chart=body.card.chart, metric=body.card.metric)
+    response.headers["Location"] = f"/dashboards/{view.id}"
+    return view
+
+
 @router.get("/{dashboard_id}", response_model=DashboardView, responses=NOT_FOUND)
-def get_dashboard(dashboard_id: str, dashboards: DashboardsDep, day: dt.date | None = None) -> DashboardView:
-    """One day of a dashboard. Without `day`: the latest day with data, normally yesterday."""
-    return _view(dashboards, dashboard_id, day)
-
-
-@router.post(
-    "/{dashboard_id}/refresh",
-    response_model=DashboardView,
-    dependencies=[Depends(require_access_code)],
-    responses={**NOT_FOUND, **NEEDS_CODE},
-)
-def refresh_dashboard(dashboard_id: str, dashboards: DashboardsDep, day: dt.date | None = None) -> DashboardView:
-    """Compute a day again, e.g. after its data was corrected. Replaces the snapshot of that day."""
-    return _view(dashboards, dashboard_id, day, refresh=True)
-
-
-@router.get("/{dashboard_id}/messages", response_model=MessageList, responses=NOT_FOUND)
-def list_messages(dashboard_id: str, day: dt.date, chat: DashboardChatDep) -> MessageList:
-    """The chat of a day, oldest first. Empty when nobody asked anything yet."""
+def get_dashboard(dashboard_id: UUID, dashboards: DashboardsDep) -> DashboardView:
+    """The dashboard with its cards in page order, each with its data source and its analysis."""
     with _http_errors():
-        return MessageList(items=chat.messages(dashboard_id, day))
+        return dashboards.view(dashboard_id)
 
 
-@router.post(
-    "/{dashboard_id}/messages",
-    response_model=MessageList,
-    status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_access_code)],
-    responses={**NOT_FOUND, **NEEDS_CODE, 409: {"description": "edit_of is not your newest question."}},
-)
-def post_message(dashboard_id: str, day: dt.date, body: DashboardMessageCreate, settings: SettingsDep,
-                 chat: DashboardChatDep) -> MessageList:
-    """Ask about a day of the dashboard. Returns your message and the answer (both recorded).
-
-    The answer's kind says what happened: answer, clarification, offer (this needs a new
-    analysis: POST .../messages/{id}/accept starts it), new_analysis (you said yes to an
-    offer: details.analysis_id is the analysis) or error. One LLM call, a few seconds.
-    """
-    text = check_message(body.text, settings)
+@router.patch("/{dashboard_id}", response_model=DashboardView, **CHANGE)
+def rename_dashboard(dashboard_id: UUID, body: DashboardUpdate, dashboards: DashboardsDep) -> DashboardView:
+    """Give the dashboard another name."""
+    title = _title(body.title)
     with _http_errors():
-        return MessageList(items=chat.ask(dashboard_id, day, text, body.scope, body.edit_of))
+        return dashboards.rename(dashboard_id, title)
 
 
-@router.post(
-    "/{dashboard_id}/messages/{message_id}/accept",
-    response_model=MessageList,
-    status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_access_code)],
-    responses={**NOT_FOUND, **NEEDS_CODE, 409: {"description": "The offer is not open any more."}},
-)
-def accept_offer(dashboard_id: str, message_id: int, day: dt.date, chat: DashboardChatDep) -> MessageList:
-    """Start the analysis an offer proposed (the "Start new analysis" button). No LLM call.
+@router.delete("/{dashboard_id}", status_code=status.HTTP_204_NO_CONTENT, **CHANGE)
+def delete_dashboard(dashboard_id: UUID, dashboards: DashboardsDep) -> Response:
+    """Remove a dashboard from the list (hidden, not erased). The analyses behind its cards stay."""
+    with _http_errors():
+        dashboards.hide(dashboard_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
-    Returns your yes and the answer; the new analysis is at /analyses/{details.analysis_id}
-    and asks for the approval of its plan as usual.
+
+@router.post("/{dashboard_id}/cards", response_model=DashboardCardAdded, status_code=status.HTTP_201_CREATED, **ADD)
+def add_card(dashboard_id: UUID, body: DashboardCardCreate, dashboards: DashboardsDep) -> DashboardCardAdded:
+    """Add a chart or a key number of a finished run, from any data source.
+
+    The browser names the result; its numbers, rows and SQL are copied from the recorded run.
     """
     with _http_errors():
-        return MessageList(items=chat.accept_offer(dashboard_id, day, message_id))
+        card = dashboards.add_card(dashboard_id, body.run_id, chart=body.chart, metric=body.metric)
+    return DashboardCardAdded(id=card.id)
 
 
-@router.post(
-    "/{dashboard_id}/messages/{message_id}/retry",
-    response_model=MessageList,
-    status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_access_code)],
-    responses={**NOT_FOUND, **NEEDS_CODE, 409: {"description": "The message is not the newest error."}},
-)
-def retry_message(dashboard_id: str, message_id: int, day: dt.date, body: DashboardMessageRetry,
-                  chat: DashboardChatDep) -> MessageList:
-    """Answer the question behind an error message again. Only the new answer is returned."""
+@router.delete("/{dashboard_id}/cards/{card_id}", status_code=status.HTTP_204_NO_CONTENT, **CHANGE)
+def remove_card(dashboard_id: UUID, card_id: UUID, dashboards: DashboardsDep) -> Response:
+    """Take a card off the dashboard. The analysis keeps its result."""
     with _http_errors():
-        return MessageList(items=[chat.retry(dashboard_id, day, message_id, body.scope)])
+        dashboards.remove_card(dashboard_id, card_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-def _view(dashboards, dashboard_id: str, day: dt.date | None, refresh: bool = False) -> DashboardView:
-    with _http_errors():
-        return dashboards.view(dashboard_id, day, refresh=refresh)
+def _title(text: str) -> str:
+    title = " ".join(text.split())
+    if not title:
+        raise HTTPException(status_code=422, detail="The name is empty.")
+    return title
 
 
 @contextmanager
 def _http_errors() -> Iterator[None]:
+    """RunNotFoundError becomes a 404 in errors.py, like everywhere."""
     try:
         yield
-    except (UnknownDashboardError, DayNotAvailableError, RunNotFoundError) as exc:
+    except DashboardNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from None
-    except (EditNotPossibleError, OfferNotOpenError, RetryNotPossibleError) as exc:
+    except (DashboardCardExistsError, DashboardFullError, ReportNotAvailableError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
+    except (CardNotPossibleError, ReportEditError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None

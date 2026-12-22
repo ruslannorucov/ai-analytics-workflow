@@ -3,12 +3,11 @@ import { useEffect, useRef, useState } from 'react';
 import {
   calculationSource, chartEditMark, continueNode, FINAL_TAB, finalReportMark, mainRun, resultRuns, runLabel, runNote,
 } from '../state/chat';
-import { shortDay } from '../state/dashboard';
 import { useFinalReport } from '../state/useFinalReport';
 import { endedWithoutResult, FINAL_RUN_STATUSES, insightReport, isFinished, isUnanswerable, openApproval } from '../state/runState';
 import ApprovalCard from './ApprovalCard';
 import FinalReport from './FinalReport';
-import { localTimes, relativeDay } from './format';
+import { formatDay, localTimes, relativeDay } from './format';
 import { AlertIcon, EditIcon, StopIcon } from './icons';
 import { Notice } from './Notice';
 import Report from './Report';
@@ -23,7 +22,7 @@ import WorkflowCanvas from './WorkflowCanvas';
  */
 export default function AnalysisView({
   analysis, runId, onPickRun, finalOpen, onCombine, state, workflow, stream, dataset, onFollowUp, messages,
-  onOpenChat, onStop, onRunAgain, onChangeBrief, dashboards, onOpenDashboard,
+  onOpenChat, onStop, onRunAgain, onChangeBrief,
 }) {
   const open = openApproval(state);
   const finished = isFinished(state);
@@ -59,14 +58,12 @@ export default function AnalysisView({
           key={`brief-${analysis?.id}`} // an analysis can have the id of its first run, the key of the canvas
           brief={analysis?.brief ?? state.question}
           answered={shown?.trigger === 'initial' && !showFinal ? shown.question : null}
-          meta={[dataset?.name, analysis?.created_at && relativeDay(analysis.created_at)].filter(Boolean).join(' · ')}
-          source={analysis?.dashboard && (
-            <button type="button" className="link-btn small brief-source"
-              onClick={() => onOpenDashboard(analysis.dashboard, analysis.dashboard_day)}>
-              From dashboard: {dashboards.find((d) => d.id === analysis.dashboard)?.title ?? 'daily dashboard'},{' '}
-              {shortDay(analysis.dashboard_day)}
-            </button>
-          )}
+          meta={[
+            dataset?.name,
+            analysis?.created_at && relativeDay(analysis.created_at),
+            // Started from the chat of the fixed daily dashboard, which the app had until December 2026.
+            analysis?.dashboard_day && `From the daily dashboard of ${formatDay(analysis.dashboard_day)}`,
+          ].filter(Boolean).join(' · ')}
           onChange={onChangeBrief}
         />
 
@@ -173,7 +170,7 @@ export default function AnalysisView({
  * What the analysis is about. Changing it plans again in a new run; a run of an earlier
  * brief shows the brief it answered.
  */
-function Brief({ brief, answered, meta, source, onChange }) {
+function Brief({ brief, answered, meta, onChange }) {
   const [draft, setDraft] = useState(null); // null: not editing
   const [sending, setSending] = useState(false);
   const [error, setError] = useState(null);
@@ -226,7 +223,6 @@ function Brief({ brief, answered, meta, source, onChange }) {
       </div>
       <p className="brief-text">{earlier ? answered : brief}</p>
       <p className="muted small">{earlier ? 'This run answered the brief before you changed it.' : meta}</p>
-      {source}
     </section>
   );
 }
