@@ -12,6 +12,8 @@ and no credentials, only what a data analyst would tell a new colleague:
 - quality_checks: known data problems to look for, as SQL that counts the
   rows with the problem (like dbt tests or Soda checks); the Data Quality Agent
   runs those that concern the views a question reads
+- dashboard: the daily dashboard of the dataset: its approved SQL and what is
+  shown from it (app/dashboards computes it; no AI writes this SQL)
 
 The concepts follow the Open Semantic Interchange (OSI) semantic model and the
 semantic models of Snowflake Cortex Analyst and Databricks Genie, so a template
@@ -23,11 +25,15 @@ tests (tests/test_datasets.py): a template cannot teach the agents a wrong query
 
 import datetime as dt
 import re
+import zoneinfo
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 IDENTIFIER = r"^[a-z][a-z0-9_]*$"
+#: What code puts into a dashboard query, always as DATE literals: the day shown, the
+#: same weekdays before it (a list), and the first day of the window.
+DASHBOARD_DATES = ("day", "usual_days", "first_day")
 
 
 class _Strict(BaseModel):
@@ -91,6 +97,93 @@ class QualityCheckSpec(_Strict):
     recommendation: str | None = None
 
 
+class DashboardSql(_Strict):
+    """An approved query of a dashboard. People approve it by reviewing the template."""
+
+    purpose: str = Field(min_length=3)
+    sql: str = Field(min_length=10)
+
+    @field_validator("sql")
+    @classmethod
+    def _known_dates(cls, sql: str) -> str:
+        used = re.findall(r"\{(.*?)\}", sql)
+        unknown = sorted(set(used) - set(DASHBOARD_DATES))
+        if unknown:
+            raise ValueError(f"unknown placeholders: {', '.join(unknown)}; use {', '.join(DASHBOARD_DATES)}")
+        if "day" not in used:
+            raise ValueError("a dashboard query must use {day}: it shows one day")
+        return sql
+
+
+class DashboardKpi(_Strict):
+    """A key number: a measure of the daily query, or one measure divided by another.
+
+    Measures are sums that can be added over branches and days. A ratio such as the
+    average check is divided after adding, never averaged from averages.
+    """
+
+    name: str = Field(pattern=IDENTIFIER)
+    label: str = Field(min_length=1, max_length=40)
+    measure: str = Field(pattern=IDENTIFIER)
+    per: str | None = Field(default=None, pattern=IDENTIFIER)
+    unit: str | None = None
+    decimals: int = Field(default=0, ge=0, le=4)
+
+
+class DashboardBreakdown(DashboardSql):
+    """One measure split by something (hour, dish): the query returns scope, item, value, usual_total.
+
+    value is the day shown; usual_total is the sum over {usual_days}.
+    """
+
+    name: str = Field(pattern=IDENTIFIER)
+    title: str = Field(min_length=1, max_length=60)
+    note: str | None = None  # what a reader must know about the numbers
+    chart: Literal["line", "hbar"]
+    unit: str | None = None
+    order: list[str] = []  # the items in their order; empty: numbers and names ascending
+    top: int | None = Field(default=None, ge=1, le=20)  # keep only the largest items
+    total_of: str | None = Field(default=None, pattern=IDENTIFIER)  # the items must add up to this measure
+
+
+class DashboardSpec(_Strict):
+    """A daily dashboard: yesterday compared with a usual day (the same weekdays before it)."""
+
+    id: str = Field(pattern=IDENTIFIER, max_length=60)
+    title: str = Field(min_length=1, max_length=60)
+    timezone: str  # decides which day "yesterday" is, e.g. "Asia/Baku"
+    scope_label: str = Field(min_length=1, max_length=40)  # what `scope` in the queries is, e.g. "Branch"
+    all_label: str = Field(min_length=1, max_length=40)  # all scopes together, e.g. "All branches"
+    trend: str = Field(pattern=IDENTIFIER)  # the KPI drawn for the last four weeks
+    daily: DashboardSql  # one row per day and scope: day, scope and the measures
+    kpis: list[DashboardKpi] = Field(min_length=1, max_length=6)
+    breakdowns: list[DashboardBreakdown] = Field(default=[], max_length=6)
+
+    @field_validator("timezone")
+    @classmethod
+    def _known_timezone(cls, name: str) -> str:
+        try:
+            zoneinfo.ZoneInfo(name)
+        except (zoneinfo.ZoneInfoNotFoundError, ValueError):
+            raise ValueError(f"unknown timezone {name!r}") from None
+        return name
+
+    @model_validator(mode="after")
+    def _names_fit(self):
+        for kind, names in (("kpi", [k.name for k in self.kpis]), ("breakdown", [b.name for b in self.breakdowns])):
+            if len(set(names)) != len(names):
+                raise ValueError(f"duplicate {kind} names")
+        if self.trend not in {k.name for k in self.kpis}:
+            raise ValueError(f"trend {self.trend!r} is not one of the kpis")
+        return self
+
+    @property
+    def measures(self) -> list[str]:
+        """The columns the daily query must return besides day and scope."""
+        names = [k.measure for k in self.kpis] + [k.per for k in self.kpis if k.per]
+        return list(dict.fromkeys(names + [b.total_of for b in self.breakdowns if b.total_of]))
+
+
 class DatasetTemplate(_Strict):
     id: str = Field(pattern=IDENTIFIER, max_length=40)
     name: str = Field(min_length=1, max_length=60)
@@ -110,6 +203,7 @@ class DatasetTemplate(_Strict):
     verified_queries: list[VerifiedQuery] = []
     quality_checks: list[QualityCheckSpec] = []
     sample_questions: list[str] = Field(default=[], max_length=6)
+    dashboard: DashboardSpec | None = None
 
     model_config = ConfigDict(extra="forbid", frozen=True, populate_by_name=True)
 
@@ -131,6 +225,12 @@ class DatasetTemplate(_Strict):
                 raise ValueError(f"duplicate {kind} names: {', '.join(duplicates)}")
         return self
 
+    @model_validator(mode="after")
+    def _dashboard_has_coverage(self):
+        if self.dashboard and self.coverage is None:
+            raise ValueError("a dashboard needs [coverage]: it says which days have data")
+        return self
+
     # -- SQL built from the template (checked by the SQL guard like any other query) --
 
     def metric_sql(self, metric: Metric) -> str:
@@ -143,6 +243,12 @@ class DatasetTemplate(_Strict):
         column = self.coverage.column
         return (f"SELECT min({column}) AS first_day, max({column}) AS last_day "
                 f"FROM {self.schema_name}.{self.coverage.view}")
+
+    def period_sql(self, until: dt.date) -> str:
+        """The first and the last day with data, ignoring everything after `until` (today is not complete yet)."""
+        column = self.coverage.column
+        return (f"SELECT min({column}) AS first_day, max({column}) AS last_day "
+                f"FROM {self.schema_name}.{self.coverage.view} WHERE {column} <= DATE '{until.isoformat()}'")
 
     def views_used(self) -> set[str]:
         """Every view the template names (they must all exist and be readable)."""

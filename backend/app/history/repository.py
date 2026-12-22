@@ -12,6 +12,7 @@ Life of a run (Phase 3 uses the first and the read methods; Phases 4-5 the rest)
     append_event at every step, so the UI can replay the run later.
 """
 
+import datetime as dt
 import json
 import logging
 import threading
@@ -36,6 +37,7 @@ from .models import (
     AnalysisMessage,
     AnalysisSummary,
     CapabilityGapRecord,
+    DashboardSnapshot,
     FinalReport,
     ReportEdit,
     Run,
@@ -56,6 +58,7 @@ _ANALYSIS_COLUMNS = "id, title, brief, dataset, kind, created_at"
 _UPLOAD_COLUMNS = "id, name, filename, size_bytes, profile, data_bytes, created_at"
 _EDIT_COLUMNS = "run_id, version, charts, source, created_at"
 _FINAL_COLUMNS = "analysis_id, version, run_ids, content, source, model, created_at"
+_SNAPSHOT_COLUMNS = "dashboard, day, dataset, version, content, complete, created_at, updated_at"
 _MESSAGE_COLUMNS = "id, analysis_id, seq, role, kind, content, run_id, details, model, total_tokens, created_at"
 TITLE_LENGTH = 120
 _EVENT_COLUMNS = "id, run_id, seq, event_type, node_id, payload, created_at"
@@ -338,6 +341,44 @@ class RunRepository:
                  "model": model},
             ).one()
         return FinalReport.model_validate(row)
+
+    # -- dashboard snapshots ----------------------------------------------------------
+
+    def get_dashboard_snapshot(self, dashboard: str, day: dt.date) -> DashboardSnapshot | None:
+        with self._transaction() as conn:
+            row = conn.execute(
+                text(f"SELECT {_SNAPSHOT_COLUMNS} FROM app.dashboard_snapshots "
+                     "WHERE dashboard = :dashboard AND day = :day"),
+                {"dashboard": dashboard, "day": day},
+            ).one_or_none()
+        return DashboardSnapshot.model_validate(row) if row else None
+
+    def latest_dashboard_snapshots(self) -> dict[str, DashboardSnapshot]:
+        """The snapshot of the newest day of every dashboard, by dashboard id."""
+        with self._transaction() as conn:
+            rows = conn.execute(
+                text(f"SELECT DISTINCT ON (dashboard) {_SNAPSHOT_COLUMNS} FROM app.dashboard_snapshots "
+                     "ORDER BY dashboard, day DESC")
+            ).all()
+        return {row.dashboard: DashboardSnapshot.model_validate(row) for row in rows}
+
+    def save_dashboard_snapshot(self, dashboard: str, day: dt.date, dataset: str, version: str,
+                                content: dict[str, Any], complete: bool) -> DashboardSnapshot:
+        """Store the numbers of a day; computing the same day again replaces them."""
+        with self._transaction() as conn:
+            row = conn.execute(
+                text(
+                    f"""INSERT INTO app.dashboard_snapshots (dashboard, day, dataset, version, content, complete)
+                    VALUES (:dashboard, :day, :dataset, :version, CAST(:content AS jsonb), :complete)
+                    ON CONFLICT (dashboard, day) DO UPDATE SET dataset = EXCLUDED.dataset,
+                        version = EXCLUDED.version, content = EXCLUDED.content, complete = EXCLUDED.complete,
+                        updated_at = now()
+                    RETURNING {_SNAPSHOT_COLUMNS}"""
+                ),
+                {"dashboard": dashboard, "day": day, "dataset": dataset, "version": version,
+                 "content": _json(content), "complete": complete},
+            ).one()
+        return DashboardSnapshot.model_validate(row)
 
     # -- report edits ---------------------------------------------------------------
 

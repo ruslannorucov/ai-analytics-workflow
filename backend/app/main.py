@@ -16,6 +16,7 @@ from fastapi import FastAPI
 
 from app import __version__
 from app.config import Settings, get_settings
+from app.dashboards import DashboardService
 from app.datasets import DatasetCatalog
 from app.history import RunHistoryError, RunRepository
 from app.logging_config import configure_logging
@@ -23,7 +24,7 @@ from app.workflow.checkpoints import close_checkpointer, create_postgres_checkpo
 from app.workflow.executor import RunExecutor
 from app.workflow.runner import WorkflowRunner
 
-from .api import analyses, capability_gaps, datasets, events, health, reports, runs, uploads, workflow
+from .api import analyses, capability_gaps, dashboards, datasets, events, health, reports, runs, uploads, workflow
 from .api.errors import register_error_handlers
 from .web import ApiPrefixMiddleware, mount_frontend
 
@@ -47,6 +48,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Uploaded Excel/CSV files are datasets too, read with DuckDB (M1 Excel Agent).
         app.state.datasets.attach_uploads(app.state.run_repository, max_rows=app_settings.sql_max_rows,
                                           timeout_seconds=app_settings.sql_timeout_seconds)
+        app.state.dashboards = DashboardService(app.state.datasets, app.state.run_repository)
         # Paused runs are saved in PostgreSQL, so they survive a restart (M0).
         checkpointer = create_postgres_checkpointer(
             app_settings.app_database_url.get_secret_value(), max_connections=app_settings.max_concurrent_runs + 1
@@ -74,6 +76,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(health.router)
     app.include_router(workflow.router)
     app.include_router(datasets.router)
+    app.include_router(dashboards.router)
     app.include_router(analyses.router)
     app.include_router(runs.router)
     app.include_router(reports.router)

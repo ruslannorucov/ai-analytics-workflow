@@ -12,6 +12,7 @@ backend/app/
   api/               HTTP layer: routers, request/response schemas, errors
     health.py        GET /health
     datasets.py      GET /datasets
+    dashboards.py    GET /dashboards, GET /dashboards/{id}, POST /dashboards/{id}/refresh (M1)
     workflow.py      GET /workflow
     analyses.py      POST /analyses, GET /analyses, GET /analyses/{id}, DELETE /analyses/{id} (M1),
                      GET and POST /analyses/{id}/messages (the analysis chat, M1 PR 5)
@@ -22,6 +23,7 @@ backend/app/
   workflow/          workflow definition, LangGraph graph, runner, background executor
   models/            statuses, node ids and structured agent outputs
   chat/              Analyst Chat Agent: the chat of an analysis (M1 PR 5)
+  dashboards/        the daily dashboard: calculation and snapshots (M1)
   history/           run history in the app schema (RunRepository, role app_writer)
   reports/           a run's report: chart edits and the PDF file (ReportLab, embedded Noto Sans fonts)
   datasource/        Data Source Layer (Phase 2, role analytics_reader)
@@ -48,6 +50,9 @@ from the code, where every endpoint can be tried from the browser.
 |---|---|---|
 | `GET /health` | Checks every dataset (`dataset_<id>`: a real guarded query as `analytics_reader` in its schema) and the run history (a read of `app.runs` as `app_writer`). | 200 ok, 503 degraded |
 | `GET /datasets` | The datasets a question can be asked about, with sample questions, and the default. From the templates only. See [datasets.md](datasets.md). | 200 |
+| `GET /dashboards` | The daily dashboards (M1): `id`, `title`, dataset, and the newest day that was computed (`latest_day`, `updated_at`; null before the first visit). Reads no company data. | 200 |
+| `GET /dashboards/{id}?day=2026-12-21` | One day of a dashboard, compared with a usual day. Without `day`: the latest day with data. Computed on the first visit, then read from its snapshot; no AI call, so no access code. `notice` says when yesterday's data has not arrived. See [dashboards.md](dashboards.md). | 200, 404 no such dashboard or no data for the day, 422 not a date, 503 database down and nothing saved |
+| `POST /dashboards/{id}/refresh?day=` | Computes a day again and replaces its snapshot. Needs the access code. | 200, 401, 404, 503 |
 | `GET /workflow` | The workflow graph: nodes (agents), edges (what travels between them), entry node, start nodes, human checkpoints inside a node (the plan review and the SQL review) and `only_for` (the Excel Agent runs only for uploaded files). No states. | 200 |
 | `POST /analyses` | Starts an analysis (M1): records it with its first run and starts the run in the background. Body: `{"brief": "...", "model": null, "dataset": null}`; the brief is a question or a few sentences of requirements. Returns the analysis with `run` (status `pending`) and a `Location` header. The run first shows its plan for approval. | 201, 422 invalid input, 503 database down |
 | `GET /analyses?limit=20&offset=0` | Most recently active analyses first, each with `run_count` and its `status`: the status of its newest result, whatever happened in the chat after it; that of the latest run while one works or when there is no result yet. `not_possible` says the data could not answer the question. `last_problem` (`failed`, `cancelled`, `rejected`, `not_possible` or null) says how the latest run ended when it came after the result and has none itself. | 200 |
@@ -205,6 +210,7 @@ python -m pytest
 | `test_evals.py`, `test_logging.py` | yes | Evaluation harness with a fake LLM, every reference query; JSON logs with run ids (M0) |
 | `test_cancel.py` | yes | Stopping a run while queued, paused, in an LLM call and in SQL (PostgreSQL and DuckDB); running it again |
 | `test_continue.py` | yes | Continuing from the failed step: which steps are kept, approvals, chat calculations, restarts, clean-up of old checkpoints |
+| `test_dashboards.py` | three tests | The daily dashboard: usual day, missing and new branches, when a day is computed again, the numbers against independent SQL (M1) |
 | `test_checkpoints.py` | yes | Paused runs in PostgreSQL continue after a restart; migration 006 matches the library (M0) |
 
 Database tests are skipped when the URLs are not configured. Test runs stay in
