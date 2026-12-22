@@ -29,7 +29,17 @@ from sqlalchemy.exc import ArgumentError, DBAPIError, OperationalError, SQLAlche
 from app.llm.pricing import ModelPrice
 from app.models.enums import FINAL_RUN_STATUSES, FINAL_STEP_STATUSES, RunStatus, StepStatus
 
-from .models import Analysis, AnalysisMessage, AnalysisSummary, CapabilityGapRecord, Run, RunEvent, RunStep, Upload
+from .models import (
+    Analysis,
+    AnalysisMessage,
+    AnalysisSummary,
+    CapabilityGapRecord,
+    ReportEdit,
+    Run,
+    RunEvent,
+    RunStep,
+    Upload,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +51,7 @@ _STEP_COLUMNS = """id, run_id, node_id, attempt, status, started_at, finished_at
     prompt_tokens, completion_tokens, input, output, error"""
 _ANALYSIS_COLUMNS = "id, title, brief, dataset, kind, created_at"
 _UPLOAD_COLUMNS = "id, name, filename, size_bytes, profile, data_bytes, created_at"
+_EDIT_COLUMNS = "run_id, version, charts, source, created_at"
 _MESSAGE_COLUMNS = "id, analysis_id, seq, role, kind, content, run_id, details, model, total_tokens, created_at"
 TITLE_LENGTH = 120
 _EVENT_COLUMNS = "id, run_id, seq, event_type, node_id, payload, created_at"
@@ -58,6 +69,10 @@ class RunHistoryUnavailableError(RunHistoryError):
 
 class RunNotFoundError(RunHistoryError):
     """No run (or step) with that id, or it is already finished."""
+
+
+class ReportEditConflictError(RunHistoryError):
+    """The report was edited since the version the change was based on (another tab or the chat)."""
 
 
 class RunStillActiveError(RunHistoryError):
@@ -246,6 +261,56 @@ class RunRepository:
             ).one_or_none()
         if row is None:
             raise RunNotFoundError(f"Upload {upload_id} not found.")
+
+    # -- report edits ---------------------------------------------------------------
+
+    def latest_report_edit(self, run_id: UUID) -> ReportEdit | None:
+        """The newest saved version of a run's report charts (None: the report is as the agents made it)."""
+        with self._transaction() as conn:
+            row = conn.execute(
+                text(f"SELECT {_EDIT_COLUMNS} FROM app.report_edits WHERE run_id = :id ORDER BY version DESC LIMIT 1"),
+                {"id": run_id},
+            ).one_or_none()
+        return ReportEdit.model_validate(row) if row else None
+
+    def add_report_edit(self, run_id: UUID, charts: list[dict], source: str, base_version: int) -> ReportEdit:
+        """Save a new version. base_version: the version the edit started from (0 = the original).
+
+        Raises ReportEditConflictError when a newer version was saved in the meantime.
+        """
+        with self._transaction() as conn:
+            _lock_run(conn, run_id)  # one save at a time per run
+            current = conn.execute(
+                text("SELECT coalesce(max(version), 0) FROM app.report_edits WHERE run_id = :id"), {"id": run_id}
+            ).scalar_one()
+            if current != base_version:
+                raise ReportEditConflictError(
+                    f"The report changed since version {base_version} (now version {current}). Reload and try again."
+                )
+            row = conn.execute(
+                text(
+                    "INSERT INTO app.report_edits (run_id, version, charts, source) "
+                    f"VALUES (:id, :version, CAST(:charts AS jsonb), :source) RETURNING {_EDIT_COLUMNS}"
+                ),
+                {"id": run_id, "version": current + 1, "charts": _json(charts), "source": source},
+            ).one()
+        return ReportEdit.model_validate(row)
+
+    def undo_report_edit(self, run_id: UUID) -> ReportEdit | None:
+        """Remove the newest version; returns the version that is current now (None: the original)."""
+        with self._transaction() as conn:
+            _lock_run(conn, run_id)
+            conn.execute(
+                text("DELETE FROM app.report_edits WHERE run_id = :id AND version = "
+                     "(SELECT max(version) FROM app.report_edits WHERE run_id = :id)"),
+                {"id": run_id},
+            )
+        return self.latest_report_edit(run_id)
+
+    def reset_report_edits(self, run_id: UUID) -> None:
+        """Back to the report as the agents made it: every saved version is removed."""
+        with self._transaction() as conn:
+            conn.execute(text("DELETE FROM app.report_edits WHERE run_id = :id"), {"id": run_id})
 
     # -- runs ----------------------------------------------------------------------
 

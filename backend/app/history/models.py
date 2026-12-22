@@ -65,6 +65,16 @@ class Upload(_Record):
     created_at: dt.datetime
 
 
+class ReportEdit(_Record):
+    """One saved version of the charts of a run's report (app.report_edits)."""
+
+    run_id: UUID
+    version: int
+    charts: list[dict[str, Any]]  # ChartSpec dicts, checked by code before they were stored
+    source: str  # panel | chat
+    created_at: dt.datetime
+
+
 class Run(_Record):
     id: UUID
     analysis_id: UUID

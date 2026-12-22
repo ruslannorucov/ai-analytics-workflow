@@ -4,7 +4,7 @@ POST /runs records the run and hands it to the RunExecutor, which executes it in
 a background thread; the response comes back at once with status "pending".
 The browser then follows the run live with GET /runs/{id}/events (events.py)
 and answers the plan and SQL approvals with POST /runs/{id}/approval. A finished run's
-report downloads as a PDF from GET /runs/{id}/report.pdf.
+report, its chart edits and its PDF are in reports.py.
 """
 
 from uuid import UUID
@@ -12,10 +12,8 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from app.agents import ApprovalDecision
-from app.datasets import UnknownDatasetError
 from app.history import Run, RunStillActiveError
 from app.models.enums import RunStatus
-from app.reports import ReportNotAvailableError, build_report_content, render_report_pdf, report_filename
 from app.workflow.runner import RunNotResumableError
 
 from .analyses import check_request
@@ -63,35 +61,6 @@ def get_run(run_id: UUID, runs: RunRepositoryDep) -> RunDetail:
     if run is None:
         raise HTTPException(status_code=404, detail=f"Run {run_id} not found.")
     return RunDetail(**run.model_dump(), steps=runs.list_steps(run_id))
-
-
-@router.get(
-    "/{run_id}/report.pdf",
-    response_class=Response,
-    responses={
-        200: {"content": {"application/pdf": {}}, "description": "The run's report as a PDF file."},
-        404: {"description": "No such run."},
-        409: {"description": "The run has no report (still working, or it ended before the Insight Agent)."},
-    },
-)
-def download_report_pdf(run_id: UUID, runs: RunRepositoryDep, datasets: DatasetsDep) -> Response:
-    """The Insight Agent's report, with the plan, SQL and metrics behind it, as a PDF file.
-
-    Built from the recorded run history only: no LLM call, so it costs no tokens
-    and stays open to visitors of the demo, like the rest of the history.
-    """
-    run = runs.get_run(run_id)
-    if run is None:
-        raise HTTPException(status_code=404, detail=f"Run {run_id} not found.")
-    try:
-        content = build_report_content(run, runs.list_steps(run_id), _dataset_name(datasets, run.dataset))
-    except ReportNotAvailableError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from None
-    return Response(
-        content=render_report_pdf(content),
-        media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{report_filename(content)}"'},
-    )
 
 
 @router.post(
@@ -153,9 +122,3 @@ def delete_run(run_id: UUID, runs: RunRepositoryDep) -> Response:
         raise HTTPException(status_code=409, detail="This run is still working. Wait until it ends.") from None
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
-
-def _dataset_name(datasets, dataset_id: str) -> str:
-    try:
-        return datasets.get(dataset_id).name
-    except UnknownDatasetError:  # a removed upload or a dataset this server no longer offers
-        return "Uploaded file (removed)" if dataset_id.startswith("file_") else dataset_id

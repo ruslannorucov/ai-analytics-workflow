@@ -113,6 +113,7 @@ def check_reader() -> None:
         expect_denied(conn, "read analyses app.analyses", "SELECT * FROM app.analyses LIMIT 1")
         expect_denied(conn, "read chat app.analysis_messages", "SELECT * FROM app.analysis_messages LIMIT 1")
         expect_denied(conn, "read uploaded files app.uploads", "SELECT * FROM app.uploads LIMIT 1")
+        expect_denied(conn, "read report edits app.report_edits", "SELECT * FROM app.report_edits LIMIT 1")
         expect_denied(conn, "create table", "CREATE TABLE analytics.hack (id int)")
         expect_denied(conn, "create temp table", "CREATE TEMP TABLE hack (id int)")
         expect_denied(conn, "delete through a view", "DELETE FROM analytics.orders")
@@ -146,7 +147,11 @@ def check_writer() -> None:
             conn.execute("INSERT INTO app.uploads (id, name, filename, size_bytes, profile, data) "
                          "VALUES ('file_000000000000', 'verify', 'verify.csv', 1, '{}', '\\x00')")
             conn.execute("UPDATE app.uploads SET hidden_at = now() WHERE id = 'file_000000000000'")
-            report(True, "write analysis, run, steps, event, chat message, upload and capability gap (rolled back)")
+            conn.execute("INSERT INTO app.report_edits (run_id, version, charts, source) VALUES (%s, 1, '[]', 'panel')",
+                         [run_id])
+            conn.execute("DELETE FROM app.report_edits WHERE run_id = %s", [run_id])
+            report(True, "write analysis, run, steps, event, chat message, upload, report edit and capability gap "
+                         "(rolled back)")
         except psycopg.Error as exc:
             report(False, "write run history", str(exc).splitlines()[0])
         finally:

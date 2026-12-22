@@ -5,6 +5,7 @@ value on a chart is a value of the query's rows. The rule of Power BI Copilot,
 Julius and Genie: the model picks the visual, the data draws it.
 
     check_charts(report.charts, queries)  -> the specs that can really be drawn
+    resolve_chart(spec, queries)          -> one spec checked, or why it cannot be drawn
     suggest_charts(queries)               -> specs our code picks when the report chose none
 
 A spec is dropped when its query or columns do not exist, when no y column is
@@ -25,20 +26,31 @@ _ID_LIKE = re.compile(r"(^|_)(id|code|key|zip|prefix|year|month|day|week|hour|se
 
 def check_charts(specs: list[ChartSpec], queries: list[QueryOutput]) -> list[ChartSpec]:
     """The specs that can be drawn, with the y columns that hold numbers (at most MAX_CHARTS)."""
-    by_purpose = {q.purpose.strip().lower(): q for q in queries}
-    checked: list[ChartSpec] = []
-    for spec in specs:
-        query = by_purpose.get(spec.query.strip().lower())
-        if query is None or len(query.rows_for_charts) < MIN_ROWS:
-            continue
-        columns = {c.lower(): c for c in query.columns}
-        x = columns.get(spec.x.strip().lower())
-        y = [columns[c.strip().lower()] for c in spec.y if c.strip().lower() in columns]
-        y = [c for c in dict.fromkeys(y) if c != x and is_numeric(query, c)]
-        if x is None or not y or not _enough_values(query, y):
-            continue
-        checked.append(spec.model_copy(update={"query": query.purpose, "x": x, "y": y}))
+    checked = [chart for chart in (resolve_chart(spec, queries) for spec in specs) if isinstance(chart, ChartSpec)]
     return checked[:MAX_CHARTS]
+
+
+def resolve_chart(spec: ChartSpec, queries: list[QueryOutput]) -> ChartSpec | str:
+    """The spec with exact query and column names, or why it cannot be drawn.
+
+    Names match without regard to case. y keeps only the number columns that are not x.
+    """
+    query = next((q for q in queries if q.purpose.strip().lower() == spec.query.strip().lower()), None)
+    if query is None:
+        return f'There is no query "{spec.query}" in this analysis.'
+    if len(query.rows_for_charts) < MIN_ROWS:
+        return f'The result of "{query.purpose}" has fewer than {MIN_ROWS} rows: a chart needs more.'
+    columns = {c.lower(): c for c in query.columns}
+    x = columns.get(spec.x.strip().lower())
+    if x is None:
+        return f'The result of "{query.purpose}" has no column "{spec.x}".'
+    y = [columns[c.strip().lower()] for c in spec.y if c.strip().lower() in columns]
+    y = [c for c in dict.fromkeys(y) if c != x and is_numeric(query, c)]
+    if not y:
+        return f'None of {", ".join(spec.y)} is a number column of "{query.purpose}" other than the x column.'
+    if not _enough_values(query, y):
+        return f'{", ".join(y)} has values in fewer than {MIN_ROWS} rows.'
+    return spec.model_copy(update={"query": query.purpose, "x": x, "y": y})
 
 
 def suggest_charts(queries: list[QueryOutput], evidence: list[str] = ()) -> list[ChartSpec]:

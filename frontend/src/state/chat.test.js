@@ -73,7 +73,7 @@ describe('analysis chat', () => {
     expect(calculationSource(messages, 'r2')).toEqual({ title: 'SP late rate', task: 'Late rate in SP', question: 'And for SP?' });
     expect(calculationSource(messages, 'r3').question).toBe('By week?');
     expect(calculationSource(messages, 'r1')).toBeNull();
-    expect(runLabel({ id: 'r1', trigger: 'initial', question: 'Why?' }, messages)).toBe('Main analysis');
+    expect(runLabel({ id: 'r1', trigger: 'initial', question: 'Why?' }, messages)).toBe('Why?');
     expect(runLabel({ id: 'r2', trigger: 'chat', question: 'Late rate in SP' }, messages)).toBe('SP late rate');
     expect(runLabel({ id: 'r3', trigger: 'chat', question: 'y'.repeat(60) }, messages)).toBe(`${'y'.repeat(41)}…`);
   });

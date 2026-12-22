@@ -33,8 +33,9 @@ export function calculationSource(messages, runId) {
 
 /** The name of a run on its chip: the brief's run is the main analysis, a chat calculation says what it calculates. */
 export function runLabel(run, messages) {
-  if (run.trigger === 'initial') return 'Main analysis';
-  const text = calculationSource(messages, run.id)?.title || run.question || 'Calculation';
+  // A tab is named after its question: the chat's short title for a calculation.
+  const text = (run.trigger === 'initial' ? run.question : calculationSource(messages, run.id)?.title || run.question)
+    || 'Calculation';
   return text.length > LABEL_MAX ? `${text.slice(0, LABEL_MAX - 1).trimEnd()}…` : text;
 }
 

@@ -42,6 +42,10 @@ Example question: *"Analyze why customer delivery delays increased during the la
   key numbers, summary, charts that state their message, findings and
   recommendations; then an appendix with the approach, calculations, data quality,
   the SQL that ran and the run details.
+- **Interactive, editable charts.** Every question of an analysis is a tab with
+  its own report. Charts (Chart.js) have tooltips, a data table and PNG download;
+  people can change a chart's type, columns, title and explanation, add or remove
+  charts, undo or reset. The values always come from the stored query results.
 
 ## Architecture
 

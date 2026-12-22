@@ -272,6 +272,75 @@ def test_report_pdf(client, repository):
     assert client.get(f"/runs/{uuid.uuid4()}/report.pdf").status_code == 404
 
 
+def _finished_report_run(repository):
+    run = repository.create_run(QUESTION, "test-model")
+    outputs = [
+        OrchestratorOutput(status="completed", summary="Plan.", next_action="continue", payload=PLAN),
+        SqlAnalysisOutput(status="completed", summary="Ran.", next_action="continue", payload=ANALYSIS),
+        InsightOutput(status="completed", summary="Done.", next_action="stop", payload=REPORT),
+    ]
+    for output in outputs:
+        step = repository.start_step(run.id, output.agent.value)
+        repository.finish_step(step.id, StepStatus.COMPLETED, output=output.model_dump(mode="json"))
+    repository.finish_run(run.id, RunStatus.COMPLETED)
+    return run
+
+
+def test_report_chart_edits(client, repository):
+    run = _finished_report_run(repository)
+    url = f"/runs/{run.id}/report/charts"
+    first = client.get(url).json()
+    # A run from before charts: the report shows our suggestion, nothing edited yet.
+    assert first["version"] == 0 and first["charts"] == first["original"]
+    [chart] = first["charts"]
+    assert (chart["query"], chart["x"], chart["y"]) == ("Monthly late delivery rate", "month", ["late_pct"])
+
+    # Save: names are matched without regard to case and stored exactly.
+    bar = {**chart, "type": "bar", "x": "MONTH", "title": "March was the worst month", "caption": "See March."}
+    saved = client.put(url, json={"charts": [bar], "base_version": 0})
+    assert saved.status_code == 200
+    assert saved.json()["version"] == 1 and saved.json()["charts"][0]["x"] == "month"
+    assert saved.json()["original"] == first["original"]
+
+    # An edit based on an old version is refused: no edit is lost silently.
+    assert client.put(url, json={"charts": [], "base_version": 0}).status_code == 409
+    assert client.put(url, json={"charts": [], "base_version": 1}).json()["charts"] == []  # version 2: no charts
+
+    # A chart that cannot be drawn from the stored rows is refused with the reason.
+    for wrong, reason in [({"y": ["month"]}, "number column"), ({"query": "Other"}, "no query"),
+                          ({"x": "nope"}, 'no column "nope"')]:
+        response = client.put(url, json={"charts": [{**chart, **wrong}], "base_version": 2})
+        assert response.status_code == 422 and reason in response.json()["detail"], response.json()
+    assert client.put(url, json={"charts": [chart] * 5, "base_version": 2}).status_code == 422  # at most 4
+
+    # Undo goes back one version, reset goes back to the agents' charts.
+    assert client.post(f"{url}/undo").json()["version"] == 1
+    assert client.get(url).json()["charts"][0]["title"] == "March was the worst month"
+    assert client.delete(url).json() == first
+    assert client.post(f"{url}/undo").json() == first  # nothing to undo: unchanged
+
+    assert client.get(f"/runs/{uuid.uuid4()}/report/charts").status_code == 404
+    assert client.get(f"/runs/{repository.create_run(QUESTION, 'test-model').id}/report/charts").status_code == 409
+
+
+def test_report_pdf_shows_the_edited_charts(client, repository):
+    run = _finished_report_run(repository)
+    chart = client.get(f"/runs/{run.id}/report/charts").json()["charts"][0]
+    client.put(f"/runs/{run.id}/report/charts", json={"charts": [{**chart, "type": "bar"}], "base_version": 0})
+    assert client.get(f"/runs/{run.id}/report.pdf").content.startswith(b"%PDF-")
+
+
+def test_report_edits_need_the_access_code(locked_client, repository):
+    run = _finished_report_run(repository)
+    url = f"/runs/{run.id}/report/charts"
+    assert locked_client.get(url).status_code == 200  # reading stays open
+    assert locked_client.put(url, json={"charts": [], "base_version": 0}).status_code == 401
+    assert locked_client.post(f"{url}/undo").status_code == 401
+    assert locked_client.delete(url).status_code == 401
+    ok = locked_client.put(url, json={"charts": [], "base_version": 0}, headers={"X-Access-Code": "open-sesame-2026"})
+    assert ok.status_code == 200
+
+
 def test_analysis_chat(client, db_settings, repository, datasets, executor):
     llm = FakeLlm({"ChatDecision": [
         ChatDecision(action="answer", reply="It peaked at 21.4% in March.", cited=["q1_late_pct_max"]),

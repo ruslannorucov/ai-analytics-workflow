@@ -101,6 +101,19 @@ export const sendApproval = (runId, approved, feedback) =>
     body: JSON.stringify(approved ? { approved: true } : { approved: false, feedback: feedback || null }),
   });
 
+/** The charts a run's report shows: { charts, original (the agents' charts), version (0: not edited) }. */
+export const getReportCharts = (runId) => request(`/runs/${runId}/report/charts`);
+/** Save edited charts as a new version; 409 when the report changed since baseVersion, 422 when one cannot be drawn. */
+export const saveReportCharts = (runId, charts, baseVersion) =>
+  request(`/runs/${runId}/report/charts`, {
+    method: 'PUT',
+    body: JSON.stringify({ charts, base_version: baseVersion, source: 'panel' }),
+  });
+/** Back to the version before the newest edit. */
+export const undoReportCharts = (runId) => request(`/runs/${runId}/report/charts/undo`, { method: 'POST' });
+/** Back to the charts the agents made. */
+export const resetReportCharts = (runId) => request(`/runs/${runId}/report/charts`, { method: 'DELETE' });
+
 /** URL of the run's report as a PDF file (a plain link: the browser downloads it). */
 export const reportPdfUrl = (runId) => `${BASE}/runs/${runId}/report.pdf`;
 
