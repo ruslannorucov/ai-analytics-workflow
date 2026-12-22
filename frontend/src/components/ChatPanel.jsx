@@ -10,15 +10,22 @@ import { CloseIcon, EditIcon, RobotIcon, SendIcon } from './icons';
 import { RepeatRunButtons, RunStatusButton } from './RunButtons';
 import StatusPill from './StatusPill';
 
+const NO_RUNS = [];
+
 /**
  * The chat of the open analysis, on the right (full screen on a phone). The analyst
  * answers from the results of the analysis and changes how a report's charts look;
  * new numbers are offered first and become a new calculation of the same analysis,
  * shown in the middle like the first one.
+ *
+ * A dashboard uses the same panel with its own words (title, subtitle, placeholder, basis:
+ * where its numbers are). It has no runs: what it offers is a new analysis (onOpenAnalysis).
  */
 export default function ChatPanel({
-  chat, runs, shownRunId, busy, invitation, suggestions, onSend, onUnlock, onAccept, onRetry, onResend,
-  onStop, onRunAgain, onShowRun, onNewAnalysis, onClose,
+  chat, runs = NO_RUNS, shownRunId = null, busy = false, invitation, suggestions, onSend, onUnlock, onAccept, onRetry,
+  onResend, onStop, onRunAgain, onShowRun, onNewAnalysis, onOpenAnalysis, onClose,
+  title = 'Your analyst', subtitle = 'Answers from the results of this analysis',
+  placeholder = 'Ask about this analysis…', basis = 'in the results',
 }) {
   const [draft, setDraft] = useState('');
   const [code, setCode] = useState('');
@@ -56,14 +63,14 @@ export default function ChatPanel({
   };
 
   return (
-    <aside className="chat" aria-label="Chat with your analyst" onKeyDown={closeOnEscape}>
+    <aside className="chat" aria-label={title} onKeyDown={closeOnEscape}>
       <header className="chat-head">
         <span className="chat-avatar" aria-hidden="true">
           <RobotIcon size={20} />
         </span>
         <div className="chat-title">
-          <b>Your analyst</b>
-          <span className="muted small">Answers from the results of this analysis</span>
+          <b>{title}</b>
+          <span className="muted small">{subtitle}</span>
         </div>
         <button type="button" className="icon-btn" aria-label="Close chat" onClick={onClose}>
           <CloseIcon size={18} />
@@ -116,6 +123,8 @@ export default function ChatPanel({
               onRunAgain={onRunAgain}
               onShowRun={onShowRun}
               onNewAnalysis={onNewAnalysis}
+              onOpenAnalysis={onOpenAnalysis}
+              basis={basis}
             />
           ),
         )}
@@ -164,7 +173,7 @@ export default function ChatPanel({
             ref={inputRef}
             rows={2}
             value={draft}
-            placeholder="Ask about this analysis…"
+            placeholder={placeholder}
             aria-label="Your question"
             maxLength={2000}
             onChange={(event) => setDraft(event.target.value)}
@@ -231,7 +240,7 @@ function Question({ text, editable, onEdit }) {
 
 function AnalystMessage({
   message, runs, messages, notPossible, shownRunId, declined, taken, locked, onDecline, onAccept, onRetry, onStop,
-  onRunAgain, onShowRun, onNewAnalysis,
+  onRunAgain, onShowRun, onNewAnalysis, onOpenAnalysis, basis,
 }) {
   const unmatched = message.kind === 'answer' ? unmatchedNumbers(message) : [];
   const unanswerable = Boolean(message.details?.unanswerable);
@@ -248,7 +257,7 @@ function AnalystMessage({
       )}
       <div className="chat-text">{message.kind === 'error' ? localTimes(message.content) : message.content}</div>
       {unmatched.length > 0 && (
-        <p className="chat-note">Not found in the results, check before using: {unmatched.join(', ')}</p>
+        <p className="chat-note">Not found {basis}, check before using: {unmatched.join(', ')}</p>
       )}
       {message.details?.result_of != null && message.run_id && hasResult && !unanswerable && (
         <ResultLink message={message} shownRunId={shownRunId} onShowRun={onShowRun} />
@@ -298,7 +307,16 @@ function AnalystMessage({
           </button>
         </div>
       )}
-      {message.kind === 'new_analysis' && (
+      {message.kind === 'new_analysis' && message.details?.analysis_id && (
+        <div className="chat-card">
+          <div className="label">New analysis</div>
+          <p className="chat-text small">{message.details.title}</p>
+          <button type="button" className="btn btn-small" onClick={() => onOpenAnalysis(message.details.analysis_id)}>
+            Open the analysis
+          </button>
+        </div>
+      )}
+      {message.kind === 'new_analysis' && !message.details?.analysis_id && (
         <div className="chat-card">
           <div className="label">Suggested new analysis</div>
           <p className="chat-text">{message.details?.brief}</p>
@@ -347,21 +365,34 @@ function CalculationCard({ message, runs, notPossible, shownRunId, onStop, onSho
   );
 }
 
+// An offer is a calculation of this analysis (details.task) or, on a dashboard, a new analysis (details.brief).
+const OFFER_WORDS = {
+  calculation: {
+    label: 'Not calculated yet', accept: 'Calculate', decline: 'No, thanks',
+    taken: 'Calculating, see the calculation below.', declined: 'Not calculated.',
+  },
+  analysis: {
+    label: 'Needs a new analysis', accept: 'Start new analysis', decline: 'Not now',
+    taken: 'Started on its own page.', declined: 'Not started.',
+  },
+};
+
 function OfferCard({ message, taken, declined, locked, onAccept, onDecline }) {
-  const title = message.details?.title;
+  const { title, task, brief } = message.details ?? {};
+  const words = brief ? OFFER_WORDS.analysis : OFFER_WORDS.calculation;
   return (
     <div className="chat-card">
-      <div className="label">{title ? `Not calculated yet: ${title}` : 'Not calculated yet'}</div>
-      <p className="chat-text small">{message.details?.task}</p>
-      {taken && <p className="muted small">Calculating, see the calculation below.</p>}
-      {!taken && declined && <p className="muted small">Not calculated.</p>}
+      <div className="label">{title ? `${words.label}: ${title}` : words.label}</div>
+      <p className="chat-text small">{brief ?? task}</p>
+      {taken && <p className="muted small">{words.taken}</p>}
+      {!taken && declined && <p className="muted small">{words.declined}</p>}
       {!taken && !declined && (
         <div className="actions">
           <button type="button" className="btn btn-primary btn-small" disabled={locked} onClick={onAccept}>
-            Calculate
+            {words.accept}
           </button>
           <button type="button" className="btn btn-small" onClick={onDecline}>
-            No, thanks
+            {words.decline}
           </button>
         </div>
       )}

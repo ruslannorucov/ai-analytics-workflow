@@ -20,7 +20,7 @@ the agent answers from finished results only, and one calculation at a time keep
 the analysis easy to follow.
 
 Trying again: retry_message() answers the question behind the newest error again
-(it is not recorded twice), retry_run() repeats a run that ended
+(it is not recorded twice; shared with the other chats, see base.py), retry_run() repeats a run that ended
 as a new run with the same task, from the start or from the step that did not finish.
 The earlier error and run stay in the history.
 
@@ -40,21 +40,27 @@ from app.agents.number_check import check_text
 from app.config import Settings
 from app.datasets import DatasetCatalog, UnknownDatasetError
 from app.history import Analysis, AnalysisMessage, ReportEditConflictError, Run, RunNotFoundError, RunRepository
-from app.llm import LlmError, StructuredLlm, TokenBudget, TokenUsage, create_llm_client
+from app.llm import LlmError
 from app.models.enums import FINAL_RUN_STATUSES, RunStatus
 from app.public_errors import internal_error
 from app.reports.edits import ReportEditError, check_edit
 
 from .agent import NODE, ChatDecision, decide
+from .base import (
+    BY_BUTTON,
+    LlmFactory,
+    OfferNotOpenError,
+    RecordedChat,
+    RetryNotPossibleError,
+    current_messages,
+    is_open,
+    open_offer,
+)
 from .context import Calculation, context_text, evidence, load_calculations
 from .final_report import MIN_RESULTS, results, write_final_report
 from .final_report import NODE as REPORT_NODE
 
 logger = logging.getLogger(__name__)
-
-HISTORY_MESSAGES = 6  # earlier messages the agent sees; the results themselves are always in the context
-
-LlmFactory = Callable[[str, TokenBudget], StructuredLlm]
 
 
 class AnalysisBusyError(Exception):
@@ -65,33 +71,6 @@ class NotEnoughResultsError(Exception):
     """A final report needs at least two results with a report."""
 
 
-class OfferNotOpenError(Exception):
-    """The message is not an open calculation offer of this analysis (no offer, or already taken)."""
-
-
-class RetryNotPossibleError(Exception):
-    """There is nothing to try again: the message is not the newest error, or the run cannot continue."""
-
-
-class EditNotPossibleError(Exception):
-    """Only the newest question can be edited, and only one written by the user (not by a button)."""
-
-
-BY_BUTTON = {"button": True}  # details of a question that a button wrote
-
-
-def current_messages(messages: list[AnalysisMessage]) -> list[AnalysisMessage]:
-    """The chat without what an edit replaced: the old question and all that followed it."""
-    current: list[AnalysisMessage] = []
-    for message in messages:
-        edited = (message.details or {}).get("edit_of")
-        if edited is not None:
-            start = next((i for i, m in enumerate(current) if m.id == edited), len(current))
-            current = current[:start]
-        current.append(message)
-    return current
-
-
 class RunProgress(Protocol):
     """What the chat needs to continue a run at the step that did not finish (WorkflowRunner)."""
 
@@ -100,58 +79,18 @@ class RunProgress(Protocol):
     def copy_progress(self, run_id: UUID, source_id: UUID) -> None: ...
 
 
-class AnalystChat:
+class AnalystChat(RecordedChat):
+    nodes = (NODE, REPORT_NODE)
+
     def __init__(
         self, settings: Settings, repository: RunRepository, datasets: DatasetCatalog,
         start_run: Callable[[UUID], None], llm_factory: LlmFactory | None = None,
         progress: RunProgress | None = None,
     ):
-        self.settings = settings
-        self.repository = repository
+        super().__init__(settings, repository, llm_factory)
         self.datasets = datasets
         self.start_run = start_run
         self.progress = progress
-        self._llm_factory = llm_factory or (lambda model, budget: create_llm_client(settings, model, budget))
-
-    def reply(self, analysis_id: UUID, text: str, open_run: UUID | None = None,
-              edit_of: int | None = None) -> list[AnalysisMessage]:
-        """Record the user's message and the agent's answer (in that order) and return both.
-
-        open_run: the run whose tab the user has open (what "this chart" means). edit_of: the
-        newest question, which `text` replaces. Raises RunNotFoundError (no such analysis),
-        AnalysisBusyError and EditNotPossibleError.
-        """
-        analysis, runs = self._ready(analysis_id)
-
-        history = current_messages(self.repository.list_messages(analysis_id))
-        if edit_of is not None:
-            asked = _last_question(history)
-            if asked is None or history[asked].id != edit_of or (history[asked].details or {}).get("button"):
-                raise EditNotPossibleError("Only your newest question can be edited.")
-            history = history[:asked]
-        history = history[-HISTORY_MESSAGES:]
-        question = self.repository.add_message(analysis_id, "user", "question", text,
-                                               details={"edit_of": edit_of} if edit_of is not None else None)
-        return [question, self._answer(analysis, runs, history, text, open_run)]
-
-    def retry_message(self, analysis_id: UUID, message_id: int, open_run: UUID | None = None) -> AnalysisMessage:
-        """Answer the question behind an error again, e.g. after a rate limit; returns the new answer.
-
-        Only the newest message can be tried again. Raises RunNotFoundError,
-        AnalysisBusyError and RetryNotPossibleError.
-        """
-        analysis, runs = self._ready(analysis_id)
-        messages = current_messages(self.repository.list_messages(analysis_id))
-        error = messages[-1] if messages else None
-        if error is None or error.id != message_id or error.kind != "error" or error.run_id is not None:
-            raise RetryNotPossibleError("Only the newest message can be tried again, when it is an error.")
-        asked = _last_question(messages)
-        if asked is None:
-            raise RetryNotPossibleError("The question of this error was not found.")
-        if (error.details or {}).get("retry") == "combine":  # the button, not a question in words
-            return self._combine_by_button(analysis, runs)
-        history = messages[max(0, asked - HISTORY_MESSAGES):asked]
-        return self._answer(analysis, runs, history, messages[asked].content, open_run)
 
     def change_brief(self, analysis_id: UUID, brief: str) -> Run:
         """Plan again from a changed brief: a new run of the analysis. The earlier runs stay.
@@ -201,30 +140,23 @@ class AnalystChat:
         return run
 
     def _answer(self, analysis: Analysis, runs: list[Run], history: list[AnalysisMessage], text: str,
-                open_run: UUID | None) -> AnalysisMessage:
+                shown: UUID | str | None) -> AnalysisMessage:
         """Decide what to do with the question `text`, do it, and record the answer."""
         analysis_id = analysis.id
         model = runs[-1].model if runs else self.settings.llm_model
         calculations = load_calculations(self.repository, runs)
-        open_seq = next((run.seq for run in runs if run.id == open_run), None)
+        open_seq = next((run.seq for run in runs if run.id == shown), None)
         context = context_text(analysis, calculations, self._dataset_name(analysis.dataset),
                                self._data_notes(analysis.dataset), open_seq)
 
-        llm = None
-        try:
-            llm = self._llm_factory(model, self._budget())
-            decision = decide(llm, context, [(m.role, m.content) for m in history], text)
-        except LlmError as exc:  # written for users, e.g. "Daily token limit ... is reached."
-            logger.warning("Chat of analysis %s got no answer: %s", analysis_id, exc)
-            return self._record(analysis_id, "error", f"I could not answer: {exc}", llm, model)
-        except Exception as exc:
-            message = internal_error(logger, "The analyst could not answer because of an internal error", exc,
-                                     log_message=f"Chat of analysis {analysis_id} failed")
-            return self._record(analysis_id, "error", message, llm, model)
+        llm, decision = self._ask(analysis_id, model, lambda llm: decide(
+            llm, context, [(m.role, m.content) for m in history], text))
+        if isinstance(decision, AnalysisMessage):
+            return decision  # the recorded error
 
         logger.info("Chat of analysis %s: %s", analysis_id, decision.action)
         if decision.action == "calculate":
-            offer = _open_offer(history)  # "yes" to the offer just made: carry it out
+            offer = open_offer(history)  # "yes" to the offer just made: carry it out
             return self._start_calculation(analysis_id, decision, llm, model, offer)
         if decision.action == "offer_calculation":
             details = {"task": decision.task.strip(), "title": (decision.title or "").strip() or None}
@@ -253,8 +185,8 @@ class AnalystChat:
         """
         _, runs = self._ready(analysis_id)
         messages = current_messages(self.repository.list_messages(analysis_id))
-        offer = next((m for m in messages if m.id == message_id and m.kind == "offer"), None)
-        if offer is None or any((m.details or {}).get("offer") == message_id for m in messages):
+        offer = next((m for m in messages if m.id == message_id), None)
+        if offer is None or not is_open(offer, messages):
             raise OfferNotOpenError("This offer is not open any more.")
         task, title = offer.details["task"], offer.details.get("title")
         model = runs[-1].model if runs else self.settings.llm_model
@@ -279,6 +211,9 @@ class AnalystChat:
         question = self.repository.add_message(analysis_id, "user", "question", "Combine the results into a final report.",
                                                details=BY_BUTTON)
         return [question, self._combine_by_button(analysis, runs)]
+
+    def _repeat_button(self, chat: Analysis, basis: list[Run], error: AnalysisMessage) -> AnalysisMessage | None:
+        return self._combine_by_button(chat, basis) if (error.details or {}).get("retry") == "combine" else None
 
     def _combine_by_button(self, analysis: Analysis, runs: list[Run]) -> AnalysisMessage:
         model = runs[-1].model if runs else self.settings.llm_model
@@ -317,13 +252,6 @@ class AnalystChat:
         text = reply or f"I combined the {len(combined)} results into a final report."
         details = {"version": final.version, "headline": content["headline"], "results": len(combined)}
         return self._record(analysis.id, "final_report", text, llm, model, details=details)
-
-    def _budget(self) -> TokenBudget:
-        return TokenBudget(
-            max_tokens_per_run=self.settings.llm_max_tokens_per_run,
-            daily_token_limit=self.settings.llm_daily_token_limit,
-            used_today=self.repository.tokens_used_today(),
-        )
 
     def _ready(self, analysis_id: UUID):
         """The analysis and its runs, when no run is still working."""
@@ -369,14 +297,6 @@ class AnalystChat:
         return self._record(analysis_id, "chart_edit", decision.reply, llm, model, run_id=calc.run.id,
                             details=details | {"version": edit.version})
 
-    def _record(self, analysis_id: UUID, kind: str, content: str, llm, model: str, *,
-                run_id: UUID | None = None, details: dict | None = None) -> AnalysisMessage:
-        usage = llm.usage_for(NODE) + llm.usage_for(REPORT_NODE) if llm is not None else TokenUsage()
-        return self.repository.add_message(
-            analysis_id, "assistant", kind, content, run_id=run_id, details=details,
-            model=getattr(llm, "model_name", model), tokens=(usage.input_tokens, usage.output_tokens),
-        )
-
     def _data_notes(self, dataset_id: str) -> list[str]:
         """An uploaded file's notes (which columns hold masked personal data); none for databases."""
         try:
@@ -390,17 +310,3 @@ class AnalystChat:
             return self.datasets.get(dataset_id).name
         except UnknownDatasetError:
             return dataset_id
-
-
-def _last_question(messages: list[AnalysisMessage]) -> int | None:
-    """The index of the newest message of the user."""
-    return next((i for i in range(len(messages) - 1, -1, -1) if messages[i].role == "user"), None)
-
-
-def _open_offer(history: list[AnalysisMessage]) -> AnalysisMessage | None:
-    """The offer the user answers now: the last assistant message, when it is an offer not taken yet."""
-    last = next((m for m in reversed(history) if m.role == "assistant"), None)
-    if last is None or last.kind != "offer":
-        return None
-    taken = any((m.details or {}).get("offer") == last.id for m in history)
-    return None if taken else last

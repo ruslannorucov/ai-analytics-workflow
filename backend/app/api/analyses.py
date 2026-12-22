@@ -64,6 +64,18 @@ def check_text_length(text: str, settings: Settings) -> str:
     return text
 
 
+def check_message(text: str, settings: Settings) -> str:
+    """A chat message without outer whitespace (or 422)."""
+    text = text.strip()
+    if not text:
+        raise HTTPException(status_code=422, detail="The message is empty.")
+    if len(text) > settings.max_question_length:
+        raise HTTPException(
+            status_code=422, detail=f"The message is longer than {settings.max_question_length} characters."
+        )
+    return text
+
+
 def check_request(text: str, model: str | None, dataset: str | None, settings: Settings,
                   datasets: DatasetCatalog) -> tuple[str, str, str]:
     """Validate a brief or question with its model and dataset; return them cleaned (or 422)."""
@@ -219,13 +231,7 @@ def post_message(analysis_id: UUID, body: MessageCreate, settings: SettingsDep, 
     replaces your newest question; the old one stays recorded, marked as replaced.
     Takes a few seconds: one LLM call.
     """
-    text = body.text.strip()
-    if not text:
-        raise HTTPException(status_code=422, detail="The message is empty.")
-    if len(text) > settings.max_question_length:
-        raise HTTPException(
-            status_code=422, detail=f"The message is longer than {settings.max_question_length} characters."
-        )
+    text = check_message(body.text, settings)
     try:
         return MessageList(items=chat.reply(analysis_id, text, body.run_id, body.edit_of))
     except RunNotFoundError:

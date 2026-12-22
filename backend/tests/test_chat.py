@@ -14,7 +14,7 @@ from app.chat import (
     RetryNotPossibleError,
 )
 from app.chat.final_report import FinalReportText
-from app.chat.service import current_messages
+from app.chat.base import current_messages
 from app.chat.context import context_text, load_calculations
 from app.history import RunNotFoundError
 from app.llm import LlmError
@@ -73,8 +73,8 @@ class Chat:
         self.models.append(model)
         return self.llm
 
-    def reply(self, analysis_id, text, open_run=None):
-        return self.service.reply(analysis_id, text, open_run)
+    def reply(self, analysis_id, text, shown=None):
+        return self.service.reply(analysis_id, text, shown)
 
 
 @pytest.fixture
@@ -203,7 +203,7 @@ def test_edit_charts_saves_a_new_version_of_the_open_report(chat, repository):
     analysis, run = finished_analysis(repository)
     bar = LINE.model_copy(update={"type": "bar", "title": "March had the most late deliveries"})
     c = chat(ChatDecision(action="edit_charts", reply="I made it a bar chart.", calculation=1, charts=[bar]))
-    _, answer = c.reply(analysis.id, "make this a bar chart", open_run=run.id)
+    _, answer = c.reply(analysis.id, "make this a bar chart", shown=run.id)
 
     assert (answer.kind, answer.run_id, answer.content) == ("chart_edit", run.id, "I made it a bar chart.")
     assert answer.details == {"run_id": str(run.id), "seq": 1, "version": 1}

@@ -25,8 +25,10 @@ class Analysis(_Record):
     title: str
     brief: str
     dataset: str
-    kind: str  # analysis | dashboard
+    kind: str  # analysis | dashboard (the chat of a dashboard day, without runs)
     created_at: dt.datetime
+    dashboard: str | None = None  # the dashboard it is the chat of, or whose chat started it
+    dashboard_day: dt.date | None = None
 
 
 class AnalysisSummary(Analysis):

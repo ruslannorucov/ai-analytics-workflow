@@ -2,13 +2,17 @@ import { useState } from 'react';
 
 import { EditIcon, MenuIcon, MoonIcon, SunIcon } from './icons';
 
-/** onRename(title): saves another name for the open analysis (null: there is nothing to rename). */
-export default function Header({ title, theme, onTheme, onMenu, onRename }) {
+/**
+ * onRename(title): saves another name for the open analysis (null: there is nothing to rename).
+ * section: where the page belongs, in front of its title ("Dashboards / Restaurant overview").
+ */
+export default function Header({ title, section, theme, onTheme, onMenu, onRename }) {
   return (
     <header className="main-head">
       <button type="button" className="icon-btn only-drawer" onClick={onMenu} aria-label="Open menu">
         <MenuIcon />
       </button>
+      {section && <span className="main-section">{section} <span aria-hidden="true">/</span></span>}
       <Title key={title} title={title} onRename={onRename} />
       <div className="seg-group" role="group" aria-label="Theme">
         <button

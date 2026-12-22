@@ -240,6 +240,11 @@ export const ArrowUpIcon = (p) => (
     <path d="M12 19V5M6 11l6-6 6 6" />
   </Svg>
 );
+export const ChevronIcon = (p) => (
+  <Svg {...p}>
+    <path d="M9 5l7 7-7 7" />
+  </Svg>
+);
 export const ArrowDownIcon = (p) => (
   <Svg {...p}>
     <path d="M12 5v14M6 13l6 6 6-6" />

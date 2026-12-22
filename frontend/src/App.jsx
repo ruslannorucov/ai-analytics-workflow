@@ -13,6 +13,7 @@ import {
   getWorkflow,
   isValidAccessCode,
   listAnalyses,
+  listDashboards,
   listDatasets,
   listUploads,
   renameAnalysis,
@@ -24,12 +25,13 @@ import { useRunStream } from './api/useRunStream';
 import AnalysisView from './components/AnalysisView';
 import ChatLauncher from './components/ChatLauncher';
 import ChatPanel from './components/ChatPanel';
+import DashboardPage from './components/DashboardPage';
 import Header from './components/Header';
 import NewAnalysis from './components/NewAnalysis';
 import { Notice } from './components/Notice';
 import Sidebar from './components/Sidebar';
 import { FINAL_TAB, invitationSeen, invitationText, isAnalysisBusy, markInvitationSeen } from './state/chat';
-import { analysisHash, parseHash } from './state/location';
+import { analysisHash, dashboardHash, parseHash } from './state/location';
 import { buildRunState, FINAL_RUN_STATUSES, insightReport } from './state/runState';
 import { useAnalysisChat } from './state/useAnalysisChat';
 import { useDataset } from './state/useDataset';
@@ -40,6 +42,7 @@ import { isFileDataset, workflowFor } from './state/workflow';
 /**
  * The whole screen: analyses on the left, the open analysis (or a new one) in the middle,
  * its chat on the right when opened with the robot button at the bottom right.
+ * An open dashboard has the screen for itself: the left column waits behind the menu button.
  * Data sources are the server's datasets and the Excel/CSV files uploaded here.
  */
 export default function App() {
@@ -59,6 +62,8 @@ export default function App() {
   const [dataset, selectDataset] = useDataset(datasets); // the dataset of the next analysis
   const [analyses, setAnalyses] = useState([]);
   const [analysisId, setAnalysisId] = useState(() => parseHash(window.location.hash).analysis);
+  const [dashboards, setDashboards] = useState([]); // GET /dashboards
+  const [dashboard, setDashboard] = useState(() => parseHash(window.location.hash).dashboard); // { id, day } or null
   const [analysis, setAnalysis] = useState(null); // GET /analyses/{id}: the analysis with its runs
   const [pickedRunId, setPickedRunId] = useState(null); // null = the latest run of the analysis
   const [draft, setDraft] = useState('');
@@ -81,6 +86,12 @@ export default function App() {
       .catch((err) => setLoadError(err.message));
   }, []);
 
+  const refreshDashboards = useCallback(() => {
+    listDashboards()
+      .then((page) => setDashboards(page.items))
+      .catch(() => {}); // the analyses work without them
+  }, []);
+
   const refreshAnalysis = useCallback((id) => {
     if (!id) return;
     getAnalysis(id)
@@ -96,6 +107,7 @@ export default function App() {
       .then((page) => setUploads(page.items))
       .catch(() => setUploads([])); // a server without uploads still offers its databases
     refreshAnalyses();
+    refreshDashboards();
     // An older link to one run (#run=<id>) opens that run inside its analysis.
     const { run } = parseHash(window.location.hash);
     if (run) {
@@ -106,7 +118,7 @@ export default function App() {
         })
         .catch(() => setLoadError('This run does not exist or was deleted.'));
     }
-  }, [refreshAnalyses]);
+  }, [refreshAnalyses, refreshDashboards]);
 
   useEffect(() => {
     setAnalysis((current) => (current?.id === analysisId ? current : null));
@@ -258,20 +270,27 @@ export default function App() {
     refreshAnalysis(analysisId);
   }, [analysisId, state.status, refreshAnalyses, refreshAnalysis]);
 
-  // The URL remembers the open analysis, so a refresh or a shared link reopens it.
+  // The URL remembers the open analysis or dashboard, so a refresh or a shared link reopens it.
   useEffect(() => {
-    const target = analysisHash(analysisId);
+    const target = dashboard ? dashboardHash(dashboard) : analysisHash(analysisId);
     if (window.location.hash !== target) window.history.replaceState(null, '', target || ' ');
-  }, [analysisId]);
+  }, [analysisId, dashboard]);
 
   // -- actions ------------------------------------------------------------------------------
   const openAnalysis = useCallback((id) => {
+    setDashboard(null);
     setAnalysisId(id);
     setPickedRunId(null);
     setSideOpen(false);
     setSendError(null);
     setLoadError(null);
   }, []);
+
+  const openDashboard = useCallback((id, day = null) => {
+    openAnalysis(null);
+    setDashboard({ id, day });
+  }, [openAnalysis]);
+  const openDashboardDay = useCallback((day) => setDashboard((now) => now && { ...now, day }), []);
 
   const newAnalysis = useCallback(
     (brief = '') => {
@@ -388,11 +407,11 @@ export default function App() {
   // Picking another dataset while an analysis is open starts a new analysis about it.
   const pickDataset = useCallback(
     (id) => {
-      if (analysisId && id !== dataset?.id) openAnalysis(null);
+      if (dashboard || (analysisId && id !== dataset?.id)) openAnalysis(null);
       selectDataset(id);
       setSideOpen(false);
     },
-    [analysisId, dataset, openAnalysis, selectDataset],
+    [analysisId, dashboard, dataset, openAnalysis, selectDataset],
   );
 
   const loading = analysisId && !runId;
@@ -402,7 +421,7 @@ export default function App() {
     datasets?.items.find((d) => d.id === analysis?.dataset) ??
     (isFileDataset(analysis?.dataset) ? { id: analysis.dataset, name: 'Removed file', kind: 'file' } : dataset);
   return (
-    <div className="app">
+    <div className={`app ${dashboard ? 'is-focused' : ''}`}>
       <Sidebar
         analyses={analyses}
         activeId={analysisId}
@@ -417,71 +436,90 @@ export default function App() {
         onDelete={removeAnalysis}
         uploading={uploading}
         onUpload={upload}
+        dashboards={dashboards}
+        activeDashboard={dashboard?.id}
+        onOpenDashboard={openDashboard}
       />
       {sideOpen && <button type="button" className="scrim" aria-label="Close menu" onClick={() => setSideOpen(false)} />}
 
-      <main className="main">
-        <Header
-          title={analysisId ? analysis?.title || 'Loading…' : 'New analysis'}
+      {dashboard ? (
+        <DashboardPage
+          key={dashboard.id}
+          open={dashboard}
+          title={dashboards.find((d) => d.id === dashboard.id)?.title ?? 'Dashboard'}
           theme={theme}
           onTheme={setTheme}
           onMenu={() => setSideOpen(true)}
-          onRename={analysis?.id === analysisId && analysisId ? rename : null}
+          onDay={openDashboardDay}
+          onAnalysis={openAnalysis}
+          onLoaded={refreshDashboards}
         />
-        {!analysisId && (
-          <NewAnalysis
-            value={draft}
-            onChange={setDraft}
-            onSubmit={start}
-            sending={sending}
-            error={sendError}
-            needsCode={needsCode}
-            onUnlock={unlock}
-            datasets={datasets?.items ?? []}
-            dataset={dataset}
-            onPickDataset={pickDataset}
-            loadError={loadError}
-            uploading={uploading}
-            uploadError={uploadError}
-            onUpload={upload}
-            onRemoveUpload={removeUpload}
+      ) : (
+        <main className="main">
+          <Header
+            title={analysisId ? analysis?.title || 'Loading…' : 'New analysis'}
+            theme={theme}
+            onTheme={setTheme}
+            onMenu={() => setSideOpen(true)}
+            onRename={analysis?.id === analysisId && analysisId ? rename : null}
           />
-        )}
-        {loading && (
-          <div className="main-scroll">
-            <div className="main-col">
-              {loadError ? <Notice tone="bad">{loadError}</Notice> : <p className="muted">Loading the analysis…</p>}
+          {!analysisId && (
+            <NewAnalysis
+              value={draft}
+              onChange={setDraft}
+              onSubmit={start}
+              sending={sending}
+              error={sendError}
+              needsCode={needsCode}
+              onUnlock={unlock}
+              datasets={datasets?.items ?? []}
+              dataset={dataset}
+              onPickDataset={pickDataset}
+              loadError={loadError}
+              uploading={uploading}
+              uploadError={uploadError}
+              onUpload={upload}
+              onRemoveUpload={removeUpload}
+            />
+          )}
+          {loading && (
+            <div className="main-scroll">
+              <div className="main-col">
+                {loadError ? <Notice tone="bad">{loadError}</Notice> : <p className="muted">Loading the analysis…</p>}
+              </div>
             </div>
-          </div>
-        )}
-        {analysisId && runId && (
-          <AnalysisView
-            analysis={analysis}
-            runId={runId}
-            onPickRun={setPickedRunId}
-            finalOpen={finalOpen}
-            onCombine={busy ? null : combineResults}
-            state={state}
-            workflow={runWorkflow}
-            stream={stream}
-            dataset={analysisDatasetInfo}
-            onFollowUp={askAnalyst}
-            messages={chat.messages}
-            onOpenChat={chatOpen ? null : openChat}
-            onStop={stopRun}
-            onRunAgain={busy ? null : runAgain}
-            onChangeBrief={busy ? null : planAgain}
-          />
-        )}
-        {analysisId && !chatOpen && (
-          <ChatLauncher
-            wiggle={wiggle}
-            invitation={invite?.analysisId === analysisId ? invite.text : null}
-            onOpen={openChat}
-            onDismiss={() => setInvite(null)}
-          />
-        )}
-      </main>
+          )}
+          {analysisId && runId && (
+            <AnalysisView
+              analysis={analysis}
+              runId={runId}
+              onPickRun={setPickedRunId}
+              finalOpen={finalOpen}
+              onCombine={busy ? null : combineResults}
+              state={state}
+              workflow={runWorkflow}
+              stream={stream}
+              dataset={analysisDatasetInfo}
+              onFollowUp={askAnalyst}
+              messages={chat.messages}
+              onOpenChat={chatOpen ? null : openChat}
+              onStop={stopRun}
+              onRunAgain={busy ? null : runAgain}
+              onChangeBrief={busy ? null : planAgain}
+              dashboards={dashboards}
+              onOpenDashboard={openDashboard}
+            />
+          )}
+          {analysisId && !chatOpen && (
+            <ChatLauncher
+              wiggle={wiggle}
+              invitation={invite?.analysisId === analysisId ? invite.text : null}
+              onOpen={openChat}
+              onDismiss={() => setInvite(null)}
+            />
+          )}
+        </main>
+      )}
       {analysisId && chatOpen && (
         <ChatPanel
           key={analysisId}

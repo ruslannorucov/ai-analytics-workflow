@@ -81,7 +81,7 @@ class DashboardService:
 
         Raises UnknownDashboardError, DayNotAvailableError, DataSourceError.
         """
-        template, spec = self._find(dashboard_id)
+        template, spec = self.find(dashboard_id)
         expected = self._today(ZoneInfo(spec.timezone)) - dt.timedelta(days=1)
         try:
             period = self._period(template, spec, expected, fresh=refresh)
@@ -103,13 +103,14 @@ class DashboardService:
                               "The database cannot be reached now. These are the last saved numbers.")
         return self._show(template, spec, snapshot, period, expected, _late(period.latest, expected))
 
-    # -- internals -----------------------------------------------------------------------
-
-    def _find(self, dashboard_id: str) -> tuple[DatasetTemplate, DashboardSpec]:
+    def find(self, dashboard_id: str) -> tuple[DatasetTemplate, DashboardSpec]:
+        """The dashboard and the dataset it belongs to. Raises UnknownDashboardError."""
         for template in self._datasets.templates:
             if template.dashboard and template.dashboard.id == dashboard_id:
                 return template, template.dashboard
         raise UnknownDashboardError(f"Dashboard {dashboard_id!r} not found.")
+
+    # -- internals -----------------------------------------------------------------------
 
     def _period(self, template: DatasetTemplate, spec: DashboardSpec, expected: dt.date, fresh: bool) -> _Period:
         key = (spec.id, expected)
