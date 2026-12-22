@@ -12,7 +12,6 @@ Life of a run (Phase 3 uses the first and the read methods; Phases 4-5 the rest)
     append_event at every step, so the UI can replay the run later.
 """
 
-import datetime as dt
 import json
 import logging
 import threading
@@ -45,6 +44,7 @@ from .models import (
     ReportEdit,
     Run,
     RunEvent,
+    RunOfAnalysis,
     RunStep,
     Upload,
 )
@@ -130,19 +130,17 @@ class RunRepository:
     # -- analyses ------------------------------------------------------------------
 
     def create_analysis(self, brief: str, model: str, dataset: str = "ecommerce", *, title: str | None = None,
-                        dashboard: str | None = None, dashboard_day: dt.date | None = None,
                         for_dashboard_id: UUID | None = None) -> tuple[Analysis, Run]:
         """Record an analysis and its first run (seq 1, the brief as its question), in one transaction.
 
-        dashboard, dashboard_day: the dashboard whose chat started it.
         for_dashboard_id: the dashboard its results are meant for.
         """
         with self._transaction() as conn:
             analysis = Analysis.model_validate(conn.execute(
-                text(f"INSERT INTO app.analyses (title, brief, dataset, dashboard, dashboard_day, for_dashboard_id) "
-                     f"VALUES (:title, :brief, :dataset, :dashboard, :day, :for_dashboard) RETURNING {_ANALYSIS_COLUMNS}"),
+                text(f"INSERT INTO app.analyses (title, brief, dataset, for_dashboard_id) "
+                     f"VALUES (:title, :brief, :dataset, :for_dashboard) RETURNING {_ANALYSIS_COLUMNS}"),
                 {"title": analysis_title(title or brief), "brief": brief, "dataset": dataset,
-                 "dashboard": dashboard, "day": dashboard_day, "for_dashboard": for_dashboard_id},
+                 "for_dashboard": for_dashboard_id},
             ).one())
             run = self._insert_run(conn, analysis.id, 1, "initial", brief, model, dataset)
         logger.info("Analysis %s created with run %s (model %s, dataset %s)", analysis.id, run.id, model, dataset)
@@ -157,27 +155,27 @@ class RunRepository:
             ).one_or_none()
         return Analysis.model_validate(row) if row else None
 
-    def get_dashboard_chat(self, dashboard: str, day: dt.date) -> Analysis | None:
-        """The chat of a dashboard day; None when nobody asked anything yet."""
+    def get_dashboard_chat(self, dashboard_id: UUID) -> Analysis | None:
+        """The chat of a dashboard; None when nobody asked anything yet."""
         with self._transaction() as conn:
             row = conn.execute(
                 text(f"SELECT {_ANALYSIS_COLUMNS} FROM app.analyses "
-                     "WHERE kind = 'dashboard' AND dashboard = :dashboard AND dashboard_day = :day"),
-                {"dashboard": dashboard, "day": day},
+                     "WHERE kind = 'dashboard' AND for_dashboard_id = :dashboard"),
+                {"dashboard": dashboard_id},
             ).one_or_none()
         return Analysis.model_validate(row) if row else None
 
-    def open_dashboard_chat(self, dashboard: str, day: dt.date, title: str, dataset: str) -> Analysis:
-        """The chat of a dashboard day, created by its first question."""
+    def open_dashboard_chat(self, dashboard: Dashboard) -> Analysis:
+        """The chat of a dashboard, created by its first question."""
         with self._transaction() as conn:
             conn.execute(
-                text("INSERT INTO app.analyses (title, brief, dataset, kind, dashboard, dashboard_day) "
-                     "VALUES (:title, :brief, :dataset, 'dashboard', :dashboard, :day) "
-                     "ON CONFLICT (dashboard, dashboard_day) WHERE kind = 'dashboard' DO NOTHING"),
-                {"title": title, "brief": f"{title}, {day.isoformat()}", "dataset": dataset,
-                 "dashboard": dashboard, "day": day},
+                text("INSERT INTO app.analyses (title, brief, kind, for_dashboard_id) "
+                     "VALUES (:title, :brief, 'dashboard', :dashboard) "
+                     "ON CONFLICT (for_dashboard_id) WHERE kind = 'dashboard' DO NOTHING"),
+                {"title": dashboard.title, "brief": f"Chat of the dashboard {dashboard.title}",
+                 "dashboard": dashboard.id},
             )
-        return self.get_dashboard_chat(dashboard, day)
+        return self.get_dashboard_chat(dashboard.id)
 
     def list_analyses(self, limit: int = 20, offset: int = 0) -> list[AnalysisSummary]:
         """Most recently active first, each with the status of its main result (see AnalysisSummary)."""
@@ -508,6 +506,24 @@ class RunRepository:
                 {"id": analysis_id},
             ).all()
         return [DashboardRef.model_validate(row) for row in rows]
+
+    def list_dashboard_runs(self, dashboard_id: UUID) -> list[RunOfAnalysis]:
+        """The runs of the analyses behind a dashboard: those of its cards, and those started for it.
+
+        First the runs whose results are on it, then the others, the newest first.
+        """
+        with self._transaction() as conn:
+            rows = conn.execute(
+                text(f"""WITH cards AS (SELECT analysis_id, run_id FROM app.dashboard_cards WHERE dashboard_id = :id),
+                         behind AS (SELECT id, title FROM app.analyses a
+                                    WHERE kind = 'analysis' AND hidden_at IS NULL
+                                      AND (for_dashboard_id = :id OR id IN (SELECT analysis_id FROM cards)))
+                    SELECT {_RUN_COLUMNS}, (SELECT title FROM behind WHERE behind.id = analysis_id) AS title
+                    FROM app.runs WHERE hidden_at IS NULL AND analysis_id IN (SELECT id FROM behind)
+                    ORDER BY id IN (SELECT run_id FROM cards) DESC, created_at DESC, id"""),
+                {"id": dashboard_id},
+            ).all()
+        return [RunOfAnalysis(run=Run.model_validate(row), analysis_title=row.title) for row in rows]
 
     def list_finished_runs(self, limit: int, analysis_id: UUID | None = None) -> list[FinishedRun]:
         """The runs with a result, of all analyses or of one, the last finished first.

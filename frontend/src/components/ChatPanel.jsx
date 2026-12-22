@@ -5,7 +5,7 @@ import {
 } from '../state/chat';
 import { FINAL_RUN_STATUSES } from '../state/runState';
 import CopyButton from './CopyButton';
-import { localTimes } from './format';
+import { formatDay, localTimes } from './format';
 import { CloseIcon, EditIcon, RobotIcon, SendIcon } from './icons';
 import { RepeatRunButtons, RunStatusButton } from './RunButtons';
 import StatusPill from './StatusPill';
@@ -19,11 +19,12 @@ const NO_RUNS = [];
  * shown in the middle like the first one.
  *
  * A dashboard uses the same panel with its own words (title, subtitle, placeholder, basis:
- * where its numbers are). It has no runs: what it offers is a new analysis (onOpenAnalysis).
+ * where its numbers are). It has no runs: what it offers is a new analysis (onOpenAnalysis), and
+ * under an answer it lists what the answer rests on (onShowSource).
  */
 export default function ChatPanel({
   chat, runs = NO_RUNS, shownRunId = null, busy = false, invitation, suggestions, onSend, onUnlock, onAccept, onRetry,
-  onResend, onStop, onRunAgain, onShowRun, onNewAnalysis, onOpenAnalysis, onClose,
+  onResend, onStop, onRunAgain, onShowRun, onNewAnalysis, onOpenAnalysis, onShowSource, onClose,
   title = 'Your analyst', subtitle = 'Answers from the results of this analysis',
   placeholder = 'Ask about this analysis…', basis = 'in the results',
 }) {
@@ -124,6 +125,7 @@ export default function ChatPanel({
               onShowRun={onShowRun}
               onNewAnalysis={onNewAnalysis}
               onOpenAnalysis={onOpenAnalysis}
+              onShowSource={onShowSource}
               basis={basis}
             />
           ),
@@ -240,9 +242,9 @@ function Question({ text, editable, onEdit }) {
 
 function AnalystMessage({
   message, runs, messages, notPossible, shownRunId, declined, taken, locked, onDecline, onAccept, onRetry, onStop,
-  onRunAgain, onShowRun, onNewAnalysis, onOpenAnalysis, basis,
+  onRunAgain, onShowRun, onNewAnalysis, onOpenAnalysis, onShowSource, basis,
 }) {
-  const unmatched = message.kind === 'answer' ? unmatchedNumbers(message) : [];
+  const unmatched = ['answer', 'offer'].includes(message.kind) ? unmatchedNumbers(message) : [];
   const unanswerable = Boolean(message.details?.unanswerable);
   const hasResult = !['failed', 'cancelled', 'rejected'].includes(message.details?.status);
   const again = locked ? null : retryKind(message, messages);
@@ -259,6 +261,7 @@ function AnalystMessage({
       {unmatched.length > 0 && (
         <p className="chat-note">Not found {basis}, check before using: {unmatched.join(', ')}</p>
       )}
+      {message.details?.sources?.length > 0 && <Sources sources={message.details.sources} onShow={onShowSource} />}
       {message.details?.result_of != null && message.run_id && hasResult && !unanswerable && (
         <ResultLink message={message} shownRunId={shownRunId} onShowRun={onShowRun} />
       )}
@@ -338,6 +341,25 @@ function AnalystMessage({
   );
 }
 
+/** What an answer about a dashboard rests on: cards of the page and stored results of analyses, with their day. */
+function Sources({ sources, onShow }) {
+  return (
+    <ul className="chat-sources small" aria-label="Sources of this answer">
+      {sources.map((source) => (
+        <li key={source.card_id ?? source.run_id}>
+          <button type="button" className="link-btn small" onClick={() => onShow(source)}
+            title={source.type === 'card' ? 'Show it on the dashboard' : 'Open this analysis'}>
+            {source.type === 'card' ? source.title : `Analysis: ${source.title}`}
+          </button>
+          <span className="muted">
+            {source.dataset_name} · {source.data_at ? formatDay(source.data_at) : 'in progress'}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function CalculationCard({ message, runs, notPossible, shownRunId, onStop, onShowRun }) {
   const run = runs.find((r) => r.id === message.run_id);
   if (!run) return <div className="chat-card muted small">This calculation was removed.</div>;
@@ -378,12 +400,13 @@ const OFFER_WORDS = {
 };
 
 function OfferCard({ message, taken, declined, locked, onAccept, onDecline }) {
-  const { title, task, brief } = message.details ?? {};
+  const { title, task, brief, dataset_name: dataset } = message.details ?? {};
   const words = brief ? OFFER_WORDS.analysis : OFFER_WORDS.calculation;
   return (
     <div className="chat-card">
       <div className="label">{title ? `${words.label}: ${title}` : words.label}</div>
       <p className="chat-text small">{brief ?? task}</p>
+      {dataset && <p className="muted small">Data source: {dataset}</p>}
       {taken && <p className="muted small">{words.taken}</p>}
       {!taken && declined && <p className="muted small">{words.declined}</p>}
       {!taken && !declined && (

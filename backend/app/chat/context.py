@@ -87,11 +87,11 @@ def context_text(analysis: Analysis, calculations: list[Calculation], dataset_na
     if not calculations:
         parts.append("No calculation has finished yet.")
     for calc in calculations:
-        parts.append(_calculation_text(calc))
+        parts.append(calculation_text(calc))
     return "\n\n".join(parts)
 
 
-def _calculation_text(calc: Calculation) -> str:
+def calculation_text(calc: Calculation) -> str:
     run = calc.run
     origin = "the brief" if run.trigger == "initial" else f"a chat question ({run.trigger})"
     lines = [f"## Calculation {run.seq} (from {origin}), status {run.status.value}", f"Task: {run.question}"]

@@ -1,4 +1,4 @@
-"""Dashboards people build from the results of their analyses. No AI, no query of company data.
+"""Dashboards people build from the results of their analyses. No query of company data; only the chat uses AI.
 
     service = DashboardService(repository, catalog)
     service.create("Branch sales")
@@ -10,9 +10,11 @@
 models.py    what a card keeps, and what the page gets
 service.py   from a recorded result to a card
 layout.py    the place of every card
-chat.py, agent.py   answers from given numbers and offers new analyses; no page uses it yet
+chat.py      the chat of a dashboard: answers, or offers a new analysis (agent.py: the LLM call,
+             context.py: what it knows)
 """
 
+from .chat import DashboardChat, DashboardEmptyError
 from .models import (
     AvailableResults,
     CardChange,
@@ -32,6 +34,8 @@ __all__ = [
     "CardEdit",
     "CardNotPossibleError",
     "DashboardCardView",
+    "DashboardChat",
+    "DashboardEmptyError",
     "DashboardService",
     "DashboardSummary",
     "DashboardView",

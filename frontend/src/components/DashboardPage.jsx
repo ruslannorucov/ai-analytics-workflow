@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { editDashboard, getDashboard } from '../api/client';
 import { sourceLine } from '../state/charts';
 import { cardGroups, changeCard, draftCard, draftChanges, draftProblem, newDraft, summary } from '../state/dashboard';
+import { useDashboardChat } from '../state/useDashboardChat';
 import AddChartDialog from './AddChart';
 import ChartEditor from './ChartEditor';
 import ChartView from './ChartView';
+import ChatLauncher from './ChatLauncher';
+import ChatPanel from './ChatPanel';
 import DataTable from './DataTable';
 import { formatDay, formatMetric, humanize, NEEDS_CODE } from './format';
 import Header from './Header';
@@ -20,7 +23,13 @@ import { Notice } from './Notice';
  *
  * Edit works on a draft: the cards show it at once, Save stores all of it, Cancel nothing.
  * Moving cards is not a part of it. The analyses never change.
+ *
+ * The chat behind the robot button answers from the cards and the analyses behind them. A new
+ * analysis starts only after a yes, and then opens on its own page.
  */
+const SUGGESTIONS = ['What stands out on this dashboard?', 'What changed the most, and when?', 'Which numbers need attention?'];
+const MARK_MS = 2500; // how long a card stays marked after "show it on the dashboard"
+
 export default function DashboardPage({ id, title, theme, onTheme, onMenu, onAnalysis, onNewAnalysis, onChanged }) {
   const [view, setView] = useState(null);
   const [error, setError] = useState(null);
@@ -30,6 +39,9 @@ export default function DashboardPage({ id, title, theme, onTheme, onMenu, onAna
   const [open, setOpen] = useState(null); // the card whose form is open
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState(null);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [marked, setMarked] = useState(null); // the card a source of an answer points at
+  const chat = useDashboardChat(id);
 
   useEffect(() => {
     let current = true;
@@ -84,80 +96,129 @@ export default function DashboardPage({ id, title, theme, onTheme, onMenu, onAna
     onKeep: () => setDraft({ ...draft, removed: draft.removed.filter((other) => other !== card.id) }),
   };
 
+  // An analysis that has started opens at once, whether by the button or by a "yes" in the chat.
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false; // the user left this page: a late answer must not take them away again
+    };
+  }, []);
+  const follow = async (answer) => {
+    const message = await answer;
+    if (message?.kind === 'new_analysis' && here.current) onAnalysis(message.details.analysis_id);
+  };
+  const showSource = (source) => {
+    if (source.type !== 'card') return onAnalysis(source.analysis_id, source.run_id);
+    if (window.matchMedia('(max-width: 900px)').matches) setChatOpen(false); // the chat covers the page there
+    return setMarked({ id: source.card_id }); // a new object each time: the same card can be shown again
+  };
+  useEffect(() => {
+    if (!marked) return undefined;
+    document.getElementById(`card-${marked.id}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    const timer = setTimeout(() => setMarked(null), MARK_MS);
+    return () => clearTimeout(timer);
+  }, [marked]);
+
   const gone = error?.status === 404 || error?.status === 422; // 422: a link to a dashboard of an older version
   const { numbers, charts } = cardGroups((view?.cards ?? []).map((card) => draftCard(card, draft)));
   const problem = draft && draftProblem(view, draft);
+  const canAsk = view?.cards.length > 0;
   return (
-    <main className="main">
-      <Header title={view?.title ?? title ?? 'Dashboard'} section="Dashboards" theme={theme} onTheme={onTheme}
-        onMenu={onMenu} onRename={view && !draft ? rename : null} />
-      <div className="main-scroll">
-        <div className="dash">
-          {gone && <Notice tone="bad">This dashboard does not exist or was deleted.</Notice>}
-          {error && !gone && (
-            <Notice tone="bad">
-              {error.message}{' '}
-              <button type="button" className="link-btn" onClick={() => setAttempt((n) => n + 1)}>Try again</button>
-            </Notice>
-          )}
-          {!view && !error && <p className="muted" role="status">Loading the dashboard…</p>}
-          {view?.cards.length === 0 && !draft && <Empty onAdd={() => setAdding(true)} />}
-          {view?.cards.length > 0 && !draft && (
-            <div className="dash-bar">
-              <span className="muted small">{summary(view.cards)}</span>
-              <span className="actions">
-                <button type="button" className="btn btn-small" onClick={() => setAdding(true)}>
-                  <PlusIcon size={15} /> Add chart
-                </button>
-                <button type="button" className="btn btn-small" onClick={() => edit(newDraft(view))}>
-                  <EditIcon size={15} /> Edit
-                </button>
-              </span>
-            </div>
-          )}
-          {draft && (
-            <form className="dash-bar is-editing" aria-label="Edit the dashboard" onSubmit={(event) => {
-              event.preventDefault();
-              save();
-            }}>
-              <label className="dash-name">
-                <span className="label">Dashboard name</span>
-                <input className="field" value={draft.title} maxLength={120}
-                  onChange={(event) => setDraft({ ...draft, title: event.target.value })} />
-              </label>
-              <span className="actions">
-                <button type="submit" className="btn btn-small btn-primary" disabled={saving || Boolean(problem)}>
-                  {saving ? 'Saving…' : 'Save'}
-                </button>
-                <button type="button" className="btn btn-small" disabled={saving} onClick={() => edit(null)}>Cancel</button>
-              </span>
-              {(problem || saveError) && <p className="error-text small" role="alert">{problem ?? saveError}</p>}
-            </form>
-          )}
-          {numbers.length > 0 && (
-            <section className="dash-numbers" aria-label="Key numbers">
-              {numbers.map((card) => <NumberCard key={card.id} card={card} edit={editing(card)} onAnalysis={onAnalysis} />)}
-            </section>
-          )}
-          {charts.length > 0 && (
-            <section className="dash-charts" aria-label="Charts">
-              {charts.map((card) => <ChartCard key={card.id} card={card} edit={editing(card)} onAnalysis={onAnalysis} />)}
-            </section>
-          )}
+    <>
+      <main className="main">
+        <Header title={view?.title ?? title ?? 'Dashboard'} section="Dashboards" theme={theme} onTheme={onTheme}
+          onMenu={onMenu} onRename={view && !draft ? rename : null} />
+        <div className="main-scroll">
+          <div className="dash">
+            {gone && <Notice tone="bad">This dashboard does not exist or was deleted.</Notice>}
+            {error && !gone && (
+              <Notice tone="bad">
+                {error.message}{' '}
+                <button type="button" className="link-btn" onClick={() => setAttempt((n) => n + 1)}>Try again</button>
+              </Notice>
+            )}
+            {!view && !error && <p className="muted" role="status">Loading the dashboard…</p>}
+            {view?.cards.length === 0 && !draft && <Empty onAdd={() => setAdding(true)} />}
+            {view?.cards.length > 0 && !draft && (
+              <div className="dash-bar">
+                <span className="muted small">{summary(view.cards)}</span>
+                <span className="actions">
+                  <button type="button" className="btn btn-small" onClick={() => setAdding(true)}>
+                    <PlusIcon size={15} /> Add chart
+                  </button>
+                  <button type="button" className="btn btn-small" onClick={() => edit(newDraft(view))}>
+                    <EditIcon size={15} /> Edit
+                  </button>
+                </span>
+              </div>
+            )}
+            {draft && (
+              <form className="dash-bar is-editing" aria-label="Edit the dashboard" onSubmit={(event) => {
+                event.preventDefault();
+                save();
+              }}>
+                <label className="dash-name">
+                  <span className="label">Dashboard name</span>
+                  <input className="field" value={draft.title} maxLength={120}
+                    onChange={(event) => setDraft({ ...draft, title: event.target.value })} />
+                </label>
+                <span className="actions">
+                  <button type="submit" className="btn btn-small btn-primary" disabled={saving || Boolean(problem)}>
+                    {saving ? 'Saving…' : 'Save'}
+                  </button>
+                  <button type="button" className="btn btn-small" disabled={saving} onClick={() => edit(null)}>Cancel</button>
+                </span>
+                {(problem || saveError) && <p className="error-text small" role="alert">{problem ?? saveError}</p>}
+              </form>
+            )}
+            {numbers.length > 0 && (
+              <section className="dash-numbers" aria-label="Key numbers">
+                {numbers.map((card) => <NumberCard key={card.id} card={card} marked={marked?.id === card.id} edit={editing(card)} onAnalysis={onAnalysis} />)}
+              </section>
+            )}
+            {charts.length > 0 && (
+              <section className="dash-charts" aria-label="Charts">
+                {charts.map((card) => <ChartCard key={card.id} card={card} marked={marked?.id === card.id} edit={editing(card)} onAnalysis={onAnalysis} />)}
+              </section>
+            )}
+          </div>
         </div>
-      </div>
-      {adding && view && (
-        <AddChartDialog
-          dashboard={view}
-          onNewAnalysis={() => onNewAnalysis(view)}
-          onChanged={() => {
-            setAttempt((n) => n + 1);
-            onChanged();
-          }}
-          onClose={() => setAdding(false)}
+        {adding && view && (
+          <AddChartDialog
+            dashboard={view}
+            onNewAnalysis={() => onNewAnalysis(view)}
+            onChanged={() => {
+              setAttempt((n) => n + 1);
+              onChanged();
+            }}
+            onClose={() => setAdding(false)}
+          />
+        )}
+        {canAsk && !chatOpen && !draft && (
+          <ChatLauncher wiggle={0} title="Ask about this dashboard" onOpen={() => setChatOpen(true)} />
+        )}
+      </main>
+      {canAsk && chatOpen && (
+        <ChatPanel
+          chat={chat}
+          title="Ask about this dashboard"
+          subtitle="From its charts and their analyses"
+          placeholder="Ask about this dashboard…"
+          basis="on the dashboard or in its analyses"
+          invitation="Ask about the charts and numbers on this page. When a question needs a new analysis, I ask you before I start it."
+          suggestions={SUGGESTIONS}
+          onSend={(text, editOf = null) => follow(chat.send(text, { editOf }))}
+          onAccept={(offer) => follow(chat.accept(offer))}
+          onRetry={(message) => follow(chat.retry(message))}
+          onResend={() => follow(chat.resend())}
+          onUnlock={(code) => follow(chat.unlock(code))}
+          onOpenAnalysis={onAnalysis}
+          onShowSource={showSource}
+          onClose={() => setChatOpen(false)}
         />
       )}
-    </main>
+    </>
   );
 }
 
@@ -176,12 +237,12 @@ function Empty({ onAdd }) {
   );
 }
 
-function NumberCard({ card, edit, onAnalysis }) {
+function NumberCard({ card, marked, edit, onAnalysis }) {
   const { metric } = card;
   const name = metric.description ?? humanize(metric.name);
   if (edit?.removed) return <RemovedCard name={name} onKeep={edit.onKeep} />;
   return (
-    <article className={`dash-card ${edit?.open ? 'is-open' : ''}`}>
+    <article id={`card-${card.id}`} className={`dash-card ${edit?.open ? 'is-open' : ''} ${marked ? 'is-marked' : ''}`}>
       <div className="dash-card-head">
         <div className="muted small">{name}</div>
         {edit && <CardTools name={name} edit={edit} />}
@@ -206,12 +267,13 @@ function NumberCard({ card, edit, onAnalysis }) {
   );
 }
 
-function ChartCard({ card, edit, onAnalysis }) {
+function ChartCard({ card, marked, edit, onAnalysis }) {
   const [showData, setShowData] = useState(false);
   const { chart, query } = card;
   if (edit?.removed) return <RemovedCard name={chart.title} size={card.size} onKeep={edit.onKeep} />;
   return (
-    <article className={`dash-card dash-chart is-${card.size} ${edit?.open ? 'is-open' : ''}`}>
+    <article id={`card-${card.id}`}
+      className={`dash-card dash-chart is-${card.size} ${edit?.open ? 'is-open' : ''} ${marked ? 'is-marked' : ''}`}>
       <div className="dash-card-head">
         <div>
           <h3>{chart.title}</h3>

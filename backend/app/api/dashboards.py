@@ -8,9 +8,13 @@ DELETE /dashboards/{id}                  remove it (the analyses stay)
 POST   /dashboards/{id}/cards            add a chart or a key number of a finished run
 DELETE /dashboards/{id}/cards/{card_id}  take a card off
 GET    /dashboards/{id}/results          the charts and key numbers "Add chart" offers
+GET    /dashboards/{id}/messages         its chat
+POST   /dashboards/{id}/messages         ask (also .../{message_id}/accept and .../{message_id}/retry)
 
-Every card is a stored result: opening a dashboard runs no query and calls no AI. Reading
-stays open to demo visitors; every change needs the access code.
+Every card is a stored result: opening a dashboard runs no query and calls no AI. The chat
+answers from the cards and the analyses behind them; when a question needs other numbers it
+offers a new analysis, which starts only when the user accepts. Reading stays open to demo
+visitors; every change and every question needs the access code.
 """
 
 from collections.abc import Iterator
@@ -19,12 +23,22 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 
-from app.dashboards import AvailableResults, CardNotPossibleError, DashboardView
+from app.chat import EditNotPossibleError, OfferNotOpenError, RetryNotPossibleError
+from app.dashboards import AvailableResults, CardNotPossibleError, DashboardEmptyError, DashboardView
 from app.history import DashboardCardExistsError, DashboardFullError, DashboardNotFoundError
 from app.reports import ReportEditError, ReportNotAvailableError
 
-from .deps import DashboardsDep, require_access_code
-from .schemas import DashboardCardAdded, DashboardCardCreate, DashboardCreate, DashboardList, DashboardUpdate
+from .analyses import check_message
+from .deps import DashboardChatDep, DashboardsDep, SettingsDep, require_access_code
+from .schemas import (
+    DashboardCardAdded,
+    DashboardCardCreate,
+    DashboardCreate,
+    DashboardList,
+    DashboardMessageCreate,
+    DashboardUpdate,
+    MessageList,
+)
 
 router = APIRouter(prefix="/dashboards", tags=["dashboards"])
 
@@ -118,6 +132,52 @@ def list_results(dashboard_id: UUID, dashboards: DashboardsDep, analysis_id: UUI
         return dashboards.results(dashboard_id, analysis_id)
 
 
+@router.get("/{dashboard_id}/messages", response_model=MessageList, responses=NOT_FOUND)
+def list_messages(dashboard_id: UUID, chat: DashboardChatDep) -> MessageList:
+    """The chat of the dashboard, oldest first. Empty when nobody asked anything yet."""
+    with _http_errors():
+        return MessageList(items=chat.messages(dashboard_id))
+
+
+@router.post("/{dashboard_id}/messages", response_model=MessageList, status_code=status.HTTP_201_CREATED,
+             dependencies=CHANGE["dependencies"], responses={
+                 **CHANGE["responses"], 409: {"description": "The dashboard is empty, or edit_of is not your newest question."}})
+def post_message(dashboard_id: UUID, body: DashboardMessageCreate, settings: SettingsDep,
+                 chat: DashboardChatDep) -> MessageList:
+    """Ask about the dashboard. Returns your message and the answer (both recorded).
+
+    The answer's kind says what happened: answer, clarification, offer (this needs a new
+    analysis: POST .../messages/{id}/accept starts it), new_analysis (you said yes to an
+    offer: details.analysis_id is the analysis) or error. details.sources: the cards and
+    analyses an answer rests on. One LLM call, a few seconds.
+    """
+    text = check_message(body.text, settings)
+    with _http_errors():
+        return MessageList(items=chat.ask(dashboard_id, text, body.edit_of))
+
+
+@router.post("/{dashboard_id}/messages/{message_id}/accept", response_model=MessageList,
+             status_code=status.HTTP_201_CREATED, dependencies=CHANGE["dependencies"], responses={
+                 **CHANGE["responses"], 409: {"description": "The offer is not open any more, or its data was removed."}})
+def accept_offer(dashboard_id: UUID, message_id: int, chat: DashboardChatDep) -> MessageList:
+    """Start the analysis an offer proposed (the "Start new analysis" button). No LLM call.
+
+    Returns your yes and the answer; the new analysis is at /analyses/{details.analysis_id}
+    and asks for the approval of its plan as usual.
+    """
+    with _http_errors():
+        return MessageList(items=chat.accept_offer(dashboard_id, message_id))
+
+
+@router.post("/{dashboard_id}/messages/{message_id}/retry", response_model=MessageList,
+             status_code=status.HTTP_201_CREATED, dependencies=CHANGE["dependencies"], responses={
+                 **CHANGE["responses"], 409: {"description": "The message is not the newest error."}})
+def retry_message(dashboard_id: UUID, message_id: int, chat: DashboardChatDep) -> MessageList:
+    """Answer the question behind an error message again. Only the new answer is returned."""
+    with _http_errors():
+        return MessageList(items=[chat.retry(dashboard_id, message_id)])
+
+
 def _title(text: str) -> str:
     title = " ".join(text.split())
     if not title:
@@ -132,7 +192,8 @@ def _http_errors() -> Iterator[None]:
         yield
     except DashboardNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from None
-    except (DashboardCardExistsError, DashboardFullError, ReportNotAvailableError) as exc:
+    except (DashboardCardExistsError, DashboardFullError, ReportNotAvailableError, DashboardEmptyError,
+            EditNotPossibleError, OfferNotOpenError, RetryNotPossibleError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
     except (CardNotPossibleError, ReportEditError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None

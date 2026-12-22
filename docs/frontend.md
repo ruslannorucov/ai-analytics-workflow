@@ -143,6 +143,11 @@ data" and "Open analysis", which opens the calculation it came from. The charts 
   (`state/dashboard.js`): leaving the page without "Save" drops them. The form of a chart is the
   `ChartEditor` of the reports.
 - **Deleting an analysis** first says which dashboards show its results.
+- **Chat.** The robot button opens the same `ChatPanel` as in an analysis, with its own words.
+  Under an answer are its sources: a card scrolls into view and is marked for a moment, an
+  analysis opens. "Start new analysis" on an offer, or a yes in words, opens the new analysis
+  at once, unless you left the dashboard while waiting. The button is hidden on an empty
+  dashboard and while you edit.
 
 ## Sidebar
 
@@ -207,6 +212,7 @@ frontend/
       chat.js           chat rules without React: busy, invitation, message order, tested
       useChat.js        any recorded chat: messages, send, try again, access code
       useAnalysisChat.js the chat of the open analysis
+      useDashboardChat.js the chat of the open dashboard
       useStoredFlag.js  a yes/no choice, remembered in localStorage
       useTheme.js       light/dark, remembered in localStorage
       useDataset.js     the dataset of the next analysis, remembered in localStorage
@@ -221,7 +227,7 @@ frontend/
       FilePreview.jsx   an uploaded file: sheets, period, masked columns, remove
       AnalysisView.jsx  one analysis: brief, canvas, reviews, result
       NewDashboard.jsx  asks for the name of a new dashboard
-      DashboardPage.jsx an open dashboard: its cards, and the Edit mode
+      DashboardPage.jsx an open dashboard: its cards, the Edit mode and its chat
       AddToDashboard.jsx the buttons on a report and the dialog with the dashboards
       AddChart.jsx      the dialog with the results of all analyses, or of one
       ChartEditor.jsx   the edit form of one chart (report and dashboard)

@@ -14,7 +14,8 @@ backend/app/
     datasets.py      GET /datasets
     dashboards.py    GET, POST /dashboards, GET, PATCH, DELETE /dashboards/{id},
                      POST /dashboards/{id}/cards, DELETE /dashboards/{id}/cards/{card_id},
-                     GET /dashboards/{id}/results (M1)
+                     GET /dashboards/{id}/results,
+                     GET and POST /dashboards/{id}/messages (its chat) (M1)
     workflow.py      GET /workflow
     analyses.py      POST /analyses, GET /analyses, GET /analyses/{id}, DELETE /analyses/{id} (M1),
                      GET and POST /analyses/{id}/messages (the analysis chat, M1 PR 5)
@@ -25,7 +26,7 @@ backend/app/
   workflow/          workflow definition, LangGraph graph, runner, background executor
   models/            statuses, node ids and structured agent outputs
   chat/              Analyst Chat Agent: the chat of an analysis (M1 PR 5)
-  dashboards/        dashboards built from results of analyses: cards, placement (M1)
+  dashboards/        dashboards built from results of analyses: cards, placement, chat (M1)
   history/           run history in the app schema (RunRepository, role app_writer)
   reports/           a run's report: chart edits and the PDF file (ReportLab, embedded Noto Sans fonts)
   datasource/        Data Source Layer (Phase 2, role analytics_reader)
@@ -60,6 +61,10 @@ from the code, where every endpoint can be tried from the browser.
 | `DELETE /dashboards/{id}` | Hides it from the list. The analyses stay. Needs the access code. | 204, 401, 404 |
 | `POST /dashboards/{id}/cards` | Copies a result of a finished run: `{"run_id": "...", "chart": {...}}` or `{"run_id": "...", "metric": "q1_net_sales"}`. Needs the access code. | 201, 401, 404, 409 already there, full or not finished, 422 |
 | `DELETE /dashboards/{id}/cards/{card_id}` | Takes a card off. Needs the access code. | 204, 401, 404 |
+| `GET /dashboards/{id}/messages` | The chat of the dashboard, oldest first (`items`, the same shape as the chat of an analysis). | 200, 404 |
+| `POST /dashboards/{id}/messages` | Asks about the dashboard (one LLM call). Body: `{"text": "...", "edit_of": null}`. Returns the question and the answer, whose `kind` is `answer`, `clarification`, `offer` (`details.title`, `brief`, `dataset`, `dataset_name`: nothing has started), `new_analysis` (you said yes: `details.analysis_id`) or `error`. `details.sources` lists the cards and analyses it rests on. Needs the access code. | 201, 401, 404, 409 empty dashboard or not the newest question, 422 |
+| `POST /dashboards/{id}/messages/{message_id}/accept` | The "Start new analysis" button of an `offer`, without an LLM call. The analysis waits for the approval of its plan. Needs the access code. | 201, 401, 404, 409 taken already, or its data source was removed |
+| `POST /dashboards/{id}/messages/{message_id}/retry` | "Try again" under the newest `error`. Returns only the new answer. Needs the access code. | 201, 401, 404, 409 |
 | `GET /workflow` | The workflow graph: nodes (agents), edges (what travels between them), entry node, start nodes, human checkpoints inside a node (the plan review and the SQL review) and `only_for` (the Excel Agent runs only for uploaded files). No states. | 200 |
 | `POST /analyses` | Starts an analysis (M1): records it with its first run and starts the run in the background. Body: `{"brief": "...", "model": null, "dataset": null, "dashboard_id": null}`; the brief is a question or a few sentences of requirements, `dashboard_id` the dashboard its results are meant for. Returns the analysis with `run` (status `pending`) and a `Location` header. The run first shows its plan for approval. | 201, 404 no such dashboard, 422 invalid input, 503 database down |
 | `GET /analyses?limit=20&offset=0` | Most recently active analyses first, each with `run_count` and its `status`: the status of its newest result, whatever happened in the chat after it; that of the latest run while one works or when there is no result yet. `not_possible` says the data could not answer the question. `last_problem` (`failed`, `cancelled`, `rejected`, `not_possible` or null) says how the latest run ended when it came after the result and has none itself. | 200 |
@@ -218,7 +223,7 @@ python -m pytest
 | `test_cancel.py` | yes | Stopping a run while queued, paused, in an LLM call and in SQL (PostgreSQL and DuckDB); running it again |
 | `test_continue.py` | yes | Continuing from the failed step: which steps are kept, approvals, chat calculations, restarts, clean-up of old checkpoints |
 | `test_dashboards.py` | most | Dashboards: placement, copying a chart or number, mixed data sources, edits, what can be added, refusals, the endpoints (M1) |
-| `test_dashboard_chat.py` | yes | The chat of a dashboard with a fake LLM: answers with a number check, no analysis without a yes (M1) |
+| `test_dashboard_chat.py` | yes | The chat of a dashboard with a fake LLM: its sources and number check, what it reads, no analysis without a yes, the data source of an offer, the endpoints (M1) |
 | `test_checkpoints.py` | yes | Paused runs in PostgreSQL continue after a restart; migration 006 matches the library (M0) |
 
 Database tests are skipped when the URLs are not configured. Test runs stay in

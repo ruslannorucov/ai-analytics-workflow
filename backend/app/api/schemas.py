@@ -151,6 +151,13 @@ class DashboardUpdate(BaseModel):
                                description="Cards to take off; their analyses stay.")
 
 
+class DashboardMessageCreate(BaseModel):
+    text: str = Field(min_length=1, description="A question about the dashboard, in any language.",
+                      examples=["Why did Khatai sell less in October?"])
+    edit_of: int | None = Field(
+        default=None, description="The id of your newest question, when this text replaces it.")
+
+
 class DashboardCardAdded(BaseModel):
     id: UUID = Field(description="The new card, to take it off again.")
 
