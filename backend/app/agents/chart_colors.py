@@ -52,7 +52,7 @@ def check_colors(spec: ChartSpec, rows: list[dict[str, JsonScalar]]) -> str | No
     if colors.mode == "highlight":
         if not (colors.highlight or colors.top or colors.bottom):
             return "A highlight needs the categories to colour, or the top or bottom n."
-        missing = [h for h in colors.highlight if not any(_matches(h, row.get(spec.x)) for row in rows)]
+        missing = [h for h in colors.highlight if not any(matches(h, row.get(spec.x)) for row in rows)]
         if missing:
             return f'{", ".join(missing)} is not a value of "{spec.x}" on this chart.'
     return None
@@ -100,7 +100,7 @@ def _by_value(colors: ChartColors, values: list[float | None]) -> list[str]:
 
 def _highlight(colors: ChartColors, spec: ChartSpec, rows, values: list[float | None]) -> list[str]:
     color = hue(colors.hues[0] if colors.hues else "green")
-    marked = {i for i, row in enumerate(rows) if any(_matches(h, row.get(spec.x)) for h in colors.highlight)}
+    marked = {i for i, row in enumerate(rows) if any(matches(h, row.get(spec.x)) for h in colors.highlight)}
     ranked = sorted((i for i, v in enumerate(values) if v is not None), key=lambda i: values[i])
     if colors.top:
         marked |= set(ranked[::-1][: colors.top])
@@ -112,7 +112,7 @@ def _highlight(colors: ChartColors, spec: ChartSpec, rows, values: list[float | 
 _PERIOD = re.compile(r"^\d{4}-\d{2}")
 
 
-def _matches(wanted: str, value: JsonScalar) -> bool:
+def matches(wanted: str, value: JsonScalar) -> bool:
     """A category matches without regard to case; a period matches its dates ("2018-03" is "2018-03-01")."""
     have = "" if value is None else str(value).strip().lower()
     want = wanted.strip().lower()

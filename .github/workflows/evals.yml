@@ -1,12 +1,15 @@
-# Quality evaluation (M0): asks the real agents the questions in
-# backend/evals/cases.json and scores the answers against reference SQL.
+# Quality evaluation: suite "answers" (M0) asks the real agents the questions in
+# backend/evals/cases.json and scores the answers against reference SQL; suite
+# "chat" (M1) sends the messages in backend/evals/chat_cases.json to the Analyst
+# Chat Agent (chart colours, "combine", answers, offers) and checks its decisions.
 # Run it by hand after a change to prompts, agents or the model:
 # Actions > Evaluate answers > Run workflow.
 #
 # It uses a throwaway PostgreSQL with the Olist data on the runner (like CI), so
 # nothing is written to Supabase. It needs one repository secret, GEMINI_API_KEY.
-# Every case makes 3-4 LLM calls: on the free Gemini tier use "limit" or "ids"
-# to spread a full evaluation over several days.
+# An answers case makes 3-4 LLM calls: on the free Gemini tier use "limit" or "ids"
+# to spread a full evaluation over several days. A chat case makes one call and
+# needs no data, so the chat suite skips the database steps.
 # The result table is on the run's summary page; the JSON is an artifact.
 
 name: Evaluate answers
@@ -14,6 +17,11 @@ name: Evaluate answers
 on:
   workflow_dispatch:
     inputs:
+      suite:
+        description: "Which evaluation"
+        type: choice
+        options: [answers, chat]
+        default: answers
       model:
         description: "LLM model"
         default: gemini-flash-lite-latest
@@ -73,18 +81,21 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: Cache the Olist dataset
+        if: inputs.suite != 'chat'
         uses: actions/cache@v5
         with:
           path: data/raw
           key: olist-${{ hashFiles('backend/scripts/download_olist.py') }}
 
       - name: Prepare the database
+        if: inputs.suite != 'chat'
         run: |
           python scripts/download_olist.py
           python scripts/setup_database.py
           python scripts/load_olist.py
 
       - name: Run the evaluation
+        if: inputs.suite != 'chat'
         env:
           IDS: ${{ inputs.ids }}
           LIMIT: ${{ inputs.limit }}
@@ -94,10 +105,23 @@ jobs:
           if [ -n "$LIMIT" ]; then args+=(--limit "$LIMIT"); fi
           python scripts/run_evals.py "${args[@]}"
 
+      - name: Run the chat evaluation
+        if: inputs.suite == 'chat'
+        env:
+          IDS: ${{ inputs.ids }}
+          LIMIT: ${{ inputs.limit }}
+        run: |
+          args=(--delay 2)
+          if [ -n "$IDS" ]; then args+=(--ids "$IDS"); fi
+          if [ -n "$LIMIT" ]; then args+=(--limit "$LIMIT"); fi
+          python scripts/run_chat_evals.py "${args[@]}"
+
       - name: Show the results
         if: always()
         run: |
-          if [ -f evals/results/latest.md ]; then cat evals/results/latest.md >> "$GITHUB_STEP_SUMMARY"; fi
+          for f in evals/results/latest.md evals/results/chat-latest.md; do
+            if [ -f "$f" ]; then cat "$f" >> "$GITHUB_STEP_SUMMARY"; fi
+          done
 
       - uses: actions/upload-artifact@v7
         if: always()
