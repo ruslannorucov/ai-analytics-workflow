@@ -21,13 +21,15 @@ def check_edit(charts: list[ChartSpec], queries: list[QueryOutput]) -> list[Char
     """The charts with exact query and column names, or ReportEditError naming the first problem."""
     if len(charts) > MAX_EDIT_CHARTS:
         raise ReportEditError(f"A report has at most {MAX_EDIT_CHARTS} charts.")
-    checked = []
-    for number, chart in enumerate(charts, start=1):
-        result = resolve_chart(chart, queries)
-        if isinstance(result, str):
-            raise ReportEditError(f"Chart {number}: {result}")
-        if [c.lower() for c in result.y] != [c.lower() for c in chart.y]:
-            dropped = [c for c in chart.y if c.lower() not in {y.lower() for y in result.y}]
-            raise ReportEditError(f"Chart {number}: {', '.join(dropped)} cannot be drawn (not a number column).")
-        checked.append(result)
-    return checked
+    return [check_chart(chart, queries, f"Chart {number}") for number, chart in enumerate(charts, start=1)]
+
+
+def check_chart(chart: ChartSpec, queries: list[QueryOutput], name: str) -> ChartSpec:
+    """One chart with exact query and column names, or ReportEditError; name: what the message calls it."""
+    result = resolve_chart(chart, queries)
+    if isinstance(result, str):
+        raise ReportEditError(f"{name}: {result}")
+    if [c.lower() for c in result.y] != [c.lower() for c in chart.y]:
+        dropped = [c for c in chart.y if c.lower() not in {y.lower() for y in result.y}]
+        raise ReportEditError(f"{name}: {', '.join(dropped)} cannot be drawn (not a number column).")
+    return result

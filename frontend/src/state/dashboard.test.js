@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
-import { cardGroups, chartCard, numberCard, shortList, summary } from './dashboard';
+import {
+  cardGroups, changeCard, chartCard, draftCard, draftChanges, draftProblem, findResults, newDraft, numberCard, shortList,
+  summary, usedOn,
+} from './dashboard';
 
 const card = (id, size, dataset = 'restaurant') => ({ id, size, dataset });
 
@@ -30,4 +33,83 @@ describe('dashboard', () => {
     expect(ids(3, null, true)).toHaveLength(10);
     expect(ids(9, null)).toHaveLength(10); // "Show all" for a single item would save nothing
   });
+});
+
+describe('the Edit mode', () => {
+  const chart = { query: 'Sales', type: 'line', x: 'month', y: ['sales'], title: 'Sales', caption: '', colors: null };
+  const view = {
+    title: 'Branches',
+    cards: [
+      { id: 'n', size: 'number', chart: null, metric: { name: 'q1_total', value: 5, description: null }, brief: '' },
+      { id: 'c', size: 'wide', chart, metric: null, brief: '' },
+    ],
+  };
+
+  it('sends nothing when nothing is different', () => {
+    const draft = newDraft(view);
+    expect(draftChanges(view, draft)).toBeNull();
+    const there = changeCard(draft, 'c', { chart: { ...chart, type: 'bar' } });
+    expect(draftChanges(view, changeCard(there, 'c', { chart: { ...chart } }))).toBeNull(); // changed and changed back
+  });
+
+  it('shows a change at once and sends only that', () => {
+    let draft = changeCard(newDraft(view), 'c', { chart: { ...chart, type: 'bar' } });
+    draft = changeCard(draft, 'c', { brief: 'Weekends' });
+    draft = changeCard(draft, 'n', { title: 'All sales' });
+    const [number, sales] = view.cards.map((card) => draftCard(card, draft));
+    expect([number.metric.description, number.metric.value]).toEqual(['All sales', 5]);
+    expect([sales.chart.type, sales.brief]).toEqual(['bar', 'Weekends']);
+    expect(draftChanges(view, { ...draft, title: ' Shops ' })).toEqual({
+      title: 'Shops',
+      cards: [{ id: 'n', title: 'All sales' }, { id: 'c', chart: { ...chart, type: 'bar' }, brief: 'Weekends' }],
+    });
+  });
+
+  it('sends a removed card without its other changes', () => {
+    const draft = { ...changeCard(newDraft(view), 'c', { brief: 'x' }), removed: ['c'] };
+    expect(draftChanges(view, draft)).toEqual({ remove: ['c'] });
+  });
+
+  it('asks for the titles that are missing, but not of a removed card', () => {
+    const draft = changeCard(newDraft(view), 'c', { chart: { ...chart, title: ' ' } });
+    expect(draftProblem(view, newDraft(view))).toBeNull();
+    expect(draftProblem(view, draft)).toMatch(/title/);
+    expect(draftProblem(view, { ...draft, removed: ['c'] })).toBeNull();
+    expect(draftProblem(view, { ...newDraft(view), title: '' })).toMatch(/name/);
+  });
+});
+
+describe('"Add chart"', () => {
+  const run = (id, title, dataset, charts, numbers = []) => ({
+    run_id: id, analysis_title: title, question: null, dataset_name: dataset,
+    charts: charts.map((name) => ({ chart: { title: name, caption: '' }, added: false })),
+    numbers: numbers.map((name) => ({ metric: { name, description: null }, added: true })),
+  });
+  const runs = [
+    run('r1', 'Filialların satışı', 'Restaurant demo', ['Sabail sells the most', 'Sales by day'], ['q1_net_sales_total']),
+    run('r2', 'Delivery delays', 'Olist e-commerce', ['Late deliveries by month']),
+  ];
+  const titles = (search) => findResults(runs, search).map(({ run: r, items }) => [r.run_id, items.map((i) => i.title)]);
+
+  it('lists the charts, then the numbers, of every analysis', () => {
+    expect(titles('')).toEqual([
+      ['r1', ['Sabail sells the most', 'Sales by day', 'Net sales total']], ['r2', ['Late deliveries by month']],
+    ]);
+    expect(findResults(runs, '')[0].items[2]).toMatchObject({ card: { run_id: 'r1', metric: 'q1_net_sales_total' }, added: true });
+  });
+
+  it('finds every word in the result, its analysis or its data source, with or without accents', () => {
+    expect(titles('SABAIL')).toEqual([['r1', ['Sabail sells the most']]]);
+    expect(titles('olist late')).toEqual([['r2', ['Late deliveries by month']]]);
+    expect(titles('filiallarin satisi')[0][1]).toHaveLength(3);
+    expect(titles('olist sabail')).toEqual([]);
+  });
+});
+
+it('says which dashboards show an analysis before it is deleted', () => {
+  const named = (...names) => names.map((title) => ({ title }));
+  expect(usedOn([])).toBe('');
+  expect(usedOn(named('Sales'))).toMatch(/on the dashboard “Sales”\./);
+  expect(usedOn(named('A', 'B'))).toMatch(/dashboards “A” and “B”\./);
+  expect(usedOn(named('A', 'B', 'C', 'D', 'E'))).toMatch(/“A”, “B”, “C” and 2 more\./);
 });

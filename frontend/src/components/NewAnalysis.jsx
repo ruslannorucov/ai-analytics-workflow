@@ -2,17 +2,17 @@ import { useState } from 'react';
 
 import { UPLOAD_ACCEPT } from '../state/uploads';
 import FilePreview from './FilePreview';
-import { DatabaseIcon, SheetIcon, SparkIcon, UploadIcon } from './icons';
+import { CloseIcon, DatabaseIcon, SheetIcon, SparkIcon, UploadIcon } from './icons';
 import { Notice } from './Notice';
 
 /**
  * The new analysis screen: the brief (a question, or a few sentences of requirements),
  * the dataset it is about (a database, or an Excel/CSV file uploaded here) and sample
  * briefs. Start sends POST /analyses; the plan then comes back for approval before any
- * data is read.
+ * data is read. forDashboard: the dashboard it is started for ("Add chart"), if any.
  */
 export default function NewAnalysis({
-  value, onChange, onSubmit, sending, error, needsCode, onUnlock, datasets, dataset, onPickDataset, loadError,
+  forDashboard, onNoDashboard, value, onChange, onSubmit, sending, error, needsCode, onUnlock, datasets, dataset, onPickDataset, loadError,
   uploading, uploadError, onUpload, onRemoveUpload,
 }) {
   const [code, setCode] = useState('');
@@ -33,6 +33,15 @@ export default function NewAnalysis({
           Describe what you want to know in your own words, in any language: the question, the period, what to compare.
           The agents plan the analysis, you approve the plan, then they query the data and explain the result.
         </p>
+        {forDashboard && (
+          <div className="for-dashboard">
+            <span>For the dashboard <b>{forDashboard.title}</b>. When the analysis finishes, you choose which results go there.</span>
+            <button type="button" className="icon-btn icon-btn-small" title="Not for a dashboard"
+              aria-label="Not for a dashboard" onClick={onNoDashboard}>
+              <CloseIcon size={16} />
+            </button>
+          </div>
+        )}
         {loadError && <Notice tone="bad">{loadError}</Notice>}
 
         <div className="stack">

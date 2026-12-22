@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-import { NEW_DASHBOARD, shortList } from '../state/dashboard';
+import { NEW_DASHBOARD, shortList, usedOn } from '../state/dashboard';
 import { UPLOAD_ACCEPT } from '../state/uploads';
 import { useStoredFlag } from '../state/useStoredFlag';
 import { isFileDataset } from '../state/workflow';
@@ -26,7 +26,7 @@ const SHOWN_ANALYSES = 8;
  * source chooses the dataset of the next analysis; the folded line names it.
  */
 export default function Sidebar({
-  analyses, activeId, health, datasets, dataset, onPickDataset, open, onClose, onSelect, onNew, onDelete,
+  analyses, activeId, health, datasets, dataset, onPickDataset, open, onClose, onSelect, onNew, onDelete, onUsedOn,
   uploading, onUpload, dashboards, activeDashboard, onOpenDashboard, onDeleteDashboard,
 }) {
   const [allDashboards, setAllDashboards] = useState(false);
@@ -81,7 +81,8 @@ export default function Sidebar({
               <div className="side-day">{group.day}</div>
               {group.items.map((item) => (
                 <Row key={item.id} active={item.id === activeId} what="analysis" hint={item.brief}
-                  onOpen={() => onSelect(item.id)} onDelete={WORKING.has(item.status) ? null : () => onDelete(item.id)}>
+                  onOpen={() => onSelect(item.id)} onDelete={WORKING.has(item.status) ? null : () => onDelete(item.id)}
+                  warning={async () => usedOn(await onUsedOn(item.id))}>
                   <span className="hist-q">{item.title}</span>
                   <span className="hist-meta">
                     {item.not_possible ? (
@@ -127,12 +128,22 @@ function ShowAll({ all, shown, total, onToggle }) {
   );
 }
 
-/** One dashboard or analysis: opens on a click; its delete button asks first (onDelete null: not now). */
-function Row({ active, what, hint, onOpen, onDelete, children }) {
+/**
+ * One dashboard or analysis: opens on a click; its delete button asks first (onDelete null: not now).
+ * warning(): a promise of what to know before deleting it ('' for nothing).
+ */
+function Row({ active, what, hint, onOpen, onDelete, warning, children }) {
   const [asking, setAsking] = useState(false);
+  const [note, setNote] = useState(''); // the warning; null while it is looked up
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState(null);
 
+  const ask = async () => {
+    setAsking(true);
+    if (!warning) return;
+    setNote(null);
+    setNote(await warning().catch(() => '')); // deleting works without it
+  };
   const confirm = async () => {
     setDeleting(true);
     setError(null);
@@ -153,7 +164,8 @@ function Row({ active, what, hint, onOpen, onDelete, children }) {
       {asking ? (
         <div className="hist-confirm" role="group" aria-label={`Delete this ${what}?`}>
           <span>Delete this {what}?</span>
-          <button type="button" className="btn btn-small btn-danger" disabled={deleting} onClick={confirm}>
+          {note && <p className="hist-note" role="status">{note}</p>}
+          <button type="button" className="btn btn-small btn-danger" disabled={deleting || note === null} onClick={confirm}>
             Delete
           </button>
           <button type="button" className="btn btn-small" disabled={deleting}
@@ -167,7 +179,7 @@ function Row({ active, what, hint, onOpen, onDelete, children }) {
         </div>
       ) : (
         onDelete && (
-          <button type="button" className="icon-btn hist-del" onClick={() => setAsking(true)}
+          <button type="button" className="icon-btn hist-del" onClick={ask}
             aria-label={`Delete ${what}`} title={`Delete ${what}`}>
             <TrashIcon size={16} />
           </button>

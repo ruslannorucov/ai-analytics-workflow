@@ -8,7 +8,7 @@ import { endedWithoutResult, FINAL_RUN_STATUSES, insightReport, isFinished, isUn
 import ApprovalCard from './ApprovalCard';
 import FinalReport from './FinalReport';
 import { formatDay, localTimes, relativeDay } from './format';
-import { AlertIcon, EditIcon, StopIcon } from './icons';
+import { AlertIcon, EditIcon, PlusIcon, StopIcon } from './icons';
 import { Notice } from './Notice';
 import Report from './Report';
 import { RepeatRunButtons } from './RunButtons';
@@ -18,11 +18,12 @@ import WorkflowCanvas from './WorkflowCanvas';
 /**
  * The middle of the screen for one analysis, from top to bottom: the brief, the
  * workflow canvas, your reviews (plan and SQL) and the result. Everything below the
- * brief is built only from the events of the selected run.
+ * brief is built only from the events of the selected run. target: the dashboard the
+ * analysis was started for; a finished result is offered to it.
  */
 export default function AnalysisView({
   analysis, runId, onPickRun, finalOpen, onCombine, state, workflow, stream, dataset, onFollowUp, messages,
-  onOpenChat, onStop, onRunAgain, onChangeBrief,
+  onOpenChat, onStop, onRunAgain, onChangeBrief, target, onAddToTarget, onOpenDashboard,
 }) {
   const open = openApproval(state);
   const finished = isFinished(state);
@@ -150,7 +151,18 @@ export default function AnalysisView({
         )}
 
         {!showFinal && finished && (
-          <div ref={resultRef}>
+          <div ref={resultRef} className="stack">
+            {target && insightReport(state) && (
+              <section className="for-dashboard" aria-label="The dashboard of this analysis">
+                <span>You started this analysis for the dashboard <b>{target.title}</b>.</span>
+                <span className="actions">
+                  <button type="button" className="btn btn-small btn-primary" onClick={onAddToTarget}>
+                    <PlusIcon size={15} /> <span className="cut">Add to {target.title}</span>
+                  </button>
+                  <button type="button" className="btn btn-small" onClick={() => onOpenDashboard(target.id)}>Open dashboard</button>
+                </span>
+              </section>
+            )}
             <Result
               state={state}
               dataset={dataset}

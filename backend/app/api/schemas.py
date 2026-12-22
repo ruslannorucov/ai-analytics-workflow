@@ -6,8 +6,17 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, model_validator
 
-from app.dashboards import DashboardSummary
-from app.history import Analysis, AnalysisMessage, AnalysisSummary, CapabilityGapRecord, Run, RunStep, Upload
+from app.dashboards import MAX_CARDS, CardChange, DashboardSummary
+from app.history import (
+    Analysis,
+    AnalysisMessage,
+    AnalysisSummary,
+    CapabilityGapRecord,
+    DashboardRef,
+    Run,
+    RunStep,
+    Upload,
+)
 from app.history.repository import TITLE_LENGTH
 from app.models.agent_outputs import ChartSpec
 from app.reports import MAX_EDIT_CHARTS
@@ -37,6 +46,8 @@ class AnalysisCreate(BaseModel):
         default=None, description="Dataset to analyse (GET /datasets). Empty = the default dataset.",
         examples=["restaurant"],
     )
+    dashboard_id: UUID | None = Field(
+        default=None, description='The dashboard it is started for ("Add chart"): its results are offered to it.')
 
 
 class AnalysisUpdate(BaseModel):
@@ -61,6 +72,7 @@ class AnalysisCreated(Analysis):
 
 class AnalysisDetail(Analysis):
     runs: list[Run]  # oldest first
+    dashboards: list[DashboardRef] = Field(description="The dashboards that show a result of it.")
 
 
 class AnalysisList(BaseModel):
@@ -130,7 +142,13 @@ class DashboardCreate(BaseModel):
 
 
 class DashboardUpdate(BaseModel):
-    title: str = Field(min_length=1, max_length=TITLE_LENGTH, description="A new name for the dashboard.")
+    """A save of the Edit mode. What is left out stays; the save is stored as a whole or not at all."""
+
+    title: str | None = Field(default=None, min_length=1, max_length=TITLE_LENGTH,
+                              description="A new name for the dashboard.")
+    cards: list[CardChange] = Field(default_factory=list, max_length=MAX_CARDS, description="The changed cards.")
+    remove: list[UUID] = Field(default_factory=list, max_length=MAX_CARDS,
+                               description="Cards to take off; their analyses stay.")
 
 
 class DashboardCardAdded(BaseModel):

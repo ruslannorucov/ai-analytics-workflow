@@ -23,7 +23,7 @@ from app.chat.context import load_calculations
 from app.chat.final_report import build_final_content, sections_of
 from app.config import Settings
 from app.datasets import DatasetCatalog, UnknownDatasetError
-from app.history import Analysis, Run, RunNotFoundError, RunStillActiveError
+from app.history import Analysis, DashboardNotFoundError, Run, RunNotFoundError, RunStillActiveError
 from app.reports import EXPORT_FORMATS, ExportFormat, export_final
 
 from .deps import (
@@ -98,7 +98,8 @@ def check_request(text: str, model: str | None, dataset: str | None, settings: S
     response_model=AnalysisCreated,
     status_code=status.HTTP_201_CREATED,
     dependencies=[Depends(require_access_code)],
-    responses={401: {"description": "This demo needs an access code (DEMO_ACCESS_CODE is set)."}},
+    responses={401: {"description": "This demo needs an access code (DEMO_ACCESS_CODE is set)."},
+               404: {"description": "No such dashboard (dashboard_id)."}},
 )
 def create_analysis(
     body: AnalysisCreate, response: Response, settings: SettingsDep, datasets: DatasetsDep, runs: RunRepositoryDep,
@@ -106,7 +107,12 @@ def create_analysis(
 ) -> AnalysisCreated:
     """Record the analysis and start its first run. Follow the run at /runs/{run.id}/events."""
     brief, model, dataset = check_request(body.brief, body.model, body.dataset, settings, datasets)
-    analysis, run = runs.create_analysis(brief=brief, model=model, dataset=dataset)
+    if body.dashboard_id is not None:
+        try:
+            runs.get_dashboard(body.dashboard_id)
+        except DashboardNotFoundError:
+            raise HTTPException(status_code=404, detail="The dashboard of this analysis was deleted.") from None
+    analysis, run = runs.create_analysis(brief=brief, model=model, dataset=dataset, for_dashboard_id=body.dashboard_id)
     executor.start(run.id)
     response.headers["Location"] = f"/analyses/{analysis.id}"
     return AnalysisCreated(**analysis.model_dump(), run=run)
@@ -124,11 +130,12 @@ def list_analyses(
 
 @router.get("/{analysis_id}", response_model=AnalysisDetail)
 def get_analysis(analysis_id: UUID, runs: RunRepositoryDep) -> AnalysisDetail:
-    """The analysis with all its runs, oldest first."""
+    """The analysis with all its runs, oldest first, and the dashboards that show a result of it."""
     analysis = runs.get_analysis(analysis_id)
     if analysis is None:
         raise HTTPException(status_code=404, detail=f"Analysis {analysis_id} not found.")
-    return AnalysisDetail(**analysis.model_dump(), runs=runs.list_analysis_runs(analysis_id))
+    return AnalysisDetail(**analysis.model_dump(), runs=runs.list_analysis_runs(analysis_id),
+                          dashboards=runs.dashboards_with(analysis_id))
 
 
 @router.patch(

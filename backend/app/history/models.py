@@ -31,6 +31,7 @@ class Analysis(_Record):
     # dashboard of December 2026, which is gone; its analyses stay.
     dashboard: str | None = None
     dashboard_day: dt.date | None = None
+    for_dashboard_id: UUID | None = None  # started with "Add chart" of this dashboard (app.dashboards)
 
 
 class AnalysisSummary(Analysis):
@@ -109,6 +110,7 @@ class DashboardCard(_Record):
     dataset: str  # the data source of this card
     kind: str  # chart | number
     content: dict[str, Any]  # CardContent (app/dashboards/models.py)
+    edit: dict[str, Any] | None  # CardEdit: what a person changed on the card
     data_at: dt.datetime
     position: int
     created_at: dt.datetime
@@ -122,6 +124,13 @@ class ReportEdit(_Record):
     charts: list[dict[str, Any]]  # ChartSpec dicts, checked by code before they were stored
     source: str  # panel | chat
     created_at: dt.datetime
+
+
+class DashboardRef(_Record):
+    """A dashboard by its name."""
+
+    id: UUID
+    title: str
 
 
 class Run(_Record):
@@ -183,3 +192,12 @@ class RunEvent(_Record):
     node_id: str | None
     payload: dict[str, Any]
     created_at: dt.datetime
+
+
+class FinishedRun(_Record):
+    """A run with a result, and what its report is built from (see RunRepository.list_finished_runs)."""
+
+    run: Run
+    analysis_title: str
+    steps: list[RunStep]  # the SQL agent's and the Insight Agent's
+    edit: ReportEdit | None

@@ -3,10 +3,11 @@
 GET    /dashboards                       the list
 POST   /dashboards                       a new one: empty, or with its first card
 GET    /dashboards/{id}                  its cards, placed by code
-PATCH  /dashboards/{id}                  another name
+PATCH  /dashboards/{id}                  another name, changed cards, removed cards (the Edit mode)
 DELETE /dashboards/{id}                  remove it (the analyses stay)
 POST   /dashboards/{id}/cards            add a chart or a key number of a finished run
 DELETE /dashboards/{id}/cards/{card_id}  take a card off
+GET    /dashboards/{id}/results          the charts and key numbers "Add chart" offers
 
 Every card is a stored result: opening a dashboard runs no query and calls no AI. Reading
 stays open to demo visitors; every change needs the access code.
@@ -18,7 +19,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 
-from app.dashboards import CardNotPossibleError, DashboardView
+from app.dashboards import AvailableResults, CardNotPossibleError, DashboardView
 from app.history import DashboardCardExistsError, DashboardFullError, DashboardNotFoundError
 from app.reports import ReportEditError, ReportNotAvailableError
 
@@ -68,12 +69,16 @@ def get_dashboard(dashboard_id: UUID, dashboards: DashboardsDep) -> DashboardVie
         return dashboards.view(dashboard_id)
 
 
-@router.patch("/{dashboard_id}", response_model=DashboardView, **CHANGE)
-def rename_dashboard(dashboard_id: UUID, body: DashboardUpdate, dashboards: DashboardsDep) -> DashboardView:
-    """Give the dashboard another name."""
-    title = _title(body.title)
+@router.patch("/{dashboard_id}", response_model=DashboardView, dependencies=CHANGE["dependencies"], responses={
+    **CHANGE["responses"], 422: {"description": "The name is empty, or a card cannot be shown like this."}})
+def edit_dashboard(dashboard_id: UUID, body: DashboardUpdate, dashboards: DashboardsDep) -> DashboardView:
+    """Save changes: another name, how cards look, cards to remove. All of them are stored, or none.
+
+    A changed chart is drawn from the rows its card already has. The analysis does not change.
+    """
+    title = None if body.title is None else _title(body.title)
     with _http_errors():
-        return dashboards.rename(dashboard_id, title)
+        return dashboards.edit(dashboard_id, title=title, cards=body.cards, remove=body.remove)
 
 
 @router.delete("/{dashboard_id}", status_code=status.HTTP_204_NO_CONTENT, **CHANGE)
@@ -101,6 +106,16 @@ def remove_card(dashboard_id: UUID, card_id: UUID, dashboards: DashboardsDep) ->
     with _http_errors():
         dashboards.remove_card(dashboard_id, card_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/{dashboard_id}/results", response_model=AvailableResults, responses=NOT_FOUND)
+def list_results(dashboard_id: UUID, dashboards: DashboardsDep, analysis_id: UUID | None = None) -> AvailableResults:
+    """What can be added: the charts and key numbers of finished analyses, of every data source.
+
+    Without their rows. analysis_id: only the results of this analysis.
+    """
+    with _http_errors():
+        return dashboards.results(dashboard_id, analysis_id)
 
 
 def _title(text: str) -> str:

@@ -8,7 +8,7 @@ from .content import (
     ReportNotAvailableError,
     build_report_content,
 )
-from .edits import MAX_EDIT_CHARTS, ReportEditError, check_edit
+from .edits import MAX_EDIT_CHARTS, ReportEditError, check_chart, check_edit
 from .exports import EXPORT_FORMATS, ExportFormat, export_final, export_report
 from .pdf import render_report_pdf, report_filename
 
@@ -22,6 +22,7 @@ __all__ = [
     "ReportEditError",
     "ReportNotAvailableError",
     "build_report_content",
+    "check_chart",
     "check_edit",
     "export_final",
     "export_report",

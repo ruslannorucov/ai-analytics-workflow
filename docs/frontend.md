@@ -135,6 +135,15 @@ The dashboard page shows the key numbers, then the charts, in the places the ser
 data" and "Open analysis", which opens the calculation it came from. The charts are the
 `ChartView` of the reports. See [dashboards.md](dashboards.md).
 
+- **Add chart** (`AddChart.jsx`) lists the results of finished analyses with a search, and leads
+  to a new analysis. The window stays open to add several; each has "Undo". A new analysis
+  started here says for which dashboard it is, and its report offers "Add to <dashboard>".
+- **Edit** puts a pencil and a bin on every card, and the name with "Save" and "Cancel" on
+  top, in reach while scrolling. Changes show at once but are only a draft
+  (`state/dashboard.js`): leaving the page without "Save" drops them. The form of a chart is the
+  `ChartEditor` of the reports.
+- **Deleting an analysis** first says which dashboards show its results.
+
 ## Sidebar
 
 - **Dashboards** and **Analyses** are two sections, each with its own "New". A long list ends
@@ -193,7 +202,8 @@ frontend/
       runState.js       events -> screen state (+ selectors), tested
       runState.test.js  tests with the events of a real recorded run
       location.js       #analysis=<id> or #dashboard=<id> in the URL (older #run=<id> links still open), tested
-      dashboard.js      a dashboard without React: what is added, groups of cards, long lists, tested
+      dashboard.js      a dashboard without React: what is added, groups of cards, long lists,
+                        the draft of the Edit mode, the search of "Add chart", tested
       chat.js           chat rules without React: busy, invitation, message order, tested
       useChat.js        any recorded chat: messages, send, try again, access code
       useAnalysisChat.js the chat of the open analysis
@@ -211,8 +221,11 @@ frontend/
       FilePreview.jsx   an uploaded file: sheets, period, masked columns, remove
       AnalysisView.jsx  one analysis: brief, canvas, reviews, result
       NewDashboard.jsx  asks for the name of a new dashboard
-      DashboardPage.jsx an open dashboard: its cards
+      DashboardPage.jsx an open dashboard: its cards, and the Edit mode
       AddToDashboard.jsx the buttons on a report and the dialog with the dashboards
+      AddChart.jsx      the dialog with the results of all analyses, or of one
+      ChartEditor.jsx   the edit form of one chart (report and dashboard)
+      Dialog.jsx        a modal window
       DataTable.jsx     the rows behind a chart
       WorkflowCanvas.jsx React Flow graph, the line on what happens now, step details
       RunButtons.jsx    status with stop, Run again, Continue from a step

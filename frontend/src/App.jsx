@@ -23,6 +23,7 @@ import {
   uploadFile,
 } from './api/client';
 import { useRunStream } from './api/useRunStream';
+import AddChartDialog from './components/AddChart';
 import { AddToDashboardContext, AddToDashboardDialog } from './components/AddToDashboard';
 import AnalysisView from './components/AnalysisView';
 import ChatLauncher from './components/ChatLauncher';
@@ -69,6 +70,8 @@ export default function App() {
   const [dashboards, setDashboards] = useState([]); // GET /dashboards
   const [dashboard, setDashboard] = useState(() => parseHash(window.location.hash).dashboard); // its id, NEW_DASHBOARD or null
   const [adding, setAdding] = useState(null); // { card, label }: the result "Add to dashboard" asks about
+  const [forDashboard, setForDashboard] = useState(null); // { id, title }: the dashboard the next analysis is for
+  const [choosing, setChoosing] = useState(false); // which results of the open analysis go to its dashboard
   const [analysis, setAnalysis] = useState(null); // GET /analyses/{id}: the analysis with its runs
   const [pickedRunId, setPickedRunId] = useState(null); // null = the latest run of the analysis
   const [draft, setDraft] = useState('');
@@ -289,10 +292,13 @@ export default function App() {
     setSideOpen(false);
     setSendError(null);
     setLoadError(null);
+    setChoosing(false);
+    if (id) setForDashboard(null);
   }, []);
 
   const openDashboard = useCallback((id) => {
     openAnalysis(null);
+    setForDashboard(null);
     setDashboard(id);
   }, [openAnalysis]);
   const createdDashboard = useCallback((id) => {
@@ -306,9 +312,11 @@ export default function App() {
   }, [dashboard, openAnalysis, refreshDashboards]);
   const askDashboard = useCallback((card, label) => setAdding({ card, label }), []);
 
+  // target: the dashboard whose "Add chart" asked for it.
   const newAnalysis = useCallback(
-    (brief = '') => {
+    (brief = '', target = null) => {
       openAnalysis(null);
+      setForDashboard(target && { id: target.id, title: target.title });
       setDraft(brief);
       setChatOpen(false);
     },
@@ -321,7 +329,7 @@ export default function App() {
     setSending(true);
     setSendError(null);
     try {
-      const created = await createAnalysis(brief, dataset?.id);
+      const created = await createAnalysis(brief, dataset?.id, forDashboard?.id);
       const { run, ...record } = created;
       setAnalysis({ ...record, runs: [run] });
       setDraft('');
@@ -339,11 +347,12 @@ export default function App() {
         );
       } else {
         setSendError(err.message);
+        if (err.status === 404) setForDashboard(null); // its dashboard was deleted: start again without it
       }
     } finally {
       setSending(false);
     }
-  }, [draft, sending, dataset, openAnalysis, refreshAnalyses]);
+  }, [draft, sending, dataset, forDashboard, openAnalysis, refreshAnalyses]);
 
   // The access code is saved in this browser, then the analysis is started again.
   // -- uploaded files ---------------------------------------------------------------------
@@ -418,6 +427,8 @@ export default function App() {
     [analysisId, newAnalysis, refreshAnalyses],
   );
 
+  const dashboardsOf = useCallback(async (id) => (await getAnalysis(id)).dashboards, []);
+
   // Picking another dataset while an analysis is open starts a new analysis about it.
   const pickDataset = useCallback(
     (id) => {
@@ -428,6 +439,8 @@ export default function App() {
     [analysisId, dashboard, dataset, openAnalysis, selectDataset],
   );
 
+  // Started with "Add chart" of a dashboard: its results are offered to that dashboard.
+  const target = analysis?.id === analysisId ? dashboards.find((d) => d.id === analysis?.for_dashboard_id) : null;
   const loading = analysisId && !runId;
   // The open analysis sees its own data: a database run shows no Excel Agent, a file run starts with it.
   const runWorkflow = useMemo(() => workflowFor(workflow, analysis?.dataset), [workflow, analysis?.dataset]);
@@ -448,6 +461,7 @@ export default function App() {
         onSelect={openAnalysis}
         onNew={() => newAnalysis()}
         onDelete={removeAnalysis}
+        onUsedOn={dashboardsOf}
         uploading={uploading}
         onUpload={upload}
         dashboards={dashboards}
@@ -472,7 +486,7 @@ export default function App() {
           onTheme={setTheme}
           onMenu={() => setSideOpen(true)}
           onAnalysis={openAnalysis}
-          onNewAnalysis={() => newAnalysis()}
+          onNewAnalysis={(target) => newAnalysis('', target)}
           onChanged={refreshDashboards}
         />
       )}
@@ -487,6 +501,8 @@ export default function App() {
           />
           {!analysisId && (
             <NewAnalysis
+              forDashboard={forDashboard}
+              onNoDashboard={() => setForDashboard(null)}
               value={draft}
               onChange={setDraft}
               onSubmit={start}
@@ -523,6 +539,9 @@ export default function App() {
                 workflow={runWorkflow}
                 stream={stream}
                 dataset={analysisDatasetInfo}
+                target={target}
+                onAddToTarget={() => setChoosing(true)}
+                onOpenDashboard={openDashboard}
                 onFollowUp={askAnalyst}
                 messages={chat.messages}
                 onOpenChat={chatOpen ? null : openChat}
@@ -561,6 +580,15 @@ export default function App() {
           onShowRun={showRun}
           onNewAnalysis={newAnalysis}
           onClose={() => setChatOpen(false)}
+        />
+      )}
+      {choosing && target && (
+        <AddChartDialog
+          dashboard={target}
+          analysisId={analysisId}
+          onChanged={refreshDashboards}
+          onOpen={() => openDashboard(target.id)}
+          onClose={() => setChoosing(false)}
         />
       )}
       {adding && (
