@@ -117,11 +117,9 @@ function Figure({ number, chart, query, edited, onEdit }) {
           {chart.caption && <p className="small">{chart.caption}</p>}
         </div>
         <div className="figure-tools">
-          {onEdit && (
-            <button type="button" className="icon-btn" onClick={onEdit} title="Edit this chart" aria-label={`Edit figure ${number}`}>
-              <EditIcon size={16} />
-            </button>
-          )}
+          <button type="button" className="icon-btn" onClick={onEdit} title="Edit this chart" aria-label={`Edit figure ${number}`}>
+            <EditIcon size={16} />
+          </button>
           <button type="button" className="icon-btn" onClick={download} title="Download as PNG" aria-label={`Download figure ${number} as PNG`}>
             <DownloadIcon size={16} />
           </button>
@@ -280,7 +278,7 @@ function ChartEditor({ chart, queries, onChange, onMove, onRemove, canMoveUp, ca
  * the report (checked by the server against the stored rows), Undo and Reset go back.
  * The PDF and every later export show the saved version.
  */
-export default function ReportCharts({ runId, analysis, editable, revision = 0 }) {
+export default function ReportCharts({ runId, analysis, revision = 0 }) {
   const { data: loaded, error, save, undo, reset } = useReportCharts(runId, revision);
   const data = loaded?.runId === runId ? loaded : null; // never another tab's charts
   const [draft, setDraft] = useState(null); // charts being edited, or null
@@ -323,7 +321,7 @@ export default function ReportCharts({ runId, analysis, editable, revision = 0 }
               chart={chart}
               query={query}
               edited={isEdited(chart, data.original)}
-              onEdit={editable ? () => (open === index ? setOpen(null) : start(index)) : null}
+              onEdit={() => (open === index ? setOpen(null) : start(index))}
             />
             {open === index && (
               <ChartEditor
@@ -346,32 +344,30 @@ export default function ReportCharts({ runId, analysis, editable, revision = 0 }
         );
       })}
 
-      {editable && (
-        <div className="edit-bar">
-          {editing ? (
+      <div className="edit-bar">
+        {editing ? (
+          <>
+            <span className="small">Unsaved changes to the charts</span>
+            <button type="button" className="btn btn-small btn-primary" onClick={finish}>Save</button>
+            <button type="button" className="btn btn-small" onClick={() => { setDraft(null); setOpen(null); }}>Cancel</button>
+          </>
+        ) : (
+          data.version > 0 && (
             <>
-              <span className="small">Unsaved changes to the charts</span>
-              <button type="button" className="btn btn-small btn-primary" onClick={finish}>Save</button>
-              <button type="button" className="btn btn-small" onClick={() => { setDraft(null); setOpen(null); }}>Cancel</button>
+              <span className="small muted">Charts edited · version {data.version}</span>
+              <button type="button" className="btn btn-small" onClick={undo}>
+                <UndoIcon size={14} /> Undo
+              </button>
+              <button type="button" className="btn btn-small" onClick={reset}>Reset to original</button>
             </>
-          ) : (
-            data.version > 0 && (
-              <>
-                <span className="small muted">Charts edited · version {data.version}</span>
-                <button type="button" className="btn btn-small" onClick={undo}>
-                  <UndoIcon size={14} /> Undo
-                </button>
-                <button type="button" className="btn btn-small" onClick={reset}>Reset to original</button>
-              </>
-            )
-          )}
-          {charts.length < MAX_CHARTS && queries.length > 0 && (
-            <button type="button" className="btn btn-small" onClick={add}>
-              <PlusIcon size={14} /> Add chart
-            </button>
-          )}
-        </div>
-      )}
+          )
+        )}
+        {charts.length < MAX_CHARTS && queries.length > 0 && (
+          <button type="button" className="btn btn-small" onClick={add}>
+            <PlusIcon size={14} /> Add chart
+          </button>
+        )}
+      </div>
       {error && <p className="small tone-text-wait" role="alert">{error}</p>}
     </section>
   );

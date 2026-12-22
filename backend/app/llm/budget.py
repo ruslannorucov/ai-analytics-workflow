@@ -13,6 +13,8 @@ output tokens, so they count too.
 
 from dataclasses import dataclass
 
+from app.cancellation import CancelToken
+
 from .errors import BudgetExceededError
 
 
@@ -36,12 +38,14 @@ class TokenUsage:
 
 
 class TokenBudget:
-    def __init__(self, *, max_tokens_per_run: int, daily_token_limit: int, used_today: int = 0):
+    def __init__(self, *, max_tokens_per_run: int, daily_token_limit: int, used_today: int = 0,
+                 cancel: CancelToken | None = None):
         if max_tokens_per_run < 1 or daily_token_limit < 1:
             raise ValueError("token limits must be positive")
         self.max_tokens_per_run = max_tokens_per_run
         self.daily_token_limit = daily_token_limit
         self.used_today_before_run = max(0, used_today)
+        self._cancel = cancel  # of the run: a stopped run makes no more calls either
         self._by_node: dict[str, TokenUsage] = {}
 
     @property
@@ -60,7 +64,10 @@ class TokenBudget:
         return max(0, min(left_in_run, left_today))
 
     def check(self) -> None:
-        """Raise BudgetExceededError when no tokens are left for another call."""
+        """Raise BudgetExceededError when no tokens are left for another call,
+        RunCancelledError when the run was stopped."""
+        if self._cancel is not None:
+            self._cancel.check()
         used = self.run_usage.total_tokens
         if used >= self.max_tokens_per_run:
             raise BudgetExceededError(

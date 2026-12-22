@@ -44,6 +44,7 @@ class RunRecorder:
         self._fallback_usage: dict[str, TokenUsage] = {}  # fallback model -> tokens it used in this process
         self._open_steps: dict[str, int] = {}  # node id -> step id of the step still running or paused
         self._touched: set[str] = set()  # nodes that started or were skipped in this run
+        self._ended = False  # an LLM call can still return after a stop: it is not logged then
 
     @classmethod
     def resumed(
@@ -75,33 +76,41 @@ class RunRecorder:
         usage_for: Callable[[str], TokenUsage] | None = None,
     ) -> None:
         """End the run. usage_for: the tokens a node used, for a step that is still open."""
+        self._ended = True
         cancelled = status is RunStatus.CANCELLED
-        for node_id, step_id in list(self._open_steps.items()):  # stopped, or a crash outside an agent
-            step_status = StepStatus.CANCELLED if cancelled else StepStatus.FAILED
-            usage = usage_for(node_id) if usage_for else TokenUsage()
-            error_text = error or "The run ended."
-            self.repository.finish_step(step_id, step_status, error=error_text,
-                                        prompt_tokens=usage.input_tokens, completion_tokens=usage.output_tokens)
-            del self._open_steps[node_id]
-            self._event(EventType.NODE_FAILED, node_id, {
-                "status": step_status.value, "summary": "Stopped." if cancelled else f"{node_id} failed.",
-                "error": None if cancelled else error_text, "tokens": usage.total_tokens, "output": None,
-            })
-        # Once the workflow has begun, every node ends in a final state and none stays "waiting".
-        # A run that failed before its first node has no steps at all.
-        for node in self.definition.nodes if self._touched else ():
-            if node.id.value not in self._touched:
-                self.node_skipped(node.id.value, "The run was stopped before this step." if cancelled
-                                  else "The run ended before this step.")
-        run = self.repository.finish_run(
-            self.run_id, status, final_result=final_result, error=error, price=self.price,
-            extra_cost=self._fallback_cost_difference(),
-        )
-        cost = run.cost_estimate_usd
-        self._event(EventType.RUN_COMPLETED, None, {
-            "status": status.value, "error": error, "duration_ms": run.duration_ms, "total_tokens": run.total_tokens,
-            "cost_estimate_usd": float(cost) if cost is not None else None,
-        })
+        events: list[tuple[str, str | None, dict[str, Any]]] = []
+        # One transaction: whoever sees the final status also finds the events that explain it.
+        with self.repository.together():
+            for node_id, step_id in self._open_steps.items():  # stopped, or a crash outside an agent
+                step_status = StepStatus.CANCELLED if cancelled else StepStatus.FAILED
+                usage = usage_for(node_id) if usage_for else TokenUsage()
+                error_text = error or "The run ended."
+                self.repository.finish_step(step_id, step_status, error=error_text,
+                                            prompt_tokens=usage.input_tokens, completion_tokens=usage.output_tokens)
+                events.append((EventType.NODE_FAILED.value, node_id, {
+                    "status": step_status.value, "summary": "Stopped." if cancelled else f"{node_id} failed.",
+                    "error": None if cancelled else error_text, "tokens": usage.total_tokens, "output": None,
+                }))
+            # Once the workflow has begun, every node ends in a final state and none stays "waiting".
+            # A run that failed before its first node has no steps at all.
+            untouched = [n for n in self.definition.nodes if n.id.value not in self._touched] if self._touched else []
+            if untouched:
+                self.repository.skip_steps(self.run_id, [node.id.value for node in untouched])
+                reason = "The run was stopped before this step." if cancelled else "The run ended before this step."
+                events += [(EventType.NODE_SKIPPED.value, node.id.value, {
+                    "label": node.label, "status": StepStatus.SKIPPED.value, "summary": reason,
+                }) for node in untouched]
+            run = self.repository.finish_run(
+                self.run_id, status, final_result=final_result, error=error, price=self.price,
+                extra_cost=self._fallback_cost_difference(),
+            )
+            cost = run.cost_estimate_usd
+            events.append((EventType.RUN_COMPLETED.value, None, {
+                "status": status.value, "error": error, "duration_ms": run.duration_ms,
+                "total_tokens": run.total_tokens, "cost_estimate_usd": float(cost) if cost is not None else None,
+            }))
+            self.repository.append_events(self.run_id, events)
+        self._open_steps.clear()
         logger.info("Run %s finished: %s (%s tokens, cost estimate %s USD)",
                     self.run_id, status.value, run.total_tokens, cost if cost is not None else "unknown")
 
@@ -194,6 +203,8 @@ class RunRecorder:
     def llm_call(self, call: LlmCall | LlmFallback) -> None:
         """Observer of LlmClient: every model call becomes a log event with its token usage,
         and a switch to a fallback model a warning."""
+        if self._ended:
+            return
         if isinstance(call, LlmFallback):
             self.log(call.node, f"{call.from_model} is {call.reason}; switched to {call.to_model} for the rest "
                      "of this run", level="warning", from_model=call.from_model, to_model=call.to_model)
@@ -208,6 +219,15 @@ class RunRecorder:
             model=call.model, input_tokens=call.usage.input_tokens, output_tokens=call.usage.output_tokens,
             duration_ms=call.duration_ms,
         )
+
+    def late_usage(self, usage: TokenUsage) -> None:
+        """An LLM call returned after the run was stopped: its tokens still count. Never raises."""
+        try:
+            self.repository.add_late_usage(self.run_id, usage.input_tokens, usage.output_tokens,
+                                           self.price.cost(usage) if self.price else None)
+            logger.info("Run %s: %d tokens of an LLM call that ended after the stop", self.run_id, usage.total_tokens)
+        except Exception:  # nobody waits for this call any more
+            logger.warning("Run %s: could not count the tokens of a late LLM call", self.run_id, exc_info=True)
 
     def _fallback_cost_difference(self) -> Decimal:
         """What the fallback calls cost more (or less) than the run's model would have.

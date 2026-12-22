@@ -20,12 +20,14 @@ class FakeLlm:
 
     def structured(self, node, schema, *, system, user):
         self.calls.append({"node": str(node), "schema": schema.__name__, "system": system, "user": user})
-        self._usage[node] = self._usage.get(node, TokenUsage()) + TOKENS_PER_CALL
         queue = self.answers[schema.__name__]
         if not queue:
             raise AssertionError(f"no fake answer left for {schema.__name__}")
         answer = queue.pop(0)
-        answer = answer(user) if isinstance(answer, Callable) else answer
+        try:
+            answer = answer(user) if isinstance(answer, Callable) else answer
+        finally:  # like a provider: the tokens are known when the call returns
+            self._usage[node] = self._usage.get(node, TokenUsage()) + TOKENS_PER_CALL
         if isinstance(answer, Exception):
             raise answer
         return schema.model_validate(answer.model_dump() if hasattr(answer, "model_dump") else answer)

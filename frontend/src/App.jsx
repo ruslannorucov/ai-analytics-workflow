@@ -31,7 +31,6 @@ import { analysisHash, parseHash } from './state/location';
 import { buildRunState, FINAL_RUN_STATUSES, insightReport } from './state/runState';
 import { useAnalysisChat } from './state/useAnalysisChat';
 import { useDataset } from './state/useDataset';
-import { useReplay } from './state/useReplay';
 import { useTheme } from './state/useTheme';
 import { checkFile, uploadAsDataset } from './state/uploads';
 import { isFileDataset, workflowFor } from './state/workflow';
@@ -117,20 +116,18 @@ export default function App() {
   const finalOpen = pickedRunId === FINAL_TAB && runs.length > 0; // the final report instead of a run
 
   const stream = useRunStream(runId);
-  const replay = useReplay(stream.events, runId);
-  const events = replay.replaying ? stream.events.slice(0, replay.visibleCount) : stream.events;
-  const state = useMemo(() => buildRunState(stream.run, events), [stream.run, events]);
+  const state = useMemo(() => buildRunState(stream.run, stream.events), [stream.run, stream.events]);
 
   // -- chat -----------------------------------------------------------------------------------
   const chat = useAnalysisChat(analysisId);
   const busy = isAnalysisBusy(runs);
   const report = insightReport(state);
 
-  // A run that finishes while you watch (not one opened after it ended, not a replay):
+  // A run that finishes while you watch (not one opened after it ended):
   // the robot shakes, and the first time in an analysis it invites you to ask.
   const greeted = useRef(new Set());
   const liveFinish =
-    Boolean(report) && stream.run?.id === runId && !FINAL_RUN_STATUSES.has(stream.run.status) && !replay.replaying;
+    Boolean(report) && stream.run?.id === runId && !FINAL_RUN_STATUSES.has(stream.run.status);
   useEffect(() => {
     if (!liveFinish || greeted.current.has(runId)) return;
     greeted.current.add(runId);
@@ -236,10 +233,10 @@ export default function App() {
 
   // Keep the list and the open analysis in step with the run's status.
   useEffect(() => {
-    if (!analysisId || replay.replaying) return;
+    if (!analysisId) return;
     refreshAnalyses();
     refreshAnalysis(analysisId);
-  }, [analysisId, state.status, replay.replaying, refreshAnalyses, refreshAnalysis]);
+  }, [analysisId, state.status, refreshAnalyses, refreshAnalysis]);
 
   // The URL remembers the open analysis, so a refresh or a shared link reopens it.
   useEffect(() => {
@@ -285,7 +282,7 @@ export default function App() {
         setSendError(
           hadCode
             ? 'That access code is not right.'
-            : 'Starting an analysis on this demo needs an access code. You can still open and replay the analyses in the list.',
+            : 'Starting an analysis on this demo needs an access code. You can still open the analyses in the list.',
         );
       } else {
         setSendError(err.message);
@@ -442,14 +439,11 @@ export default function App() {
             runId={runId}
             onPickRun={setPickedRunId}
             finalOpen={finalOpen}
-            onCombine={busy || replay.replaying ? null : combineResults}
+            onCombine={busy ? null : combineResults}
             state={state}
             workflow={runWorkflow}
             stream={stream}
-            replaying={replay.replaying}
             dataset={analysisDatasetInfo}
-            onReplay={replay.start}
-            onStopReplay={replay.stop}
             onFollowUp={askAnalyst}
             messages={chat.messages}
             onOpenChat={chatOpen ? null : openChat}
@@ -474,7 +468,7 @@ export default function App() {
           shownRunId={finalOpen ? null : runId}
           busy={busy}
           invitation={invitationText(report)}
-          suggestions={replay.replaying ? [] : (report?.follow_up_questions ?? [])}
+          suggestions={report?.follow_up_questions ?? []}
           onSend={askAnalyst}
           onUnlock={unlockChat}
           onAccept={acceptOffer}

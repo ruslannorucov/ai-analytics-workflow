@@ -15,5 +15,5 @@ class EventType(StrEnum):
     LOG = "log"  # what an agent is doing; includes every LLM call with its tokens
     AWAITING_APPROVAL = "awaiting_approval"  # the run is paused until a human decides
     APPROVAL_RECEIVED = "approval_received"
-    CANCEL_REQUESTED = "cancel_requested"  # a person pressed Stop; the step in progress still has to end
+    CANCEL_REQUESTED = "cancel_requested"  # a person pressed Stop on a working run
     RUN_COMPLETED = "run_completed"  # the run ended, with its final status

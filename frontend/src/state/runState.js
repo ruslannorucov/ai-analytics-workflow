@@ -5,8 +5,8 @@
 // recorded (app.run_events, streamed over SSE). Nothing is guessed from time.
 //
 // applyEvent is a pure function (state, event) -> new state, like a reducer.
-// The same function serves a live run, a reconnect and a replay of a past run:
-// a replay simply feeds the recorded events in again.
+// The same function serves a live run, a reconnect and a past run:
+// a past run simply sends its recorded events again.
 
 export const EVENT_TYPES = [
   'run_started',

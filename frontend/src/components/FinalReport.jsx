@@ -22,7 +22,7 @@ function unmatched(content) {
  * appendix with how each result was made. Export: the newest version as PDF, PowerPoint or Excel.
  */
 export default function FinalReport({
-  final, analysis, dataset, messages, chartRevisions, editable, onOpenRun, onCombine,
+  final, analysis, dataset, messages, chartRevisions, onOpenRun, onCombine,
 }) {
   const { content } = final;
   const runs = analysis?.runs ?? [];
@@ -128,7 +128,6 @@ export default function FinalReport({
             <ReportCharts
               runId={section.run_id}
               analysis={section.analysis}
-              editable={editable}
               revision={chartRevisions(section.run_id)}
             />
           )}

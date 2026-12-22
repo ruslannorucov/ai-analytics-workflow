@@ -4,7 +4,7 @@ import { FINAL_TAB, retryKind, runLabel, takenOffers, unanswerableRuns, unmatche
 import { FINAL_RUN_STATUSES } from '../state/runState';
 import { localTimes } from './format';
 import { CloseIcon, RobotIcon, SendIcon } from './icons';
-import { RunAgainButton, StopButton } from './RunButtons';
+import { RunAgainButton, RunStatusButton } from './RunButtons';
 import StatusPill from './StatusPill';
 
 /**
@@ -251,9 +251,15 @@ function CalculationCard({ message, runs, notPossible, shownRunId, onStop, onSho
   if (!run) return <div className="chat-card muted small">This calculation was removed.</div>;
   return (
     <div className="chat-card">
-      <div className="row-gap">
+      <div className="row-gap wrap">
         <span className="label">Calculation {run.seq}</span>
-        {notPossible ? <StatusPill status="skipped" label="Not possible" /> : <StatusPill status={run.status} />}
+        {!FINAL_RUN_STATUSES.has(run.status) ? (
+          <RunStatusButton status={run.status} onStop={() => onStop(run.id)} />
+        ) : notPossible ? (
+          <StatusPill status="skipped" label="Not possible" />
+        ) : (
+          <StatusPill status={run.status} />
+        )}
       </div>
       <p className="chat-text small">{message.details?.task ?? run.question}</p>
       {run.id === shownRunId ? (
@@ -263,7 +269,6 @@ function CalculationCard({ message, runs, notPossible, shownRunId, onStop, onSho
           Show this calculation
         </button>
       )}
-      {!FINAL_RUN_STATUSES.has(run.status) && <StopButton onStop={() => onStop(run.id)} />}
     </div>
   );
 }

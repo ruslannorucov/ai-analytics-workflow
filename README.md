@@ -7,8 +7,8 @@ SQL, run it on a real database after **you approve it**, compute the numbers wit
 Pandas and explain the result. Every step is shown live as a node-based workflow.
 
 **Live demo:** https://ai-analytics-workflow.onrender.com (free hosting: the first
-visit after a quiet period takes about a minute to wake up). Anyone can open and
-replay past runs; asking new questions needs an access code.
+visit after a quiet period takes about a minute to wake up). Anyone can open
+past analyses; asking new questions needs an access code.
 
 Example question: *"Analyze why customer delivery delays increased during the last three months."*
 
@@ -27,7 +27,7 @@ Example question: *"Analyze why customer delivery delays increased during the la
   from hypotheses.
 - **A live workflow, not an animation.** Every node state, edge and log line in the
   React Flow view comes from a real backend event streamed over Server-Sent Events.
-  Finished runs are stored and can be replayed step by step.
+  Finished runs are stored with every event and can be opened again.
 - **Human in the loop.** The run pauses before any generated SQL touches the
   database; you approve it, or reject it with feedback and the agent rewrites it.
 - **Four security layers for AI-written SQL.** A read-only database role that sees
@@ -110,11 +110,11 @@ docs/       Architecture notes and diagrams
 - Phase 3: FastAPI backend skeleton. Settings, logging, `GET /health`, `GET /workflow`, `POST /runs`, `GET /runs`, `GET /runs/{id}`, structured agent output models and run history storage. See [docs/api.md](docs/api.md).
 - Phase 4: LangGraph agents. Orchestrator, SQL & Data Analysis (with human approval of the SQL) and Insight agents, Pandas metrics, budget guard, run history events. See [docs/agents.md](docs/agents.md).
 - Phase 5: live events. `POST /runs` runs the agents in the background, `GET /runs/{id}/events` streams every event over SSE (live, replay, reconnect), `POST /runs/{id}/approval` answers the SQL approval. See [docs/live-events.md](docs/live-events.md).
-- Phase 6: web interface. A chat for the question and the answer, a React Flow workflow of the agents driven only by real SSE events, SQL approval in the chat, a report panel, run history with replay, light and dark mode. See [docs/frontend.md](docs/frontend.md).
+- Phase 6: web interface. A chat for the question and the answer, a React Flow workflow of the agents driven only by real SSE events, SQL approval in the chat, a report panel, run history, light and dark mode. See [docs/frontend.md](docs/frontend.md).
 - Phase 7: integration and deployment. Database setup and all tests on GitHub Actions, one Docker image that serves the interface and the API, deployed on Render with an optional demo access code. See [docs/deployment.md](docs/deployment.md).
 - Platform improvements: report exports from the Export menu, as PDF, PowerPoint (native, editable charts) or Excel (data, metrics, SQL, native charts), for one result (`GET /runs/{id}/report.{pdf,pptx,xlsx}`) or the final report (`GET /analyses/{id}/final-report.{pdf,pptx,xlsx}`); see [docs/api.md](docs/api.md#report-exports).
 - M0, a stronger base: cost estimate per run, runs waiting for SQL approval survive restarts (PostgreSQL checkpoints), numbers in verified findings checked against the analysis, errors without internal details, JSON logs, an hourly health monitor and a 25-question quality evaluation. See [docs/evaluation.md](docs/evaluation.md) and [docs/deployment.md](docs/deployment.md#logs-and-alerts).
-- Run controls: stop a run (a running SQL query is interrupted in the database), run a failed or stopped one again, try an unanswered chat question again, and Gemini limit messages that say when to come back. See [docs/live-events.md](docs/live-events.md#stopping-a-run).
+- Run controls: stop a run at once from its status button (a running SQL query is interrupted in the database, an LLM call in flight is not waited for), run a failed or stopped one again, try an unanswered chat question again, and Gemini limit messages that say when to come back. See [docs/live-events.md](docs/live-events.md#stopping-a-run).
 - M1, restaurant demo (in progress): a second data set, the synthetic POS data of three restaurants in Baku with stories to find and planted data quality issues. See [docs/restaurant-demo.md](docs/restaurant-demo.md). Datasets with templates: the user picks the data under Data sources, and the agents get its business rules, metric definitions, example queries and data period. See [docs/datasets.md](docs/datasets.md). The plan decides which agents run (the others show as skipped); a Data Quality Agent checks the data behind every answer (code only: gaps, duplicates, negative amounts, outliers, the template's known problems, freshness); what the platform cannot do yet is said in the answer and stored in an "I can't do this" log (`GET /capability-gaps`). See [docs/agents.md](docs/agents.md). Analyses: a brief starts an analysis, its plan is approved before any SQL (`POST /analyses`), and the screen is built around the analysis: brief, workflow canvas, reviews and result in the middle, the analysis chat on the right. See [docs/frontend.md](docs/frontend.md). Analyst Chat Agent: every analysis has one chat, opened with the round robot button at the bottom right (it shakes when a result is ready and invites you to ask); the agent answers from the stored results with a number check, asks back when a question is unclear, changes a report's charts when asked in words, colours included (one colour, shading by value, highlights, positive/negative; checked by code and saved as a new report version, like an edit in the panel), offers a new calculation of the same analysis when new numbers are needed and starts it on "Calculate" or a yes (its SQL is approved as usual), combines all results into a final report written by the Report Agent when asked in any words or with "Combine results" (its own tab: overall answer first, one section per result, a shared appendix), and suggests a separate analysis only for an unrelated subject (`/analyses/{id}/messages`). See [docs/agents.md](docs/agents.md#analyst-chat-agent-m1-pr-5). Excel Agent: upload an Excel or CSV file under Data sources (`POST /uploads`); its personal data is masked, its sheets become tables read with DuckDB, the new analysis screen shows what was found and masked, and an analysis about it starts at the Excel Agent. See [docs/agents.md](docs/agents.md#excel-agent-m1-pr-6). Chat evaluation: 31 messages (chart colours and "combine" in four languages, answers, offers) sent to the real chat agent and checked; see [docs/evaluation.md](docs/evaluation.md#chat-evaluation-m1).
 
 ## Configuration

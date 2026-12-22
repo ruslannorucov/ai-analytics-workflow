@@ -10,6 +10,7 @@ When every model is busy, the error names the one that is free again first
 """
 
 import logging
+import threading
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -23,7 +24,7 @@ from app.cancellation import CancelToken, RunCancelledError
 from app.public_errors import internal_error
 
 from .budget import TokenBudget, TokenUsage
-from .errors import LlmCallError, LlmError, LlmOutputError
+from .errors import LlmCallError, LlmOutputError
 from .limits import ProviderLimit, provider_limit
 
 logger = logging.getLogger(__name__)
@@ -94,7 +95,6 @@ class LlmClient:
         messages: list[BaseMessage] = [SystemMessage(system), HumanMessage(user)]
         error: Exception | None = None
         for attempt in range(1, self.max_attempts + 1):
-            self.budget.check()  # raises BudgetExceededError before spending anything
             started = time.perf_counter()
             answer = self._invoke(node, schema, messages)
             raw: AIMessage = answer["raw"]
@@ -128,6 +128,7 @@ class LlmClient:
     def _invoke(self, node: str, schema: type[T], messages: list[BaseMessage]) -> dict:
         """One provider call, moving on to the next model while the current one is busy."""
         while True:
+            self.budget.check()  # raises before spending anything: no tokens left, or the run was stopped
             name, chat_model = self._models[self._active]
             runnable = chat_model.with_structured_output(schema, method="json_schema", include_raw=True)
             try:
@@ -160,29 +161,56 @@ class LlmClient:
 
 
 class CancellableLlm:
-    """The LLM of a run that a person can stop: no new call once the stop was asked for.
+    """The LLM of a run that a person can stop: a stop does not wait for the call in flight.
 
-    A call that is already on its way cannot be taken back. It finishes, its tokens
-    are counted (the provider bills them), and its answer is dropped.
+    A call that is on its way cannot be taken back. The run walks away from it at once;
+    the call ends by itself in the background, its answer is dropped, and its tokens are
+    reported to late_usage, because the provider bills them and the daily limit counts them.
     """
 
-    def __init__(self, llm: StructuredLlm, cancel: CancelToken):
+    def __init__(self, llm: StructuredLlm, cancel: CancelToken, late_usage: Callable[[TokenUsage], None]):
         self._llm = llm
         self._cancel = cancel
+        self._late_usage = late_usage
+        self._lock = threading.Lock()  # guards the two below
+        self._in_flight: str | None = None  # the node whose call has not returned (a run makes one at a time)
+        self._abandoned: dict[str, TokenUsage] = {}  # node -> its usage when the run walked away
 
     def structured(self, node: str, schema: type[T], *, system: str, user: str) -> T:
         self._cancel.check()
+        with self._lock:
+            self._in_flight = node
+
+        def call() -> T:
+            try:
+                return self._llm.structured(node, schema, system=system, user=user)
+            finally:
+                self._returned(node)
+
         try:
-            answer = self._llm.structured(node, schema, system=system, user=user)
-        except LlmError as exc:
-            if self._cancel.requested:  # stopped while waiting: the error does not matter any more
-                raise RunCancelledError("The run was stopped.") from exc
+            return self._cancel.wait_for(call)
+        except RunCancelledError:
+            with self._lock:
+                if self._in_flight == node:
+                    self._abandoned[node] = self._llm.usage_for(node)
             raise
-        self._cancel.check()
-        return answer
 
     def usage_for(self, node: str) -> TokenUsage:
-        return self._llm.usage_for(node)
+        """Without the tokens of an abandoned call: late_usage gets those."""
+        with self._lock:
+            counted = self._abandoned.get(node)
+        return self._llm.usage_for(node) if counted is None else counted
+
+    def _returned(self, node: str) -> None:
+        with self._lock:
+            self._in_flight = None
+            counted = self._abandoned.get(node)
+        if counted is None:
+            return
+        total = self._llm.usage_for(node)
+        late = TokenUsage(total.input_tokens - counted.input_tokens, total.output_tokens - counted.output_tokens)
+        if late.total_tokens:
+            self._late_usage(late)
 
 
 def _ms(started: float) -> int:

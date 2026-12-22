@@ -13,7 +13,7 @@ const AGENT_NAMES = { sql_analysis: 'SQL Agent', insight: 'Insight Agent' };
  * the approval_received event comes back over SSE. So what you see is always
  * what the backend recorded, even if the POST and the stream race.
  */
-export default function ApprovalCard({ runId, approval, replaying }) {
+export default function ApprovalCard({ runId, approval }) {
   const [feedback, setFeedback] = useState('');
   const [sending, setSending] = useState(null); // 'approve' | 'reject' while the POST runs
   const [error, setError] = useState(null);
@@ -31,7 +31,7 @@ export default function ApprovalCard({ runId, approval, replaying }) {
     }
   };
 
-  const disabled = Boolean(sending) || replaying;
+  const disabled = Boolean(sending);
   const hasFeedback = feedback.trim().length > 0;
 
   return (
@@ -93,7 +93,6 @@ export default function ApprovalCard({ runId, approval, replaying }) {
                 : 'Reject and stop'}
           </button>
         </div>
-        {replaying && <p className="muted small">Replay: this decision was already made in the recorded run.</p>}
         {error && (
           <p className="error-text" role="alert">
             {error}

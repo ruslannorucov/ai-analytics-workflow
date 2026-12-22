@@ -116,8 +116,8 @@ def cancel_run(run_id: UUID, runs: RunRepositoryDep, executor: RunExecutorDep) -
     """Stop a run. Asking twice is fine.
 
     A queued run, or one that waits for approval, is cancelled in the answer. A working
-    run is still "running" in it: its SQL query is interrupted, an LLM call in flight
-    finishes first (its tokens count), then run_completed says "cancelled".
+    run is still "running" in it and ends a moment later (run_completed says "cancelled"):
+    its SQL query is interrupted, an LLM call in flight is abandoned (its tokens count).
     """
     run = runs.get_run(run_id)
     if run is None:

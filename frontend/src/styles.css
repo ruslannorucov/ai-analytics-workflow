@@ -179,6 +179,42 @@ code {
 .pill.is-live i {
   animation: blink 1s infinite;
 }
+/* a run that works: status and stop in one button */
+.run-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 0 11px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.run-status:not(:disabled):hover {
+  color: var(--bad);
+  background: var(--bads);
+}
+.run-status:disabled {
+  cursor: default;
+}
+.run-status-ring {
+  width: 14px;
+  height: 14px;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.9s linear infinite;
+}
+.run-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
 .tone-muted {
   color: var(--mu);
   background: var(--sf2);
@@ -719,20 +755,6 @@ code {
 .avatar.is-bad {
   background: var(--bads);
   color: var(--bad);
-}
-.replay-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  border-radius: 12px;
-  background: var(--runs);
-  color: var(--run);
-  font-size: 14px;
-  font-weight: 500;
-}
-.replay-bar span {
-  flex: 1;
 }
 .notice {
   padding: 10px 14px;

@@ -87,7 +87,7 @@ class Settings(BaseSettings):
     max_concurrent_runs: int = Field(default=2, ge=1, le=20)  # worker threads; more runs wait as "pending"
     sse_poll_interval_seconds: float = Field(default=0.5, gt=0, le=10)  # how often a live stream reads new events
     # Public demo: when set, asking a question and answering the SQL approval need this
-    # code (header X-Access-Code). Reading and replaying runs stays open to everyone.
+    # code (header X-Access-Code). Reading past runs stays open to everyone.
     demo_access_code: SecretStr | None = None
 
     @field_validator("datasets", "llm_allowed_models", "llm_fallback_models", mode="before")
