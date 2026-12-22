@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  chartEditMark,
+  takenOffers,
   calculationSource,
   DEFAULT_INVITATION,
   invitationSeen,
@@ -88,5 +90,24 @@ describe('calculations the data cannot answer', () => {
     ];
     expect([...unanswerableRuns(messages)]).toEqual(['r2']);
     expect(unanswerableRuns([]).size).toBe(0);
+  });
+});
+
+describe('chart edits and offers in the chat', () => {
+  const messages = [
+    { id: 1, seq: 1, role: 'assistant', kind: 'offer', details: { task: 'Late rate by state' } },
+    { id: 2, seq: 2, role: 'assistant', kind: 'calculation', run_id: 'r2', details: { task: 'Late rate by state', offer: 1 } },
+    { id: 3, seq: 3, role: 'assistant', kind: 'offer', details: { task: 'Late rate by city' } },
+    { id: 4, seq: 4, role: 'assistant', kind: 'chart_edit', run_id: 'r1', details: { run_id: 'r1', version: 1 } },
+    { id: 5, seq: 5, role: 'assistant', kind: 'chart_edit', run_id: 'r1', details: { run_id: 'r1', error: 'Chart 1: no column' } },
+  ];
+
+  it('knows which offers were taken', () => {
+    expect([...takenOffers(messages)]).toEqual([1]);
+  });
+
+  it('marks the newest saved chart change of a run, not a refused one', () => {
+    expect(chartEditMark(messages, 'r1')).toBe(4);
+    expect(chartEditMark(messages, 'r2')).toBe(0);
   });
 });

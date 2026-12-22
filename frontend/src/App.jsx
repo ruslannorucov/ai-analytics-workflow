@@ -153,9 +153,14 @@ export default function App() {
 
   // A calculation from the chat is the newest run: show it in the middle, where its SQL waits
   // for approval (on a phone the chat covers the screen, so it steps aside).
-  const { send: sendToChat, unlock: unlockChatCode } = chat;
+  // A chart the chat changed: show that report, where the change is.
+  const { send: sendToChat, accept: acceptInChat, unlock: unlockChatCode } = chat;
   const afterAnswer = useCallback(
     (answer) => {
+      if (answer?.kind === 'chart_edit' && answer.run_id && answer.details?.version != null) {
+        setPickedRunId(answer.run_id);
+        return;
+      }
       if (answer?.kind !== 'calculation') return;
       setPickedRunId(null);
       refreshAnalysis(analysisId);
@@ -168,10 +173,12 @@ export default function App() {
   const askAnalyst = useCallback(
     async (text) => {
       openChat();
-      afterAnswer(await sendToChat(text));
+      afterAnswer(await sendToChat(text, runId));
     },
-    [openChat, sendToChat, afterAnswer],
+    [openChat, sendToChat, afterAnswer, runId],
   );
+
+  const acceptOffer = useCallback(async (offer) => afterAnswer(await acceptInChat(offer)), [acceptInChat, afterAnswer]);
 
   const unlockChat = useCallback(async (code) => afterAnswer(await unlockChatCode(code)), [unlockChatCode, afterAnswer]);
 
@@ -425,6 +432,7 @@ export default function App() {
           suggestions={replay.replaying ? [] : (report?.follow_up_questions ?? [])}
           onSend={askAnalyst}
           onUnlock={unlockChat}
+          onAccept={acceptOffer}
           onShowRun={showRun}
           onNewAnalysis={newAnalysis}
           onClose={() => setChatOpen(false)}

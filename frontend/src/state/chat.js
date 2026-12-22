@@ -39,6 +39,19 @@ export function runLabel(run, messages) {
   return text.length > LABEL_MAX ? `${text.slice(0, LABEL_MAX - 1).trimEnd()}…` : text;
 }
 
+/** Offers of a calculation that were taken (by the button or a yes in the chat), by message id. */
+export const takenOffers = (messages) =>
+  new Set(messages.map((m) => m.details?.offer).filter((id) => id != null));
+
+/**
+ * The newest chart change the chat saved for a run (its message id, 0 for none): the
+ * report reads its charts again when this changes.
+ */
+export function chartEditMark(messages, runId) {
+  const edits = messages.filter((m) => m.kind === 'chart_edit' && m.run_id === runId && m.details?.version != null);
+  return edits.at(-1)?.id ?? 0;
+}
+
 /** Numbers of an answer that our code found nowhere in the analysis. */
 export const unmatchedNumbers = (message) => message.details?.number_check?.unmatched ?? [];
 

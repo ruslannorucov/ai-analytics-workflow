@@ -58,7 +58,7 @@ function evidenceText(names, metrics) {
  * made (approach, calculations, data quality and limitations, the SQL, run details).
  * `editable`: the figures can be edited (not while a run is replayed).
  */
-export default function Report({ state, dataset, editable = false, children }) {
+export default function Report({ state, dataset, editable = false, chartRevision = 0, children }) {
   const report = insightReport(state);
 
   if (!report) {
@@ -134,7 +134,7 @@ export default function Report({ state, dataset, editable = false, children }) {
         ))}
       </section>
 
-      {analysis && <ReportCharts runId={state.runId} analysis={analysis} editable={editable} />}
+      {analysis && <ReportCharts runId={state.runId} analysis={analysis} editable={editable} revision={chartRevision} />}
 
       <section className="stack">
         <h3 className="label tone-text-ok">

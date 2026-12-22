@@ -345,6 +345,7 @@ def test_analysis_chat(client, db_settings, repository, datasets, executor):
     llm = FakeLlm({"ChatDecision": [
         ChatDecision(action="answer", reply="It peaked at 21.4% in March.", cited=["q1_late_pct_max"]),
         ChatDecision(action="calculate", reply="I will calculate it.", task="Late rate in SP by month, 2018."),
+        ChatDecision(action="offer_calculation", reply="Not calculated yet. Shall I?", task="Late rate in RJ, 2018."),
     ]})
     chat = AnalystChat(db_settings, repository, datasets, start_run=executor.start, llm_factory=lambda m, b: llm)
     client.app.dependency_overrides[get_analyst_chat] = lambda: chat
@@ -368,6 +369,17 @@ def test_analysis_chat(client, db_settings, repository, datasets, executor):
         assert [r["trigger"] for r in detail["runs"]] == ["initial", "chat"]
         repository.finish_run(uuid.UUID(calculation["run_id"]), RunStatus.FAILED, error="stopped in test")
 
+        _, offer = client.post(url, json={"text": "And RJ?", "run_id": calculation["run_id"]}).json()["items"]
+        assert offer["kind"] == "offer" and offer["details"]["task"] == "Late rate in RJ, 2018."
+        accept = f"{url}/{offer['id']}/accept"
+        response = client.post(accept)
+        assert response.status_code == 201
+        yes, started = response.json()["items"]
+        assert started["kind"] == "calculation" and started["details"]["offer"] == offer["id"]
+        repository.finish_run(uuid.UUID(started["run_id"]), RunStatus.FAILED, error="stopped in test")
+        assert client.post(accept).status_code == 409  # taken already
+        assert client.post(f"/analyses/{uuid.uuid4()}/messages/1/accept").status_code == 404
+
         assert client.post(url, json={"text": "   "}).status_code == 422
         assert client.post(url, json={"text": "x" * (db_settings.max_question_length + 1)}).status_code == 422
         missing = f"/analyses/{uuid.uuid4()}/messages"
@@ -380,4 +392,5 @@ def test_analysis_chat(client, db_settings, repository, datasets, executor):
 def test_analysis_chat_needs_the_access_code(locked_client):
     url = f"/analyses/{uuid.uuid4()}/messages"
     assert locked_client.post(url, json={"text": "Hello?"}).status_code == 401  # before the analysis is looked up
+    assert locked_client.post(f"{url}/1/accept").status_code == 401
     assert locked_client.get(url).status_code == 404  # reading stays open

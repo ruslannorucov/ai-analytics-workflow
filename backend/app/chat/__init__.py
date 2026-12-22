@@ -11,6 +11,6 @@ approves like any other.
 """
 
 from .agent import ChatDecision
-from .service import AnalysisBusyError, AnalystChat
+from .service import AnalysisBusyError, AnalystChat, OfferNotOpenError
 
-__all__ = ["AnalysisBusyError", "AnalystChat", "ChatDecision"]
+__all__ = ["AnalysisBusyError", "AnalystChat", "ChatDecision", "OfferNotOpenError"]

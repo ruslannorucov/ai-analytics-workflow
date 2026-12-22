@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { isValidAccessCode, listMessages, sendMessage, setAccessCode } from '../api/client';
+import { acceptOffer, isValidAccessCode, listMessages, sendMessage, setAccessCode } from '../api/client';
 import { mergeMessages } from './chat';
 
 /**
@@ -38,14 +38,17 @@ export function useAnalysisChat(analysisId) {
     if (analysisId) load(analysisId);
   }, [analysisId, load]);
 
-  /** Returns the answer message, or null when the question was not accepted. */
+  /**
+   * Returns the answer message, or null when the question was not accepted.
+   * runId: the result tab open on screen. offerId: press "Calculate" on that offer instead.
+   */
   const send = useCallback(
-    async (text) => {
+    async (text, runId = null, offerId = null) => {
       const id = analysisId;
       setPending(text);
       setError(null);
       try {
-        const page = await sendMessage(id, text);
+        const page = offerId != null ? await acceptOffer(id, offerId) : await sendMessage(id, text, runId);
         if (current.current !== id) return null;
         setMessages((now) => mergeMessages(now, page.items));
         setNeedsCode(false);
@@ -53,7 +56,7 @@ export function useAnalysisChat(analysisId) {
       } catch (err) {
         if (current.current !== id) return null;
         if (err.status === 401) {
-          refused.current = text;
+          refused.current = [text, runId, offerId];
           setAccessCode('');
           setNeedsCode(true);
           setError('Asking the analyst on this demo needs an access code.');
@@ -78,12 +81,15 @@ export function useAnalysisChat(analysisId) {
       setAccessCode(code);
       setNeedsCode(false);
       setError(null);
-      const text = refused.current;
+      const args = refused.current;
       refused.current = null;
-      return text ? send(text) : null;
+      return args ? send(...args) : null;
     },
     [send],
   );
 
-  return { messages, pending, error, needsCode, send, unlock, reload };
+  /** The "Calculate" button of an offer (no LLM call); returns the calculation message. */
+  const accept = useCallback((offer) => send('Yes, calculate it.', null, offer.id), [send]);
+
+  return { messages, pending, error, needsCode, send, accept, unlock, reload };
 }

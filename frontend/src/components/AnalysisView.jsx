@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 
-import { calculationSource, runLabel } from '../state/chat';
+import { calculationSource, chartEditMark, runLabel } from '../state/chat';
 import { FINAL_RUN_STATUSES, insightReport, isFinished, isUnanswerable, openApproval } from '../state/runState';
 import ApprovalCard from './ApprovalCard';
 import { relativeDay } from './format';
@@ -107,7 +107,14 @@ export default function AnalysisView({
 
         {finished && (
           <div ref={resultRef}>
-            <Result state={state} dataset={dataset} replaying={replaying} onReplay={onReplay} onFollowUp={onFollowUp} />
+            <Result
+              state={state}
+              dataset={dataset}
+              replaying={replaying}
+              chartRevision={chartEditMark(messages, state.runId)}
+              onReplay={onReplay}
+              onFollowUp={onFollowUp}
+            />
           </div>
         )}
       </div>
@@ -156,7 +163,7 @@ function DecisionBubble({ decision, plan }) {
 }
 
 /** The end of the run: the full report and the SQL behind it, or why there is no answer. */
-function Result({ state, dataset, replaying, onReplay, onFollowUp }) {
+function Result({ state, dataset, replaying, chartRevision, onReplay, onFollowUp }) {
   const report = insightReport(state);
   const replayButton = !replaying && (
     <button type="button" className="btn" onClick={onReplay}>
@@ -187,7 +194,7 @@ function Result({ state, dataset, replaying, onReplay, onFollowUp }) {
 
   return (
     <section className="card stack-lg" aria-label="Result">
-      <Report state={state} dataset={dataset} editable={!replaying}>
+      <Report state={state} dataset={dataset} editable={!replaying} chartRevision={chartRevision}>
         <details className="disclosure">
           <summary>Queries (SQL)</summary>
           <SqlDetails state={state} />

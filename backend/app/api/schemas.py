@@ -1,6 +1,7 @@
 """Request and response bodies of the API (the stored records live in app/history/models.py)."""
 
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, Field
 
@@ -54,6 +55,9 @@ class MessageCreate(BaseModel):
         min_length=1,
         description="A question about the analysis, in any language.",
         examples=["How did you calculate the average check?"],
+    )
+    run_id: UUID | None = Field(
+        default=None, description="The run whose tab is open on screen: what \"this chart\" refers to."
     )
 
 

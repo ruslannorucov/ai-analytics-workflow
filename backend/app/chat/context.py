@@ -5,13 +5,15 @@ A calculation is one finished run of the analysis with the outputs of its agents
 text; the number check gets the metrics and query rows.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from pydantic import ValidationError
 
+from app.agents.charts import charts_for, is_numeric
 from app.history import Analysis, Run, RunRepository, RunStep
 from app.models.agent_outputs import (
     AnalysisPlan,
+    ChartSpec,
     DataQualityOutput,
     InsightOutput,
     InsightReport,
@@ -34,6 +36,8 @@ class Calculation:
     result: SqlAnalysisResult | None = None
     quality: QualityReport | None = None
     report: InsightReport | None = None
+    charts: list[ChartSpec] = field(default_factory=list)  # what its report shows now (with edits)
+    edit_version: int = 0  # the saved chart edit shown now (0: none)
 
 
 def load_calculations(repository: RunRepository, runs: list[Run]) -> list[Calculation]:
@@ -48,6 +52,15 @@ def load_calculations(repository: RunRepository, runs: list[Run]) -> list[Calcul
         calc.result = _payload(SqlAnalysisOutput, latest.get(NodeId.SQL_ANALYSIS))
         calc.quality = _payload(DataQualityOutput, latest.get(NodeId.DATA_QUALITY))
         calc.report = _payload(InsightOutput, latest.get(NodeId.INSIGHT))
+        if calc.report is not None and calc.result is not None:
+            edit = repository.latest_report_edit(run.id)
+            if edit is not None:
+                calc.charts, calc.edit_version = [ChartSpec.model_validate(c) for c in edit.charts], edit.version
+            else:
+                calc.charts = _recorded_charts(latest.get(NodeId.INSIGHT)) or charts_for(
+                    calc.report.charts, calc.result.queries,
+                    [item for finding in calc.report.verified_findings for item in finding.evidence],
+                )
         calculations.append(calc)
     return calculations
 
@@ -60,9 +73,15 @@ def evidence(calculations: list[Calculation]) -> tuple[list[Metric], list[QueryO
 
 
 def context_text(analysis: Analysis, calculations: list[Calculation], dataset_name: str,
-                 data_notes: list[str] | None = None) -> str:
-    """The analysis as the agent reads it. data_notes: what to know about the data (e.g. masked columns)."""
+                 data_notes: list[str] | None = None, open_seq: int | None = None) -> str:
+    """The analysis as the agent reads it.
+
+    data_notes: what to know about the data (e.g. masked columns). open_seq: the
+    calculation the user has open on screen (its tab), when the browser said so.
+    """
     parts = [f"Analysis brief: {analysis.brief}", f"Dataset: {dataset_name}"]
+    if open_seq is not None:
+        parts.append(f"The user has calculation {open_seq} open on screen.")
     if data_notes:
         parts.append("Data notes:\n" + "\n".join(f"- {note}" for note in data_notes))
     if not calculations:
@@ -88,6 +107,8 @@ def _calculation_text(calc: Calculation) -> str:
             lines.append(f"Query {number}: {query.purpose} ({query.row_count} rows"
                          f"{', cut at the row limit' if query.hit_row_limit else ''})")
             lines.append(f"SQL: {query.sql}")
+            kinds = [f"{c} ({'number' if is_numeric(query, c) else 'text'})" for c in query.columns]
+            lines.append(f"Columns: {', '.join(kinds)}")
             for row in query.sample_rows[:SAMPLE_ROWS]:
                 lines.append(f"  row: {row}")
         if calc.result.metrics:
@@ -103,7 +124,20 @@ def _calculation_text(calc: Calculation) -> str:
         lines += [f"- verified: {f.statement} [evidence: {', '.join(f.evidence)}]" for f in report.verified_findings]
         lines += [f"- hypothesis: {h.statement} (verify: {h.how_to_verify})" for h in report.hypotheses]
         lines += [f"- limitation: {item}" for item in report.limitations]
+    if calc.charts:
+        edited = f" (edited, version {calc.edit_version})" if calc.edit_version else ""
+        lines.append(f"Charts of its report now{edited}:")
+        lines += [f"- Figure {n}: {chart.model_dump_json()}" for n, chart in enumerate(calc.charts, start=1)]
+    elif calc.report:
+        lines.append("Its report has no charts now.")
     return "\n".join(lines)
+
+
+def _recorded_charts(output: dict | None) -> list[ChartSpec]:
+    try:
+        return InsightOutput.model_validate(output).charts if output else []
+    except ValidationError:
+        return []
 
 
 def _latest_outputs(steps: list[RunStep]) -> dict[str, dict]:

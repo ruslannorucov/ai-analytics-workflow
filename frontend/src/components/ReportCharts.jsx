@@ -12,29 +12,36 @@ import { ArrowDownIcon, ArrowUpIcon, DownloadIcon, EditIcon, PlusIcon, TrashIcon
 
 const EDIT_LOCKED = 'Editing this demo needs the access code. Start an analysis once to enter it.';
 
-/** The charts of a run's report as the server keeps them (with people's edits), and how to change them. */
-function useReportCharts(runId) {
+/**
+ * The charts of a run's report as the server keeps them (with people's edits), and how
+ * to change them. revision: changes when the chat saved new charts, to read them again.
+ */
+function useReportCharts(runId, revision) {
   const [data, setData] = useState(null); // { charts, original, version }
   const [error, setError] = useState(null);
   useEffect(() => {
+    if (!runId) return undefined; // between tabs there is no run yet
     let live = true;
-    setData(null);
+    setError(null);
     getReportCharts(runId)
-      .then((value) => live && setData(value))
+      .then((value) => live && setData({ ...value, runId }))
       .catch((exc) => live && setError(exc.message));
     return () => {
       live = false;
     };
-  }, [runId]);
+  }, [runId, revision]);
 
   const act = useCallback(async (call) => {
     setError(null);
     try {
-      setData(await call());
+      setData({ ...(await call()), runId });
       return true;
     } catch (exc) {
       setError(exc instanceof ApiError && exc.status === 401 ? EDIT_LOCKED : exc.message);
-      if (exc instanceof ApiError && exc.status === 409) setData(await getReportCharts(runId).catch(() => null));
+      if (exc instanceof ApiError && exc.status === 409) {
+        const fresh = await getReportCharts(runId).catch(() => null);
+        setData(fresh && { ...fresh, runId });
+      }
       return false;
     }
   }, [runId]);
@@ -249,10 +256,15 @@ function ChartEditor({ chart, queries, onChange, onMove, onRemove, canMoveUp, ca
  * the report (checked by the server against the stored rows), Undo and Reset go back.
  * The PDF and every later export show the saved version.
  */
-export default function ReportCharts({ runId, analysis, editable }) {
-  const { data, error, save, undo, reset } = useReportCharts(runId);
+export default function ReportCharts({ runId, analysis, editable, revision = 0 }) {
+  const { data: loaded, error, save, undo, reset } = useReportCharts(runId, revision);
+  const data = loaded?.runId === runId ? loaded : null; // never another tab's charts
   const [draft, setDraft] = useState(null); // charts being edited, or null
   const [open, setOpen] = useState(null); // index of the chart whose editor is open
+  useEffect(() => {
+    setDraft(null); // another tab, or the chat changed the charts: the draft is gone
+    setOpen(null);
+  }, [runId, revision]);
   const queries = (analysis?.queries ?? []).filter((q) => newChart(q));
 
   if (!data) return error ? <p className="muted small">{error}</p> : null;
