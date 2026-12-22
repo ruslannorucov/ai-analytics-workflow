@@ -8,6 +8,8 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 
 from app.models.agent_outputs import ChartSpec, Metric, QueryOutput
 
+from .plan import DashboardPlan
+
 CardKind = Literal["chart", "number"]
 CardSize = Literal["number", "wide", "half"]
 #: rolling: refreshed every day, its period moves with the data; fixed: stays as it is.
@@ -237,6 +239,7 @@ class DashboardView(BaseModel):
     filters: Filters = Field(description="The saved filters of the whole dashboard.")
     insights_due: bool = Field(description="Numbers changed and nothing is written about them yet: POST .../insights.")
     cards: list[DashboardCardView]
+    plan: DashboardPlan | None = Field(description="What is built from a brief, and how far it is. None: nothing.")
 
 
 class ChartClick(BaseModel):

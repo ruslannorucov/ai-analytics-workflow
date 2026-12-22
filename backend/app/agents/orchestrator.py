@@ -75,11 +75,13 @@ CAPABILITIES = """What the platform can do:
   correlation of two measures.
 - Check the quality of the data it reads.
 - Explain the results: verified findings, hypotheses about causes, recommendations.
+- Up to two charts with the answer. The insight agent makes them after the calculation,
+  so a wish such as "show it as a line chart" can be done and needs no step of its own.
 - A PDF of the report (every answer has a download button).
 
 What the platform cannot do yet (put each one the question asks for in cannot_do):
 - Forecasts or predictions of future values (kind capability).
-- Excel, PowerPoint or CSV files, dashboards or charts (kind capability).
+- Excel, PowerPoint or CSV files, or a whole dashboard as the answer (kind capability).
 - Reading uploaded files (kind capability).
 - Sending emails or messages, or scheduling reports (kind capability).
 - Data that is not in the approved views, e.g. weather, competitors, the internet (kind data).

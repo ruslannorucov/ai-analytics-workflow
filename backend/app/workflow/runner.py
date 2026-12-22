@@ -431,12 +431,17 @@ class WorkflowRunner:
             dataset=template,
             activity=recorder,
             recorder=recorder,
-            plan_approval=self.settings.plan_approval and run.trigger == "initial",
+            plan_approval=self.settings.plan_approval and run.trigger == "initial" and not self._plan_approved(run),
             plan_max_attempts=self.settings.plan_max_attempts,
             sql_approval_mode=self.settings.sql_approval_mode,
             sql_max_attempts=self.settings.sql_max_attempts,
             cancel=cancel,
         )
+
+    def _plan_approved(self, run: Run) -> bool:
+        """Whether a person said yes to its brief already, in the plan of a dashboard."""
+        analysis = self.repository.get_analysis(run.analysis_id)
+        return analysis is not None and analysis.plan_approved and analysis.brief == run.question
 
     def _restore(self, run_id: UUID) -> WorkflowContext | None:
         """Rebuild the context of a run that an earlier process paused for approval."""

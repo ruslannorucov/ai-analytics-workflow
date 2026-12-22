@@ -21,6 +21,7 @@ from uuid import UUID
 from app.datasets import DatasetCatalog, UnknownDatasetError, coverage_end
 from app.history import DashboardCard, RunOrigin, RunRepository
 
+from .layout import Wish
 from .models import (
     CardContent,
     CardEdit,
@@ -67,6 +68,10 @@ class Card:
     @property
     def id(self) -> UUID:
         return self.row.id
+
+    @property
+    def wish(self) -> Wish:
+        return Wish(self.row.place, self.row.width)
 
     @property
     def mode(self) -> PeriodMode:

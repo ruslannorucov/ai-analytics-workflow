@@ -33,6 +33,7 @@ class Analysis(_Record):
     # The dashboard (app.dashboards) it was started for, with "Add chart" or in its chat;
     # for a chat (kind dashboard): the dashboard it is about.
     for_dashboard_id: UUID | None = None
+    plan_approved: bool = False  # its brief was approved in the plan of a dashboard: only its SQL is asked about
 
 
 class AnalysisSummary(Analysis):
@@ -99,6 +100,7 @@ class Dashboard(_Record):
     updated_at: dt.datetime
     insights_at: dt.datetime | None  # when its insights were last asked for
     filters: dict[str, Any] | None  # the saved filters (Filters in app/dashboards/models.py)
+    plan: dict[str, Any] | None  # DashboardPlan (app/dashboards/plan.py): built from a brief
     card_count: int
 
 
@@ -118,6 +120,8 @@ class DashboardCard(_Record):
     insight: dict[str, Any] | None  # CardInsight: what the LLM wrote about them
     data_at: dt.datetime
     position: int
+    place: int | None  # where the Dashboard Agent wants it; None: code decides
+    width: str | None  # wide | half, of a chart
     created_at: dt.datetime
 
 

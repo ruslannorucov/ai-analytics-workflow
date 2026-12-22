@@ -127,8 +127,14 @@ then sends the question again.
 
 "Add to dashboard" is under every chart of a report, and a plus beside every key number. It
 opens one dialog (`AddToDashboard.jsx`, hosted by `App.jsx`): the list of all dashboards and
-"New dashboard", which asks only for a name. Choosing one adds the result at once; "Undo"
+"New dashboard", which here asks only for a name. Choosing one adds the result at once; "Undo"
 takes it off again. A chart is added as it is shown, with its edits.
+
+"New" in the sidebar asks what the dashboard should show (`NewDashboard.jsx`), or makes an empty
+one. The plan of the Dashboard Agent stands above the cards (`PlanPanel.jsx`): a list to untick
+and approve, then how far each item is, with the SQL of a new analysis to approve right there.
+`useDashboardPlan.js` asks the server every 3 seconds while it is built; the approval
+card reads the event stream of its run, like the page of an analysis.
 
 The dashboard page shows the key numbers, then the charts, in the places the server chose
 (`size` of a card). Each card names its data source and the day of its numbers, has "Show
@@ -224,6 +230,8 @@ frontend/
       useDashboardChat.js the chat of the open dashboard
       filters.js        filters without React: chips, menus, clicks, what is sent, tested
       useDashboardFilters.js the filters of the open dashboard and the cards they give
+      plan.js           the plan from a brief without React: what each item says, tested
+      useDashboardPlan.js the plan of the open dashboard and how far it is
       useStoredFlag.js  a yes/no choice, remembered in localStorage
       useTheme.js       light/dark, remembered in localStorage
       useDataset.js     the dataset of the next analysis, remembered in localStorage
@@ -237,7 +245,9 @@ frontend/
       NewAnalysis.jsx   brief, dataset cards, file upload, sample briefs, access code
       FilePreview.jsx   an uploaded file: sheets, period, masked columns, remove
       AnalysisView.jsx  one analysis: brief, canvas, reviews, result
-      NewDashboard.jsx  asks for the name of a new dashboard
+      NewDashboard.jsx  a new dashboard: from a brief, or empty
+      BriefForm.jsx     the field for the brief of a dashboard
+      PlanPanel.jsx     what the agent plans from it, the yes, and the progress
       DashboardPage.jsx an open dashboard: its cards, the Edit mode and its chat
       FilterBar.jsx     the filters of the whole dashboard and of a click
       FilterMenu.jsx    the menu: what to filter by, then its values or dates

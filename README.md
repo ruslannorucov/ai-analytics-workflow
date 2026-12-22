@@ -51,7 +51,8 @@ from their recorded events; the two lower pictures show one run at an earlier mo
 - **Dashboards built from results.** "Add to dashboard" puts a chart or key number of a
   finished analysis on a dashboard, next to results from other data sources. "Add chart" on
   the dashboard finds results of all analyses or starts a new one, "Edit" changes how
-  they look. Code places the cards. Filters by date, branch and other fields work for the
+  they look. Or write what it should show: the Dashboard Agent takes the charts you have, asks
+  before it starts analyses for the rest, and arranges the page. Filters by date, branch and other fields work for the
   whole dashboard, for one card, or by a click on a chart. Every day each card is calculated
   again for the newest data and gets a short insight. The chat of a dashboard answers from
   its charts and the analyses behind them, and offers a new analysis when a question needs

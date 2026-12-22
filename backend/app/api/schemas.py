@@ -162,6 +162,16 @@ class DashboardCreate(BaseModel):
     card: DashboardCardCreate | None = Field(default=None, description="Its first card. Empty: an empty dashboard.")
 
 
+class DashboardPlanCreate(BaseModel):
+    brief: str = Field(min_length=1, description="What the dashboard should show, in any language.",
+                       examples=["Sales of the branches, the best selling dishes and the average check"])
+    name_it: bool = Field(default=False, description="The agent gives the dashboard a name too.")
+
+
+class DashboardPlanAccept(BaseModel):
+    items: list[int] = Field(min_length=1, max_length=50, description="The ids of the items you want.")
+
+
 class DashboardUpdate(BaseModel):
     """A save of the Edit mode. What is left out stays; the save is stored as a whole or not at all."""
 

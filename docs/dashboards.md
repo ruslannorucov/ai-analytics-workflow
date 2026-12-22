@@ -4,9 +4,9 @@ A dashboard puts results of several analyses side by side. People build it thems
 chart and number on it is the result of an analysis they ran, and one dashboard can mix
 analyses of different data sources.
 
-Built in five steps. **Done: create a dashboard and add results to it (1), add from the
-dashboard and edit it (2), its chat (3), the daily refresh with a short insight per card (4), and
-filters.** Next: a whole dashboard from a written brief (5).
+Built in five steps, all done: create a dashboard and add results to it (1), add from the
+dashboard and edit it (2), its chat (3), the daily refresh with a short insight per card (4),
+filters, and a whole dashboard from a written brief (5).
 
 ```
 finished analysis: "Add to dashboard" under a chart, + beside a key number
@@ -28,6 +28,9 @@ finished analysis: "Add to dashboard" under a chart, + beside a key number
 | `app/dashboards/service.py` | Create, edit, delete; copies a result into a card; lists what can be added. |
 | `app/dashboards/layout.py` | The placement rule. A pure function. |
 | `app/dashboards/models.py` | What a card holds (`CardContent`), what a person changed on it (`CardEdit`) and what the page gets (`DashboardView`). |
+| `app/dashboards/builder.py` | A dashboard from a brief: plans it, adds what exists, runs the new analyses one by one. |
+| `app/dashboards/planner.py` | The two LLM calls of that: the plan, and which results of a new analysis to take. |
+| `app/dashboards/plan.py` | What is stored of a plan (`DashboardPlan`) and how the page reads it. |
 | `app/api/dashboards.py` | The endpoints ([api.md](api.md#endpoints)). |
 | `app/dashboards/chat.py` | The chat: answers, offers a new analysis, starts it after a yes. |
 | `app/dashboards/context.py` | What the chat knows: the cards and the results of the analyses behind them. |
@@ -53,6 +56,43 @@ A card keeps the chart (or number), the SQL that ran and the rows it draws. So
 The browser only says **which** result to add. The numbers always come from the stored
 results of the run, and a chart that these rows cannot draw is refused. Only a finished run
 can be added, the same result only once per dashboard, and at most 24 cards.
+
+## From a brief
+
+"New dashboard" asks what the dashboard should show. "Describe what you need" in "Add chart"
+does the same for a dashboard that has cards already.
+
+```
+brief: "Sales by branch and month, the average check of each channel, the weather"
+   |  planner.py, one LLM call: the brief + the results of finished analyses + the data sources
+   v
+plan       existing  "Net sales by branch", from an analysis you have
+           new       "Average check by channel": the question of the analysis and its data source
+           missing   "Weather: no data source has it."
+   |  the user unticks what they do not want, and says yes. Until then nothing starts.
+   v
+existing results are added at once; the new analyses run one after another
+   |  the SQL of each is approved on the dashboard, or on the page of the analysis
+   v
+its result lands on the dashboard, and the next analysis starts
+```
+
+- **What the yes covers.** The question of each new analysis is in the list, so its run does not
+  ask for the approval of its plan again (`app.analyses.plan_approved`; changing the brief of the
+  analysis sets it back). **A person still approves the SQL of every analysis.**
+- **The model names, code checks.** It can only point at listed results and data sources; what
+  does not exist is dropped. A title that states a period or a new number is refused, since the
+  numbers move every day. It is told what is on the dashboard, and code refuses a result twice.
+- **An analysis with several results** gets one more LLM call that picks what the brief needs
+  (at most 3). When the model is busy, code takes the first chart, else the first number.
+- **When one fails** (its SQL is rejected, no result, stopped), the others go on. The page says
+  why and offers "Try again".
+- **The work goes on without the page.** The plan is stored in `app.dashboards.plan`. The end of a
+  run moves it on (`RunExecutor.on_finished`), and a restarted server continues it. Every
+  change locks the dashboard, so an analysis cannot start twice.
+- **Limits.** At most 12 items and 5 new analyses per plan. One plan at a time per dashboard. The
+  agent reads the results in `Add chart` (newest first) up to about 13,000 tokens; the page
+  says when there are older ones. The tokens count toward `LLM_DAILY_TOKEN_LIMIT`.
 
 ## "Add chart"
 
@@ -197,7 +237,10 @@ each other. Each query still runs in its own source; a dashboard never joins dat
 
 ## Placement
 
-People do not drag cards. `arrange()` places them:
+People do not drag cards. A dashboard from a brief has an order and a width for each chart from
+the Dashboard Agent (`place` and `width` of a card). `arrange()` keeps
+that order and closes the holes: key numbers stay in a row at the top, and a half chart without a
+neighbour gets the full width. Cards without such a wish come after them, placed by code:
 
 1. key numbers in a row at the top,
 2. time series (line charts) over the full width,
@@ -264,6 +307,9 @@ but are not shown.
   can be added, refusals, the endpoints.
 - `tests/test_dashboard_chat.py`: the chat with a fake LLM: sources, number check, what it reads,
   no analysis without a yes, the data source of an offer, the endpoints.
+- `tests/test_dashboard_builder.py`: a dashboard from a brief with a fake LLM: what is dropped, one analysis
+  after another, failures and "Try again", restart, order and width, a real run from brief to card,
+  the endpoints.
 - `tests/test_dashboard_period.py`: which dates are found, how they move, what must stay.
 - `tests/test_dashboard_refresh.py`: the refresh with a fake LLM: moved numbers, edits that stay, one
   failing card, insights and their number check, claims, the endpoints.
@@ -271,5 +317,6 @@ but are not shown.
 - `tests/test_dashboard_filters.py`: the three levels against the database, compared with direct
   queries; what is skipped, saving, two data sources, the chat, the endpoints.
 - `frontend/src/state/filters.test.js`: chips, menus, clicks, what is sent.
+- `frontend/src/state/plan.test.js`: what the page says about a plan and its items.
 - `frontend/src/state/dashboard.test.js`: what the browser sends, groups, long lists, the draft
   of the Edit mode, the search of "Add chart".

@@ -34,6 +34,8 @@ class RunExecutor:
     def __init__(self, runner: WorkflowRunner, max_workers: int):
         self.runner = runner
         self._pool = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="workflow-run")
+        #: Called in a worker after a run has ended, however it ended (the plans of dashboards wait for that).
+        self.on_finished: Callable[[UUID], None] | None = None
 
     def start(self, run_id: UUID) -> Future:
         """Queue a pending run."""
@@ -47,14 +49,21 @@ class RunExecutor:
     def cancel(self, run_id: UUID) -> None:
         """Stop a run (raises RunNotCancellableError). A queued one ends now; its worker finds it cancelled."""
         self.runner.cancel(run_id)
+        self.submit(self._tell, run_id)  # a paused run ends in runner.cancel(); a working one tells it again itself
+
+    def submit(self, work: Callable[..., object], *args: object) -> None:
+        """Other work for the background, e.g. going on with the dashboards that were being built."""
+        try:
+            self._pool.submit(work, *args)
+        except RuntimeError:  # shutting down: the next start picks it up
+            logger.info("The server stops: %s is left for the next start", getattr(work, "__name__", work))
 
     def shutdown(self) -> None:
         """Stop taking work. Queued runs are dropped (the next start marks them failed);
         a run that is executing finishes its current node before the process exits."""
         self._pool.shutdown(wait=False, cancel_futures=True)
 
-    @staticmethod
-    def _execute(step: Callable[[UUID], RunOutcome], run_id: UUID) -> RunOutcome | None:
+    def _execute(self, step: Callable[[UUID], RunOutcome], run_id: UUID) -> RunOutcome | None:
         # Nobody waits for this result: log failures here, or they would vanish with the thread.
         try:
             outcome = step(run_id)
@@ -62,4 +71,9 @@ class RunExecutor:
             logger.exception("Run %s: %s failed", run_id, step.__name__)
             return None
         logger.info("Run %s: %s -> %s", run_id, step.__name__, outcome.status.value)
+        self._tell(run_id)
         return outcome
+
+    def _tell(self, run_id: UUID) -> None:
+        if self.on_finished is not None:
+            self.on_finished(run_id)  # looks at the status itself: a paused run has not ended

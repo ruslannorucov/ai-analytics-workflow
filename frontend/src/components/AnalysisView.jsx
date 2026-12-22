@@ -154,10 +154,14 @@ export default function AnalysisView({
           <div ref={resultRef} className="stack">
             {target && insightReport(state) && (
               <section className="for-dashboard" aria-label="The dashboard of this analysis">
-                <span>You started this analysis for the dashboard <b>{target.title}</b>.</span>
+                {analysis.plan_approved ? (
+                  <span>This analysis is a part of the dashboard <b>{target.title}</b>. Its main result goes there by itself.</span>
+                ) : (
+                  <span>You started this analysis for the dashboard <b>{target.title}</b>.</span>
+                )}
                 <span className="actions">
                   <button type="button" className="btn btn-small btn-primary" onClick={onAddToTarget}>
-                    <PlusIcon size={15} /> <span className="cut">Add to {target.title}</span>
+                    <PlusIcon size={15} /> <span className="cut">{analysis.plan_approved ? 'Add more' : `Add to ${target.title}`}</span>
                   </button>
                   <button type="button" className="btn btn-small" onClick={() => onOpenDashboard(target.id)}>Open dashboard</button>
                 </span>

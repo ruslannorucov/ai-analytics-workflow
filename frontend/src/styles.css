@@ -249,6 +249,12 @@ code {
 .tone-text-wait {
   color: var(--wait);
 }
+.tone-text-run {
+  color: var(--pr);
+}
+.tone-text-muted {
+  color: var(--mu);
+}
 .tone-text-bad {
   color: var(--bad);
 }
@@ -2590,6 +2596,104 @@ button.filter-chip-text,
   .dash-value {
     font-size: 22px;
   }
+}
+
+/* -- a dashboard from a brief: the plan and how far it is ------------------------------------------- */
+.plan {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px;
+  border: 1px solid var(--pr);
+  border-radius: 16px;
+  background: var(--sf);
+}
+.plan h2 {
+  margin: 0;
+  font-size: 18px;
+}
+.plan p {
+  margin: 0;
+}
+.plan-brief {
+  margin-top: 4px;
+  max-width: 90ch;
+  white-space: pre-line;
+}
+.plan-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.plan-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.plan-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 4px 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--bd);
+}
+.plan-item > input {
+  width: 18px;
+  height: 18px;
+  margin: 2px 0 0;
+  accent-color: var(--pr);
+}
+.plan-text {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.plan-text > label,
+.plan-text > span {
+  font-weight: 600;
+}
+.plan-text .link-btn {
+  padding: 0;
+  min-height: 0;
+  text-align: left;
+}
+.plan-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--sf2);
+  color: var(--mu);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.plan-kind.is-new {
+  background: var(--ics);
+  color: var(--pr);
+}
+.plan-state svg {
+  vertical-align: -2px;
+}
+.plan-approval {
+  flex: 1 1 100%;
+  min-width: 0; /* long SQL scrolls inside its card */
+  margin-top: 6px;
+}
+@media (max-width: 640px) {
+  .plan-item > input + .plan-text {
+    flex-basis: calc(100% - 30px);
+  }
+  .plan-item > .plan-kind {
+    margin-left: 30px;
+  }
+  .plan-approval .avatar {
+    display: none;
+  }
+}
+.brief-form {
+  width: 100%;
 }
 
 /* -- "Add to dashboard" ----------------------------------------------------------------------------- */

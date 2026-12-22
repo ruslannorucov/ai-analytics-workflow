@@ -14,6 +14,11 @@ GET    /dashboards/{id}/filters          what it can be filtered by
 POST   /dashboards/{id}/filtered         the page through filters that are not stored
 PUT    /dashboards/{id}/filters          the filters everybody sees when it opens
 GET    /dashboards/{id}/results          the charts and key numbers "Add chart" offers
+POST   /dashboards/{id}/plan             what a dashboard for this brief would show (one LLM call)
+GET    /dashboards/{id}/plan             that plan, and how far it is
+POST   /dashboards/{id}/plan/build       yes to some of its items: add what exists, start what is new
+POST   /dashboards/{id}/plan/items/{n}/retry   an item that failed, once more
+DELETE /dashboards/{id}/plan             forget it, and stop what still runs
 GET    /dashboards/{id}/messages         its chat
 POST   /dashboards/{id}/messages         ask (also .../{message_id}/accept and .../{message_id}/retry)
 
@@ -40,15 +45,18 @@ from app.dashboards import (
     CardNotPossibleError,
     CardPeriod,
     DashboardEmptyError,
+    DashboardPlan,
     DashboardView,
     FilterOptions,
+    PlanNotPossibleError,
 )
 from app.history import DashboardCardExistsError, DashboardFullError, DashboardNotFoundError
 from app.reports import ReportEditError, ReportNotAvailableError
 
-from .analyses import check_message
+from .analyses import check_message, check_text_length
 from .deps import (
     AccessCode,
+    DashboardBuilderDep,
     DashboardChatDep,
     DashboardFiltersDep,
     DashboardRefresherDep,
@@ -65,6 +73,8 @@ from .schemas import (
     DashboardList,
     DashboardMessageCreate,
     DashboardMessageRetry,
+    DashboardPlanAccept,
+    DashboardPlanCreate,
     DashboardResult,
     DashboardUpdate,
     MessageList,
@@ -234,6 +244,57 @@ def list_results(dashboard_id: UUID, dashboards: DashboardsDep, analysis_id: UUI
         return dashboards.results(dashboard_id, analysis_id)
 
 
+PLAN = {
+    "dependencies": CHANGE["dependencies"],
+    "responses": {**CHANGE["responses"], 409: {"description": "The plan is not in a state that allows this."}},
+}
+
+
+@router.post("/{dashboard_id}/plan", response_model=DashboardPlan, status_code=status.HTTP_201_CREATED, **PLAN)
+def plan_dashboard(dashboard_id: UUID, body: DashboardPlanCreate, settings: SettingsDep,
+                   builder: DashboardBuilderDep) -> DashboardPlan:
+    """Read a brief and propose the charts and numbers for it: from finished analyses, or as new ones.
+
+    Nothing is added and nothing starts before POST .../plan/build. It replaces an earlier plan.
+    When the AI does not answer, the plan has the status `failed` with the reason in `error`.
+    """
+    brief = check_text_length(body.brief, settings)
+    with _http_errors():
+        return builder.plan(dashboard_id, brief, name_it=body.name_it)
+
+
+@router.get("/{dashboard_id}/plan", response_model=DashboardPlan | None, responses=NOT_FOUND)
+def get_plan(dashboard_id: UUID, builder: DashboardBuilderDep) -> DashboardPlan | None:
+    """The plan and how far each item is; null when there is none. Small enough to ask every few seconds."""
+    with _http_errors():
+        return builder.read(dashboard_id)
+
+
+@router.post("/{dashboard_id}/plan/build", response_model=DashboardPlan, **PLAN)
+def build_dashboard(dashboard_id: UUID, body: DashboardPlanAccept, builder: DashboardBuilderDep) -> DashboardPlan:
+    """Your yes to the plan. What exists is on the dashboard when this returns; new analyses run one after another.
+
+    Each asks for the approval of its SQL (run_status awaiting_approval: POST /runs/{run_id}/approval).
+    """
+    with _http_errors():
+        return builder.build(dashboard_id, body.items)
+
+
+@router.post("/{dashboard_id}/plan/items/{item_id}/retry", response_model=DashboardPlan, **PLAN)
+def retry_item(dashboard_id: UUID, item_id: int, builder: DashboardBuilderDep) -> DashboardPlan:
+    """Try an item that failed again: a new run of its analysis, after those that wait."""
+    with _http_errors():
+        return builder.retry(dashboard_id, item_id)
+
+
+@router.delete("/{dashboard_id}/plan", status_code=status.HTTP_204_NO_CONTENT, **CHANGE)
+def discard_plan(dashboard_id: UUID, builder: DashboardBuilderDep) -> Response:
+    """Forget the plan. The analysis that runs for it is stopped; what is on the dashboard stays."""
+    with _http_errors():
+        builder.discard(dashboard_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.get("/{dashboard_id}/messages", response_model=MessageList, responses=NOT_FOUND)
 def list_messages(dashboard_id: UUID, chat: DashboardChatDep) -> MessageList:
     """The chat of the dashboard, oldest first. Empty when nobody asked anything yet."""
@@ -296,7 +357,7 @@ def _http_errors() -> Iterator[None]:
     except DashboardNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from None
     except (DashboardCardExistsError, DashboardFullError, ReportNotAvailableError, DashboardEmptyError,
-            EditNotPossibleError, OfferNotOpenError, RetryNotPossibleError) as exc:
+            PlanNotPossibleError, EditNotPossibleError, OfferNotOpenError, RetryNotPossibleError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
     except (CardNotPossibleError, ReportEditError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
