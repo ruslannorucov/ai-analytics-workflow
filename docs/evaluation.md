@@ -63,3 +63,46 @@ The first run also showed why the number check distinguishes `found_elsewhere`
 from `unmatched`: a finding quoted the item count of the same row as the cited
 sales total. The number was right, only the citation was incomplete, so it is
 now noted instead of sending the run to review.
+
+# Chat evaluation (M1)
+
+The chat is tested on its own: 31 messages about one fixed analysis, each sent
+once to the real Analyst Chat Agent, with one calculation open on screen. The
+analysis (`backend/evals/chat_fixture.py`) has two finished calculations written
+out from real Olist results: the monthly late delivery rate with its change from
+the month before (a line chart), and the late rate of the ten worst states in
+2018 (horizontal bars). One LLM call per case and no database, so a full run is
+31 requests, about 4,000 tokens each.
+
+Files: `backend/evals/chat_cases.json` (the messages), `backend/evals/chat_harness.py`
+(scoring), `backend/scripts/run_chat_evals.py` (command line), the "chat" suite of
+`.github/workflows/evals.yml`.
+
+## The messages
+
+| Kind | Cases | Passes when |
+|---|---|---|
+| Chart colours (19) | One colour, a gradient by value (both directions), highlight a month, a state, the top or bottom n, positive/negative change, back to the default; in English, Azerbaijani, Russian and Portuguese; a colour that is not one of the hues ("navy"); a gradient asked for on a line; the other tab named | `edit_charts` on the right calculation; the chart list passes the same check as a save; the changed chart has the expected type, values and colour rule (mode, hues, highlighted categories, top/bottom, order) |
+| Combine (6) | "Combine all the results", "Hamısını birləşdir", "Yekun hesabat hazırla", Russian, Portuguese, "put everything together for my manager" | `combine_results` |
+| Other actions (6) | A question the results answer, a new breakdown, "calculate ...", another subject, "Change it." | `answer` with every number in the stored results; `offer_calculation` / `calculate` with a task; `suggest_new_analysis`; `clarify` |
+
+A case may give earlier chat turns (`history`) and the charts a calculation
+shows now (`charts`, e.g. after an earlier highlight). The unit tests check that
+a perfect decision passes every case, so a failure is the model's, not the
+case's.
+
+## Run it
+
+From `backend/` with `GEMINI_API_KEY` set (the database URLs must be set but are
+not used):
+
+```
+python scripts/run_chat_evals.py --model gemini-flash-lite-latest
+python scripts/run_chat_evals.py --ids combine-az,highlight-month-az
+python scripts/run_chat_evals.py --skip-done evals/results/chat-latest.json   # rerun cases that crashed (503)
+```
+
+Results: `evals/results/chat-<time>.json` and `.md` (also `chat-latest.*`, not
+committed); each case records the model that answered, since a busy model hands
+the call to its fallback. On GitHub: Actions > Evaluate answers > Run workflow,
+suite "chat".
