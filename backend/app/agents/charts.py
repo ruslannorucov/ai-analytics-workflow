@@ -14,6 +14,7 @@ numeric, or when the result has fewer than 2 rows (one number is a tile, not a c
 
 import re
 
+from app.agents.chart_colors import check_colors
 from app.models.agent_outputs import ChartSpec, JsonScalar, QueryOutput
 
 MAX_CHARTS = 2
@@ -25,8 +26,17 @@ _ID_LIKE = re.compile(r"(^|_)(id|code|key|zip|prefix|year|month|day|week|hour|se
 
 
 def check_charts(specs: list[ChartSpec], queries: list[QueryOutput]) -> list[ChartSpec]:
-    """The specs that can be drawn, with the y columns that hold numbers (at most MAX_CHARTS)."""
-    checked = [chart for chart in (resolve_chart(spec, queries) for spec in specs) if isinstance(chart, ChartSpec)]
+    """The specs that can be drawn, with the y columns that hold numbers (at most MAX_CHARTS).
+
+    Colours that do not fit a chart are dropped (default colours), not the chart.
+    """
+    checked = []
+    for spec in specs:
+        chart = resolve_chart(spec, queries)
+        if isinstance(chart, str) and spec.colors is not None:
+            chart = resolve_chart(spec.model_copy(update={"colors": None}), queries)
+        if isinstance(chart, ChartSpec):
+            checked.append(chart)
     return checked[:MAX_CHARTS]
 
 
@@ -50,7 +60,8 @@ def resolve_chart(spec: ChartSpec, queries: list[QueryOutput]) -> ChartSpec | st
         return f'None of {", ".join(spec.y)} is a number column of "{query.purpose}" other than the x column.'
     if not _enough_values(query, y):
         return f'{", ".join(y)} has values in fewer than {MIN_ROWS} rows.'
-    return spec.model_copy(update={"query": query.purpose, "x": x, "y": y})
+    resolved = spec.model_copy(update={"query": query.purpose, "x": x, "y": y})
+    return check_colors(resolved, query.rows_for_charts) or resolved
 
 
 def suggest_charts(queries: list[QueryOutput], evidence: list[str] = ()) -> list[ChartSpec]:

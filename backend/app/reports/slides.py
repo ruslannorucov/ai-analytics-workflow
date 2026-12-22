@@ -27,7 +27,7 @@ from pptx.util import Emu, Inches, Pt
 
 from app.models.agent_outputs import ChartSpec, QueryOutput
 
-from .charts import chart_caption, chart_series
+from .charts import chart_caption, chart_colors, chart_series
 from .content import FinalReportContent, ReportContent
 from .text import (
     evidence_text,
@@ -47,7 +47,6 @@ SURFACE = RGBColor(0xF2, 0xF5, 0xF3)
 BORDER = RGBColor(0xE1, 0xE6, 0xE3)
 GRID = RGBColor(0xE1, 0xE6, 0xE3)
 OK_SOFT = RGBColor(0xE6, 0xF5, 0xEC)
-SERIES = [RGBColor(0x0F, 0x7A, 0x50), RGBColor(0xF4, 0x72, 0x30), RGBColor(0x25, 0x7D, 0xE0)]  # as the PDF
 
 WIDTH, HEIGHT = Inches(13.333), Inches(7.5)
 MARGIN = Inches(0.6)
@@ -187,7 +186,7 @@ class _Deck:
             "hbar": XL_CHART_TYPE.BAR_CLUSTERED,
         }[spec.type]
         chart = slide.shapes.add_chart(kind, MARGIN, top, WIDTH - 2 * MARGIN, chart_height, data).chart
-        _style_chart(chart, spec, series)
+        _style_chart(chart, spec, series, *chart_colors(spec, query))
         self._text(slide, chart_caption(spec, query), MARGIN, HEIGHT - Inches(0.95), height=Inches(0.35), size=11,
                    color=MUTED)
         self._footer(slide)
@@ -320,8 +319,9 @@ class _Deck:
             _font(run.font, size, False, TEXT)
 
 
-def _style_chart(chart, spec: ChartSpec, series: list[tuple[str, list[float | None]]]) -> None:
-    """Our palette, recessive axes and grid, a legend only for 2 or 3 series, a zero-based value axis."""
+def _style_chart(chart, spec: ChartSpec, series: list[tuple[str, list[float | None]]], series_hex: list[str],
+                 bar_hex: list[str] | None) -> None:
+    """Our colours (as on screen), recessive axes and grid, a legend only for 2 or 3 series, a zero-based axis."""
     chart.has_title = False  # the slide title states the message
     chart.font.size = Pt(12)
     chart.font.color.rgb = MUTED
@@ -333,7 +333,7 @@ def _style_chart(chart, spec: ChartSpec, series: list[tuple[str, list[float | No
     if spec.type != "line":
         plot.gap_width = 60
     for i, s in enumerate(plot.series):
-        color = SERIES[i % len(SERIES)]
+        color = RGBColor.from_string(series_hex[i].lstrip("#"))
         if spec.type == "line":
             s.format.line.color.rgb = color
             s.format.line.width = Pt(2.25)
@@ -345,6 +345,12 @@ def _style_chart(chart, spec: ChartSpec, series: list[tuple[str, list[float | No
         else:
             s.format.fill.solid()
             s.format.fill.fore_color.rgb = color
+    if bar_hex and spec.type != "line":  # one colour per bar: by value, highlight, positive/negative
+        plot.vary_by_categories = False
+        for index, hex_color in enumerate(bar_hex):
+            point = plot.series[0].points[index].format
+            point.fill.solid()
+            point.fill.fore_color.rgb = RGBColor.from_string(hex_color.lstrip("#"))
     values = [v for _, vs in series for v in vs if v is not None]
     axis = chart.value_axis
     axis.has_major_gridlines = True

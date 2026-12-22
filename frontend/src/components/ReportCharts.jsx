@@ -7,6 +7,7 @@ import {
   CHART_TYPES, MAX_CHARTS, chartQuery, chartSeries, humanizeColumn, isEdited, move, newChart, numberColumns,
   sourceLine,
 } from '../state/charts';
+import { fitColours, HUES } from '../state/chartColors';
 import ChartView from './ChartView';
 import { ArrowDownIcon, ArrowUpIcon, DownloadIcon, EditIcon, PlusIcon, TrashIcon, UndoIcon } from './icons';
 
@@ -168,10 +169,23 @@ function DataTable({ chart, query }) {
 }
 
 /** The edit form of one chart: what it shows and how; the values always come from the query. */
+// The editor sets one colour; gradients, highlights and positive/negative colours are asked for in the chat.
+const CHAT_COLOURS = { by_value: 'Shaded by value', highlight: 'Highlight', diverging: 'Positive and negative' };
+
+function colourChoice(chart) {
+  const colors = chart.colors;
+  if (!colors) return '';
+  if (colors.mode !== 'series') return 'chat';
+  return colors.hues?.[0] ?? '';
+}
+
+const colourFrom = (value) => (value === '' ? null : { mode: 'series', hues: [value] });
+
 function ChartEditor({ chart, queries, onChange, onMove, onRemove, canMoveUp, canMoveDown }) {
   const query = queries.find((q) => q.purpose === chart.query) ?? queries[0];
   const numbers = numberColumns(query);
-  const set = (patch) => onChange({ ...chart, ...patch });
+  // Colours the chart can no longer show after an edit go back to the default, so the save is accepted.
+  const set = (patch) => onChange(fitColours({ ...chart, ...patch }, chart));
   const pickQuery = (purpose) => {
     const next = queries.find((q) => q.purpose === purpose);
     const fresh = next && newChart(next);
@@ -208,6 +222,16 @@ function ChartEditor({ chart, queries, onChange, onMove, onRemove, canMoveUp, ca
           <select value={chart.type} onChange={(e) => set({ type: e.target.value })}>
             {CHART_TYPES.map((t) => (
               <option key={t.id} value={t.id}>{t.label}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          <span className="label">Colour</span>
+          <select value={colourChoice(chart)} onChange={(e) => e.target.value !== 'chat' && set({ colors: colourFrom(e.target.value) })}>
+            <option value="">Default</option>
+            {colourChoice(chart) === 'chat' && <option value="chat">{CHAT_COLOURS[chart.colors.mode]} (from the chat)</option>}
+            {HUES.map((h) => (
+              <option key={h} value={h}>{h[0].toUpperCase() + h.slice(1)}</option>
             ))}
           </select>
         </label>

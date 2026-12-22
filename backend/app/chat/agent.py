@@ -13,7 +13,7 @@ ChatDecision; our code carries out the action:
                           a self-contained task becomes a new run of the same analysis
                           (its SQL is approved as usual)
     edit_charts           change how a report shows its results (chart type, columns,
-                          title, explanation, order, add or remove a chart): the new
+                          title, explanation, colours, order, add or remove a chart): the new
                           chart list is checked by code and saved as a new version of
                           the report, like an edit in the panel (app/reports/edits.py)
     combine_results       put every result of the analysis into one final report: the
@@ -112,7 +112,17 @@ Actions:
   to the calculation's number (the one the user has open, unless they name another)
   and charts to its complete new chart list. Use only queries and columns listed
   under that calculation; y must be number columns on the same scale. A title states
-  the message; write titles and explanations in the language of the user. If the
+  the message; write titles and explanations in the language of the user.
+  Colours go in the chart's colors, never as colour codes: one colour per value
+  column (mode series with hues, e.g. "make it blue"); a gradient by value (mode
+  by_value, one hue, order high_dark when higher values should be darker, e.g. "shade
+  sales from highest to lowest"); some bars coloured and the rest gray (mode
+  highlight with the x values exactly as in the data, or top or bottom n, e.g.
+  "highlight the 3 best months"); positive and negative values in two colours (mode
+  diverging, hues [positive, negative], default blue and red). Gradients, highlights
+  and positive/negative colours work on bar charts with one value column: switch a
+  line chart to bar for them and say so. Available hues: green, blue, orange,
+  purple, red, teal, gray; for another colour take the nearest and say so. If the
   change needs numbers the queries do not have, use offer_calculation instead. If it
   is unclear which chart or what change is meant, clarify. In reply, say in one
   sentence what you changed.

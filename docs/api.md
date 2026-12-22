@@ -260,7 +260,11 @@ stored query rows (see the Insight Agent in [agents.md](agents.md)); runs from
 before charts get a chart suggested from their stored rows. Titles state the
 message (IBCS "say"), value axes start at zero on round steps, a legend appears
 only for 2-3 series, and colour is never the only cue (legend and axis labels;
-palette checked for colour-blind separation). The PDF carries its title, author
+palette checked for colour-blind separation). A chart's own colours
+(`ChartSpec.colors`, set in the chat: one hue, shading by value, highlights,
+positive/negative; see [agents.md](agents.md)) are drawn the same way in the PDF,
+the PowerPoint deck (per-bar fills of the native chart) and the Excel workbook
+(per-bar data points). The PDF carries its title, author
 and subject as metadata.
 
 - Built only from the recorded run history (`app/reports/content.py` reads the

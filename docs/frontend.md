@@ -151,6 +151,7 @@ frontend/
       workflow.js       workflow nodes in display order; the picture of one run (file or database), tested
       uploads.js        uploaded files as datasets, profile summary, file checks, tested
       charts.js         chart data from query rows, as in the PDF; edit helpers, tested
+      chartColors.js    a chart's colour rule -> series and bar colours, as in the PDF; tested
     components/
       Sidebar.jsx       new analysis, analyses, data sources
       Header.jsx        title, theme switch
@@ -222,7 +223,11 @@ remove; "Add chart" adds one from the results. Changes are a draft until Save,
 which stores a new version (the server checks every chart); "Edited" marks charts
 that differ from the agents'. Undo and "Reset to original" go back. Colours:
 the PDF's green, orange and blue, with their own dark-mode steps, both checked
-with the dataviz palette validator.
+with the dataviz palette validator. "Colour" in the form sets one hue for the
+chart; shading by value, highlights and positive/negative colours are asked for in
+the chat (the form shows them as "(from the chat)" and keeps them). An edit that
+the colours no longer fit (a line, a second value column, other categories for a
+named highlight) puts the chart back to the default colours, so Save is accepted.
 
 "Export" in the report head (and in the final report) opens a small menu: PDF,
 PowerPoint, Excel. Each is a plain link to `GET /api/runs/{id}/report.{format}`
