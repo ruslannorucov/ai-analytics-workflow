@@ -5,7 +5,7 @@ chart and number on it is the result of an analysis they ran, and one dashboard 
 analyses of different data sources.
 
 Built in five steps. **Done: create a dashboard and add results to it (1), add from the
-dashboard and edit it (2).** Next: the chat (3), the daily refresh with a short insight per
+dashboard and edit it (2), its chat (3).** Next: the daily refresh with a short insight per
 chart (4), a whole dashboard from a written brief (5).
 
 ```
@@ -29,7 +29,9 @@ finished analysis: "Add to dashboard" under a chart, + beside a key number
 | `app/dashboards/layout.py` | The placement rule. A pure function. |
 | `app/dashboards/models.py` | What a card holds (`CardContent`), what a person changed on it (`CardEdit`) and what the page gets (`DashboardView`). |
 | `app/api/dashboards.py` | The endpoints ([api.md](api.md#endpoints)). |
-| `app/dashboards/chat.py`, `agent.py` | The chat of a dashboard, kept for step 3. No page uses it yet. |
+| `app/dashboards/chat.py` | The chat: answers, offers a new analysis, starts it after a yes. |
+| `app/dashboards/context.py` | What the chat knows: the cards and the results of the analyses behind them. |
+| `app/dashboards/agent.py` | Its one LLM call: the prompt and `DashboardDecision`. |
 
 ## A card is a copy
 
@@ -103,24 +105,56 @@ is only a copy, and the analysis still has the result.
 Before an analysis is deleted, the sidebar says which dashboards show its results
 (`dashboards` in `GET /analyses/{id}`). The cards stay.
 
+## The chat
+
+The robot button on a dashboard opens its chat. A dashboard has one chat, created by its
+first question; an empty dashboard has none, because there is nothing to ask about.
+
+```
+question
+   |  context.py: the cards (title, day, SQL, rows), then every result of the analyses
+   |              behind them, then the data sources a new analysis can use
+   v
+ agent.py: one LLM call decides
+   answer          from what is listed, with its sources
+   clarify         one question back, e.g. which chart, or which data source
+   offer_analysis  the answer needs new numbers: title, brief and data source. Nothing starts.
+   start_analysis  the user said yes to the offer just made
+```
+
+- **Where answers come from.** First the cards, then the other stored results of the same
+  analyses, and of the analyses started for this dashboard, also when they are not on it. No
+  query runs. Each answer lists its sources with their data source and day: a card is shown
+  on the page, an analysis opens.
+- **Consent is a rule of the code, not of the prompt.** Only the button "Start new analysis"
+  or a yes right after the offer starts an analysis, and exactly the one that was offered.
+  It opens on its own page, where its plan and SQL are approved as usual. Its report offers
+  "Add to <dashboard>", and the chat knows its result once it is finished.
+- **An offer names its data source**, one of those on the dashboard. If a question fits
+  several, the chat asks; code never picks one. A file that was removed cannot be analysed.
+- **Numbers are checked by code.** A number that is neither on a card nor in a result is
+  listed under the answer ("Not found on the dashboard or in its analyses").
+- **Large dashboards.** The prompt has room for about 25,000 tokens (`MAX_ROWS_TEXT`,
+  `MAX_RESULTS_TEXT`). A long chart is then listed with its first and last rows and its highest
+  and lowest values; results that do not fit are only named, with a link.
+
+The chat is stored like the chat of an analysis: a row of `app.analyses` with kind
+`dashboard`, no runs and no data source, whose `for_dashboard_id` is the dashboard (migration
+022). `app/chat/base.py` holds what both chats share: recording, editing the newest question,
+trying again, the token budget.
+
 ## What was there before
 
 Until December 2026 the app had one fixed daily dashboard for the restaurant demo, defined in
 the dataset template. It is gone. Its table `app.dashboard_snapshots` stays unused, and
-analyses that were started from it still say "From the daily dashboard".
-
-## The chat, kept for step 3
-
-`DashboardChat` answers from the content of a dashboard and never starts anything by itself:
-when a question needs new numbers it offers a new analysis, and starts exactly that brief
-after a "yes". Consent is a rule of the code, not of the prompt. Numbers in an answer that
-are not on the dashboard are listed under it. `app/chat/base.py` holds what it shares with
-the analysis chat.
+analyses that were started from it still say "From the daily dashboard". Its chats stay stored
+but are not shown.
 
 ## Tests
 
 - `tests/test_dashboards.py`: placement, copying, mixed data sources, edits (all or nothing), what
   can be added, refusals, the endpoints.
-- `tests/test_dashboard_chat.py`: the chat with a fake LLM.
+- `tests/test_dashboard_chat.py`: the chat with a fake LLM: sources, number check, what it reads,
+  no analysis without a yes, the data source of an offer, the endpoints.
 - `frontend/src/state/dashboard.test.js`: what the browser sends, groups, long lists, the draft
   of the Edit mode, the search of "Add chart".

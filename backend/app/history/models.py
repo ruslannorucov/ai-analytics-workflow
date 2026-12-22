@@ -24,14 +24,15 @@ class Analysis(_Record):
     id: UUID
     title: str
     brief: str
-    dataset: str
+    dataset: str | None  # None only for the chat of a dashboard: its cards name their own
     kind: str  # analysis | dashboard (the chat of a dashboard, without runs)
     created_at: dt.datetime
-    # The dashboard it is the chat of, or whose chat started it. So far only the daily
-    # dashboard of December 2026, which is gone; its analyses stay.
+    # Started from the chat of the fixed daily dashboard of December 2026, which is gone.
     dashboard: str | None = None
     dashboard_day: dt.date | None = None
-    for_dashboard_id: UUID | None = None  # started with "Add chart" of this dashboard (app.dashboards)
+    # The dashboard (app.dashboards) it was started for, with "Add chart" or in its chat;
+    # for a chat (kind dashboard): the dashboard it is about.
+    for_dashboard_id: UUID | None = None
 
 
 class AnalysisSummary(Analysis):
@@ -192,6 +193,13 @@ class RunEvent(_Record):
     node_id: str | None
     payload: dict[str, Any]
     created_at: dt.datetime
+
+
+class RunOfAnalysis(_Record):
+    """A run with the name of its analysis."""
+
+    run: Run
+    analysis_title: str
 
 
 class FinishedRun(_Record):

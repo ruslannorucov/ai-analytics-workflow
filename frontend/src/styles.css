@@ -1832,6 +1832,22 @@ code {
   font-size: 13px;
   color: var(--wait);
 }
+.chat-sources {
+  margin: 0;
+  padding: 0 0 0 10px;
+  list-style: none;
+  border-left: 2px solid var(--bd);
+}
+.chat-sources li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 8px;
+}
+.chat-sources .link-btn {
+  margin-left: -4px; /* the padding of the button */
+  text-align: left;
+}
 .chat-card {
   display: flex;
   flex-direction: column;
@@ -2187,7 +2203,7 @@ code {
 .dash {
   max-width: 1400px;
   margin: 0 auto;
-  padding: 20px clamp(14px, 3vw, 36px) 60px;
+  padding: 20px clamp(14px, 3vw, 36px) 100px; /* room for the chat button below the last card */
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -2244,6 +2260,10 @@ code {
 }
 .dash-card.is-open {
   border-color: var(--pr);
+}
+.dash-card.is-marked {
+  border-color: var(--pr);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--pr) 30%, transparent);
 }
 .dash-card.is-removed {
   border-style: dashed;

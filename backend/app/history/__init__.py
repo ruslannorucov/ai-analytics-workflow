@@ -13,6 +13,7 @@ from .models import (
     ReportEdit,
     Run,
     RunEvent,
+    RunOfAnalysis,
     RunStep,
     Upload,
 )
@@ -49,6 +50,7 @@ __all__ = [
     "RunHistoryError",
     "RunHistoryUnavailableError",
     "RunNotFoundError",
+    "RunOfAnalysis",
     "RunRepository",
     "RunStep",
     "Upload",

@@ -126,6 +126,17 @@ export const addDashboardCard = (id, card) =>
   request(`/dashboards/${id}/cards`, { method: 'POST', body: JSON.stringify(card) });
 export const removeDashboardCard = (id, cardId) => request(`/dashboards/${id}/cards/${cardId}`, { method: 'DELETE' });
 
+/** The chat of a dashboard: { items: [messages, oldest first] }. */
+export const listDashboardMessages = (id) => request(`/dashboards/${id}/messages`);
+/** Ask about a dashboard: returns { items: [your question, the answer] }. editOf: as in sendMessage. */
+export const sendDashboardMessage = (id, text, editOf = null) =>
+  request(`/dashboards/${id}/messages`, { method: 'POST', body: JSON.stringify({ text, edit_of: editOf }) });
+export const retryDashboardMessage = (id, messageId) =>
+  request(`/dashboards/${id}/messages/${messageId}/retry`, { method: 'POST' });
+/** The "Start new analysis" button of an offer: the answer's details.analysis_id is the new analysis. */
+export const acceptDashboardOffer = (id, messageId) =>
+  request(`/dashboards/${id}/messages/${messageId}/accept`, { method: 'POST' });
+
 /** Uploaded Excel/CSV files, newest first: { items: [{ id, name, filename, profile, ... }] }. */
 export const listUploads = () => request('/uploads');
 /**
