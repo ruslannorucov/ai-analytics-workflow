@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   clickText, dateText, filterChips, keep, menuEntries, nextClick, NO_FILTERS, onlyCards, readKept, sameActive, sameFilters,
-  savedFilters, skippedText, valuesOf, valuesText, withCard, withDate, without, withValues,
+  sameNumbers,  savedFilters, skippedText, valuesOf, valuesText, withCard, withDate, without, withValues,
 } from './filters';
 
 const WEEK = { preset: 'last_7_days' };
@@ -30,11 +30,13 @@ describe('a set of filters', () => {
     const a = { date: { preset: 'last_7_days', start: null, end: null }, fields: [{ field: 'x', values: ['1', '2'] }, { field: 'b', values: ['3'] }] };
     const b = { date: WEEK, fields: [{ field: 'b', values: ['3'] }, { field: 'x', values: ['2', '1'] }] };
     expect(sameFilters(a, b)).toBe(true);
+    expect(sameFilters(withDate(b, { last: 4, unit: 'week' }), withDate(b, { last: 4, unit: 'month' }))).toBe(false);
     expect(sameFilters(a, withDate(b, { start: '2026-11-01', end: '2026-11-30' }))).toBe(false);
   });
 
   it('reads as words', () => {
     expect(dateText({ start: '2026-11-01', end: '2026-11-30' })).toBe('1 Nov 2026 – 30 Nov 2026');
+    expect([{ last: 4, unit: 'week' }, { last: 1, unit: 'week' }, { preset: 'all_dates' }].map(dateText)).toEqual(['Last 4 weeks', 'Last week', 'All dates']);
     expect(valuesText(['dine_in', 'delivery'])).toBe('dine in, delivery');
     expect(valuesText(['a', 'b', 'c', 'd'])).toBe('a, b and 2 more');
     expect(filterChips({ date: WEEK, fields: [{ field: 'branch', values: ['Khatai'] }] }, options)).toEqual([
@@ -51,6 +53,8 @@ describe('the filters of the page', () => {
     expect(sameActive(saved, { ...saved, cards: { ...saved.cards, b: NO_FILTERS } })).toBe(true);
     expect(sameActive(saved, withCard(saved, 'a', NO_FILTERS))).toBe(false);
     expect(onlyCards(saved, [card('b')]).cards).toEqual({});
+    const byYear = { ...saved, filters: { ...saved.filters, slicer: 'year' } }; // to be saved, but nothing to calculate
+    expect([sameActive(saved, byYear), sameNumbers(saved, byYear)]).toEqual([false, true]);
   });
 
   it('are kept while the tab is open, also without storage', () => {

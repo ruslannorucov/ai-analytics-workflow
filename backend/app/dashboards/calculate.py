@@ -58,14 +58,24 @@ class Sources:
 
     def open(self, dataset: str) -> tuple[DataSource, dt.date | None]:
         """The source and the newest day of its data."""
+        days = self.days(dataset)
+        return self._source(dataset), days[1] if days else None
+
+    def days(self, dataset: str) -> tuple[dt.date, dt.date] | None:
+        """The first and the newest day of its data. None: it has none, or does not say."""
+        self._source(dataset)
+        sql = self._datasets.get(dataset).coverage_sql()
+        rows = self.run(dataset, sql).rows if sql else []
+        if not rows or rows[0][1] is None:
+            return None
+        first, last = (day.date() if isinstance(day, dt.datetime) else day for day in rows[0])
+        return first, last
+
+    def _source(self, dataset: str) -> DataSource:
         try:
-            source = self._datasets.data_source(dataset)
-            sql = self._datasets.get(dataset).coverage_sql()
+            return self._datasets.data_source(dataset)
         except DatasetError:
             raise CannotCalculateError("Its data source was removed.") from None
-        rows = self.run(dataset, sql).rows if sql else []
-        last = rows[0][1] if rows else None
-        return source, last.date() if isinstance(last, dt.datetime) else last
 
     def fields(self, dataset: str) -> SourceFields:
         """What this data source can be filtered by."""
@@ -130,7 +140,8 @@ def calculate(card: Card, filters: CardFilters, sources: Sources) -> CardResult:
             raise CannotCalculateError("The data source has no data.")
         sql = move_sql(sql, source.sql_dialect, card.rolling.move, data_end)
     if filters:
-        sql, outcome = apply_filters(sql, source.sql_dialect, card, filters, sources.fields(dataset), newest)
+        sql, outcome = apply_filters(sql, source.sql_dialect, card, filters, sources.fields(dataset),
+                                     sources.days(dataset))
         if not outcome.applied and card.mode == "fixed" and not card.outcome.applied:
             return CardResult(query=card.now.query, metric=card.now.metric, at=card.data_at, data_end=card.data_end,
                               tried_at=_now(), filters=filters, outcome=outcome)
@@ -158,9 +169,10 @@ def calculate(card: Card, filters: CardFilters, sources: Sources) -> CardResult:
 
 
 def apply_filters(sql: str, dialect: str, card: Card, filters: CardFilters, source: SourceFields,
-                  newest: dt.date | None) -> tuple[str, FilterOutcome]:
-    """The SQL with every filter that fits, and which ones did not. newest: the newest day of the data."""
+                  data: tuple[dt.date, dt.date] | None) -> tuple[str, FilterOutcome]:
+    """The SQL with every filter that fits, and which ones did not. data: its first and its newest day."""
     outcome = FilterOutcome()
+    newest = data[1] if data else None
     if filters.date is not None:
         try:
             if card.mode == "fixed" and card.rolling.why_not is None and not filters.own_date:
@@ -172,6 +184,8 @@ def apply_filters(sql: str, dialect: str, card: Card, filters: CardFilters, sour
                 raise CannotFilterError("Its data source does not say how new its data is.")
             sql = filter_by_dates(sql, dialect, source.views, *days)
             start, end = days
+            if filters.date.preset == "all_dates":
+                start, end = data
             outcome.start, outcome.end = start, min(end, newest) if newest and newest >= start else end
         except CannotFilterError as exc:
             outcome.skipped.append(SkippedFilter(filter="date", label="Date", why=str(exc)))

@@ -16,27 +16,41 @@ CardSize = Literal["number", "wide", "half"]
 PeriodMode = Literal["rolling", "fixed"]
 MAX_CARD_TITLE = 120
 MAX_BRIEF = 300
-DatePreset = Literal["last_7_days", "last_30_days", "last_90_days", "this_month", "last_month", "this_year"]
+DatePreset = Literal["last_7_days", "last_30_days", "last_90_days", "this_month", "last_month", "this_year",
+                     "all_dates"]
+DateUnit = Literal["day", "week", "month", "year"]
 
 
 class DateFilter(BaseModel):
-    """A period: a preset, counted back from the newest day of each data source, or fixed days."""
+    """A period: a preset or "the last 4 weeks", both counted back from the newest day of each data
+    source, or fixed days."""
 
     model_config = ConfigDict(frozen=True)
 
     preset: DatePreset | None = None
+    last: int | None = Field(default=None, ge=1, le=999, description="With unit: the last 4 weeks.")
+    unit: DateUnit | None = None
     start: dt.date | None = None
     end: dt.date | None = Field(default=None, description="The last day, included.")
 
     @model_validator(mode="after")
     def _one_way(self):
-        if self.preset is not None and (self.start or self.end):
-            raise ValueError("A date filter is a preset or two days, not both.")
-        if self.preset is None and (self.start is None or self.end is None):
+        ways = [self.preset is not None, self.last is not None or self.unit is not None,
+                self.start is not None or self.end is not None]
+        if sum(ways) > 1:
+            raise ValueError("A date filter is a preset, a number of the last units, or two days: only one of them.")
+        if (self.last is None) != (self.unit is None):
+            raise ValueError("The last how many of what? A date filter needs both, last and unit.")
+        if not (ways[0] or ways[1]) and (self.start is None or self.end is None):
             raise ValueError("A date filter needs its first and its last day.")
         if self.start and self.start > self.end:
             raise ValueError("The first day is after the last one.")
         return self
+
+    @property
+    def is_relative(self) -> bool:
+        """Its days depend on how new the data is."""
+        return self.start is None
 
 
 class FieldFilter(BaseModel):
@@ -61,6 +75,8 @@ class Filters(BaseModel):
 
     date: DateFilter | None = None
     fields: tuple[FieldFilter, ...] = Field(default=(), max_length=10)
+    slicer: Literal["day", "month", "year"] | None = Field(
+        default=None, description="Of a dashboard: the steps of its date slicer. It filters nothing. None: the page decides.")
 
     @field_validator("fields")
     @classmethod
@@ -279,6 +295,8 @@ class ClickTarget(BaseModel):
 class FilterOptions(BaseModel):
     fields: list[FilterField]
     date_cards: list[UUID] = Field(description="The cards a date filter fits.")
+    first_day: dt.date | None = Field(description="Of the data behind these cards, all data sources together.")
+    last_day: dt.date | None
     clicks: dict[UUID, ClickTarget] = Field(description="The charts whose bars or points filter the others.")
 
 
