@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { editDashboard, getDashboard, refreshDashboard, saveFilters, writeInsights } from '../api/client';
-import { sourceLine } from '../state/charts';
+import { leftOutNote, sourceLine } from '../state/charts';
 import { cardGroups, changeCard, draftCard, draftChanges, draftProblem, newDraft, periodText, summary } from '../state/dashboard';
 import { nextClick } from '../state/filters';
 import { analysesOf, isPlanShown } from '../state/plan';
@@ -399,6 +399,7 @@ function NumberCard({ card, filters, marked, edit, onAnalysis }) {
 function ChartCard({ card, filters, marked, edit, onAnalysis }) {
   const [showData, setShowData] = useState(false);
   const { chart, query } = card;
+  const leftOut = leftOutNote(chart, query);
   if (edit?.removed) return <RemovedCard name={chart.title} size={card.size} onKeep={edit.onKeep} />;
   return (
     <article id={`card-${card.id}`}
@@ -407,6 +408,7 @@ function ChartCard({ card, filters, marked, edit, onAnalysis }) {
         <div>
           <h3>{chart.title}</h3>
           {chart.caption && <p className="muted small">{chart.caption}</p>}
+          {leftOut && <p className="muted small">{leftOut}</p>}
           {filters && <CardFilterNote card={card} options={filters.options} />}
           <Insight text={card.insight} />
         </div>

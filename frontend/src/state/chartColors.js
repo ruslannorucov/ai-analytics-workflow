@@ -36,6 +36,19 @@ export function seriesColors(chart, fallback) {
   return chart.y.map((_, i) => (i < hues.length ? hue(hues[i]) : fallback[i % fallback.length]));
 }
 
+// The place in the default palette (green, orange, blue, violet, magenta) that looks most like a hue.
+const NEAREST_DEFAULT = { green: 0, teal: 0, orange: 1, red: 1, blue: 2, purple: 3 };
+
+/**
+ * Colours for a chart with one line per category, in order: the hue a person chose, then the
+ * default palette without its colour closest to that hue, so that no two lines look alike.
+ */
+export function lineColors(chart, fallback) {
+  const chosen = chart.colors?.mode === 'series' ? chart.colors.hues?.[0] : null;
+  if (!chosen) return fallback;
+  return [hue(chosen), ...fallback.filter((_, i) => i !== NEAREST_DEFAULT[chosen])];
+}
+
 /** One colour per bar for by_value, highlight and diverging; null for the other charts. */
 export function pointColors(chart, rows) {
   const colors = chart.colors;

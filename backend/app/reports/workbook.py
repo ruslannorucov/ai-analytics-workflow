@@ -33,7 +33,7 @@ from openpyxl.worksheet.table import Table, TableStyleInfo
 
 from app.models.agent_outputs import JsonScalar, QueryOutput
 
-from .charts import chart_colors
+from .charts import Plot, bar_colors, plot
 from .content import FinalReportContent, ReportContent
 from .text import (
     evidence_text,
@@ -54,6 +54,7 @@ NOTE = Font(size=9, color=MUTED)
 BOLD = Font(bold=True)
 CODE = Font(name="Consolas", size=10)
 WRAP = Alignment(wrap_text=True, vertical="top")
+CHART_COLUMNS = 11  # the width of a chart, in columns
 TEXT_WIDTH = 110  # the text column of report sheets
 _FORMULA_START = ("=", "+", "-", "@")
 _SHEET_CHARS = re.compile(r"[\[\]:*?/\\]")
@@ -196,12 +197,14 @@ class _Book:
             for figure, spec in figures:
                 if spec.query != query.purpose:
                     continue
-                chart = _chart(ws, spec, query, header, last)
+                drawn = plot(spec, query)
+                chart = (_line_per_category(ws, drawn, spec.x, top, anchor_col + CHART_COLUMNS) if drawn.by
+                         else _chart(ws, spec, query, drawn, header, last))
                 if chart is None:
                     continue
                 chart.title = f"Figure {figure}: {spec.title}"
                 ws.add_chart(chart, f"{get_column_letter(anchor_col)}{top}")
-                top += 20
+                top += max(20, len(drawn.labels) + 3) if drawn.by else 20
 
     def shared_sheets(self, results: list[tuple[int | None, ReportContent]]) -> None:
         """Metrics, SQL and data quality of every result (with a Result column in a final report)."""
@@ -265,7 +268,7 @@ class _Book:
 # -- helpers --------------------------------------------------------------------------------------
 
 
-def _chart(ws, spec, query: QueryOutput, header: int, last: int):
+def _chart(ws, spec, query: QueryOutput, drawn: Plot, header: int, last: int):
     """A native Excel chart of the figure's columns, read from the data on the sheet."""
     columns = query.columns
     if spec.x not in columns or any(c not in columns for c in spec.y):
@@ -280,19 +283,15 @@ def _chart(ws, spec, query: QueryOutput, header: int, last: int):
             chart.y_axis.scaling.orientation = "minMax"
             chart.x_axis.scaling.orientation = "maxMin"  # the first row on top
     last = last if spec.type == "line" else min(last, header + 15)  # as the report: at most 15 bars
-    series_hex, bar_hex = chart_colors(spec, query)
+    bar_hex = bar_colors(spec, query)
     for i, column in enumerate(spec.y):
         index = columns.index(column) + 1
         data = Reference(ws, min_col=index, min_row=header, max_row=last)
         chart.add_data(data, titles_from_data=True)
         series = chart.series[-1]
-        color = series_hex[i].lstrip("#").upper()
+        color = drawn.series[i].color.lstrip("#").upper()
         if spec.type == "line":
-            series.graphicalProperties.line.solidFill = color
-            series.graphicalProperties.line.width = 28575  # 2.25 pt
-            series.smooth = False
-            if column == spec.benchmark:
-                series.graphicalProperties.line.dashStyle = "dash"
+            _style_line(series, color, drawn.series[i].dashed)
         else:
             series.graphicalProperties.solidFill = color
             series.graphicalProperties.line.solidFill = color
@@ -304,6 +303,36 @@ def _chart(ws, spec, query: QueryOutput, header: int, last: int):
     categories = Reference(ws, min_col=columns.index(spec.x) + 1, min_row=header + 1, max_row=last)
     chart.set_categories(categories)
     chart.legend = chart.legend if len(spec.y) > 1 else None
+    return _finish(chart)
+
+
+def _line_per_category(ws, drawn: Plot, x: str, top: int, col: int):
+    """A line per category (sales by month and branch): the rows of the sheet have one category under
+    the other, so the chart reads its own small table, one column per line, to the right of it."""
+    ws.cell(top, col, _safe(humanize(x))).font = BOLD
+    for r, label in enumerate(drawn.labels, start=top + 1):
+        ws.cell(r, col, _safe(label))
+    chart = LineChart()
+    last = top + len(drawn.labels)
+    for c, line in enumerate(drawn.series, start=col + 1):
+        ws.cell(top, c, _safe(line.name)).font = BOLD
+        for r, value in enumerate(line.values, start=top + 1):
+            ws.cell(r, c, value)
+        chart.add_data(Reference(ws, min_col=c, min_row=top, max_row=last), titles_from_data=True)
+        _style_line(chart.series[-1], line.color.lstrip("#").upper(), line.dashed)
+    chart.set_categories(Reference(ws, min_col=col, min_row=top + 1, max_row=last))
+    return _finish(chart)
+
+
+def _style_line(series, color: str, dashed: bool) -> None:
+    series.graphicalProperties.line.solidFill = color
+    series.graphicalProperties.line.width = 28575  # 2.25 pt
+    series.smooth = False
+    if dashed:
+        series.graphicalProperties.line.dashStyle = "dash"
+
+
+def _finish(chart):
     chart.y_axis.delete = False
     chart.x_axis.delete = False
     chart.height, chart.width = 9, 18
