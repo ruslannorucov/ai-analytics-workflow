@@ -11,7 +11,7 @@ export const useSession = () => useContext(SessionContext);
 /** May this person ask, approve, upload and build? A viewer looks, filters and exports. */
 export const useCanWork = () => useSession().can_work;
 
-export const MIN_PASSWORD_LENGTH = 10; // app/auth/passwords.py
+export const MIN_PASSWORD_LENGTH = 15; // app/auth/password_rules.py, which also refuses well-known passwords
 
 export const ROLES = [
   { id: 'owner', name: 'Owner', can: 'Everything, and decides who has access' },
@@ -33,7 +33,7 @@ export const linkToken = (hash) => new URLSearchParams(hash.replace(/^#/, '')).g
 
 /** What is wrong with a new password, or null. */
 export function passwordProblem(password, repeated) {
-  if (password.length < MIN_PASSWORD_LENGTH) return `Use at least ${MIN_PASSWORD_LENGTH} characters. A few words are easy to remember.`;
+  if (password.length < MIN_PASSWORD_LENGTH) return `Use at least ${MIN_PASSWORD_LENGTH} characters.`;
   if (password !== repeated) return 'The two passwords are not the same.';
   return null;
 }

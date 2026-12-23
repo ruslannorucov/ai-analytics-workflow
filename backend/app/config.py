@@ -95,6 +95,12 @@ class Settings(BaseSettings):
     # DEMO_ACCESS_CODE is its name on servers that were set up before the logins (M2).
     setup_code: SecretStr | None = Field(
         default=None, validation_alias=AliasChoices("setup_code", "demo_access_code"))
+    # A browser is logged out when it is not used for so long, and in any case after the maximum.
+    session_idle_hours: PositiveInt = 7 * 24
+    session_max_hours: PositiveInt = 30 * 24
+    # The request header in which the hosting puts the visitor's address, for the limit of wrong
+    # passwords. Only a header the hosting always sets itself: X-Forwarded-For can be made up.
+    client_ip_header: str | None = None
 
     @field_validator("datasets", "llm_allowed_models", "llm_fallback_models", mode="before")
     @classmethod

@@ -8,6 +8,7 @@ After `npm run build` in frontend/, http://127.0.0.1:8000 also serves the web
 interface, as in production (see app/web.py).
 """
 
+import datetime as dt
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -41,7 +42,7 @@ from .api import (
 )
 from .api.deps import forbid_cross_site, require_owner, require_viewer
 from .api.errors import register_error_handlers
-from .web import ApiPrefixMiddleware, mount_frontend
+from .web import ApiPrefixMiddleware, SecurityHeadersMiddleware, mount_frontend
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +63,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.run_repository = RunRepository(app_settings.app_database_url.get_secret_value())
         code = app_settings.setup_code
         app.state.auth = AuthService(UserRepository(app.state.run_repository.transaction),
-                                     setup_code=code.get_secret_value() if code else None)
+                                     setup_code=code.get_secret_value() if code else None,
+                                     session_idle=dt.timedelta(hours=app_settings.session_idle_hours),
+                                     session_max=dt.timedelta(hours=app_settings.session_max_hours))
         if app_settings.access_mode == "open":
             logger.warning("ACCESS_MODE=open: everybody who reaches this server may do everything")
         # Uploaded Excel/CSV files are datasets too, read with DuckDB (M1 Excel Agent).
@@ -110,6 +113,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # One address for everything (Phase 7): /api/... reaches the routes above,
     # every other path is the built web interface, when there is one.
     app.add_middleware(ApiPrefixMiddleware)
+    app.add_middleware(SecurityHeadersMiddleware)
     mount_frontend(app)
     return app
 

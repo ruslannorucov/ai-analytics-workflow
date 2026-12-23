@@ -13,12 +13,13 @@ import base64
 import hashlib
 import hmac
 import secrets
-
-MIN_PASSWORD_LENGTH = 10
-MAX_PASSWORD_LENGTH = 200
+import threading
 
 _N, _R, _P = 2**14, 8, 5
 _KEY_BYTES = 32
+# Every hash takes 16 MB while it is calculated: many logins at the same moment wait for each
+# other instead of filling the memory of a small server.
+_AT_ONCE = threading.BoundedSemaphore(2)
 
 
 def hash_password(password: str) -> str:
@@ -41,7 +42,8 @@ def hash_token(token: str) -> str:
 
 
 def _derive(password: str, salt: bytes, n: int, r: int, p: int) -> bytes:
-    return hashlib.scrypt(password.encode(), salt=salt, n=n, r=r, p=p, dklen=_KEY_BYTES, maxmem=256 * n * r)
+    with _AT_ONCE:
+        return hashlib.scrypt(password.encode(), salt=salt, n=n, r=r, p=p, dklen=_KEY_BYTES, maxmem=256 * n * r)
 
 
 def _encode(value: bytes) -> str:

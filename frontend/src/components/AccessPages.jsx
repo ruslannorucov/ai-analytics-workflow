@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 
 import { acceptLink, checkLink, logIn, setUp } from '../api/client';
-import { passwordProblem } from '../state/session';
+import { MIN_PASSWORD_LENGTH, passwordProblem } from '../state/session';
 import { LogoIcon } from './icons';
 import { Notice } from './Notice';
 
@@ -58,7 +58,7 @@ export function NewPassword({ password, repeated, onPassword, onRepeated }) {
   return (
     <>
       <Field label="New password" type="password" autoComplete="new-password" value={password} maxLength={200}
-        hint="At least 10 characters. A few words are easy to remember."
+        hint={`At least ${MIN_PASSWORD_LENGTH} characters. A sentence of a few words is strong and easy to remember.`}
         onChange={(event) => onPassword(event.target.value)} />
       <Field label="The same password again" type="password" autoComplete="new-password" value={repeated} maxLength={200}
         onChange={(event) => onRepeated(event.target.value)} />

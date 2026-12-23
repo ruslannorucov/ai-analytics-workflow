@@ -7,7 +7,7 @@ from uuid import UUID
 from pydantic import AfterValidator, BaseModel, Field, model_validator
 
 from app.auth import MIN_PASSWORD_LENGTH, Role, SetupState, User
-from app.auth.passwords import MAX_PASSWORD_LENGTH
+from app.auth.password_rules import MAX_PASSWORD_LENGTH
 from app.dashboards import (
     MAX_CARDS,
     ActiveFilters,

@@ -35,9 +35,9 @@ describe('one-time links', () => {
 
 describe('people', () => {
   it('checks a new password', () => {
-    expect(passwordProblem('short', 'short')).toMatch('at least 10');
-    expect(passwordProblem('long enough 1', 'long enough 2')).toMatch('not the same');
-    expect(passwordProblem('long enough 1', 'long enough 1')).toBeNull();
+    expect(passwordProblem('short', 'short')).toMatch('at least 15');
+    expect(passwordProblem('long enough now 1', 'long enough now 2')).toMatch('not the same');
+    expect(passwordProblem('long enough now 1', 'long enough now 1')).toBeNull();
   });
   it('makes initials', () => {
     expect(initials('Ruslan')).toBe('R');

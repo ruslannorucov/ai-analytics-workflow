@@ -5,7 +5,7 @@ Users live in the platform's own database, so it also works on a customer's own 
 """
 
 from .models import Invitation, Role, User
-from .passwords import MIN_PASSWORD_LENGTH
+from .password_rules import MIN_PASSWORD_LENGTH
 from .repository import UserExistsError, UserNotFoundError, UserRepository, UserSwitchedOffError
 from .service import (
     AuthError,
@@ -14,6 +14,7 @@ from .service import (
     LinkNotValidError,
     SetupState,
     TooManyAttemptsError,
+    WeakPasswordError,
     WrongCredentialsError,
 )
 
@@ -32,5 +33,6 @@ __all__ = [
     "UserNotFoundError",
     "UserRepository",
     "UserSwitchedOffError",
+    "WeakPasswordError",
     "WrongCredentialsError",
 ]

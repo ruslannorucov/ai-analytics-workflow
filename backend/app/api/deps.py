@@ -90,8 +90,21 @@ DashboardRefresherDep = Annotated[DashboardRefresher, Depends(get_dashboard_refr
 # require_member. tests/test_auth_api.py walks through all routes and fails for one that
 # is open by mistake.
 
-SESSION_COOKIE = "session"
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+
+
+def session_cookie(request: Request) -> str:
+    """The name of the cookie. Browsers accept a name with __Host- only over https, from this very
+    address and for all of it, so no neighbouring site can plant one."""
+    return "__Host-session" if request.url.scheme == "https" else "session"
+
+
+def get_client_address(request: Request) -> str:
+    header = request.app.state.settings.client_ip_header
+    return (header and request.headers.get(header)) or (request.client.host if request.client else "unknown")
+
+
+ClientAddress = Annotated[str, Depends(get_client_address)]
 
 
 def get_auth(request: Request) -> AuthService:
@@ -103,7 +116,7 @@ AuthServiceDep = Annotated[AuthService, Depends(get_auth)]
 
 def get_current_user(request: Request, auth: AuthServiceDep) -> User | None:
     """The user of the session cookie; asked once per request, however many dependencies need it."""
-    return auth.user_of(request.cookies.get(SESSION_COOKIE))
+    return auth.user_of(request.cookies.get(session_cookie(request)))
 
 
 CurrentUser = Annotated[User | None, Depends(get_current_user)]

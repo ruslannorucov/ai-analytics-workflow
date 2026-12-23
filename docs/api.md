@@ -169,6 +169,8 @@ without showing any secret.
 | `LLM_RETRIES_BEFORE_FALLBACK` | `1` | Retries on a model that has a fallback before the switch. |
 | `ACCESS_MODE` | `private` | Who may look without a login: `private`, `public_view` or `open`. See [logins.md](logins.md). |
 | `SETUP_CODE` | none | Creates the first owner. Its old name `DEMO_ACCESS_CODE` works too. |
+| `SESSION_IDLE_HOURS`, `SESSION_MAX_HOURS` | `168`, `720` | A browser is logged out after 7 days without use, and after 30 days in any case. |
+| `CLIENT_IP_HEADER` | none | Header with the visitor's address, set by the proxy (`CF-Connecting-IP` on Render). |
 | `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR`. |
 | `LOG_FORMAT` | `text` | `json` writes one JSON object per line (time, level, logger, message, `run_id`, exception); set on Render. |
 | `MAX_QUESTION_LENGTH` | `2000` | Longest question `POST /runs` accepts. |

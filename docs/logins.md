@@ -23,16 +23,24 @@ Browser                         FastAPI                               PostgreSQL
   | <--- 200, 401 or 403 -------- |                                      |
 ```
 
-- **Passwords** are stored as scrypt hashes with a salt of their own (`app/auth/passwords.py`). scrypt
-  needs 16 MB of memory for each try, which makes guessing from a stolen database slow and expensive.
-  A password has at least 10 characters.
+- **Passwords** are stored as scrypt hashes with a salt of their own (`app/auth/passwords.py`), never
+  encrypted: what is encrypted can be decrypted by whoever has the key. scrypt needs 16 MB of memory for
+  each try, which makes guessing from a stolen database slow and expensive.
+- **A new password** (`app/auth/password_rules.py`) has at least 15 characters and is not a well-known one
+  (5,329 of them in `common_passwords.txt`), a repetition, or almost the person's name. There are no rules
+  about digits or symbols and no change every few months, as the standards ask.
 - **Sessions** are rows, not signed tokens (JWT): the owner can end one at once by switching a person
-  off, and a new password ends all others. A login lasts 30 days.
-- **The cookie** is `HttpOnly` (JavaScript cannot read it), `Secure` on https and `SameSite=Lax`. The
-  database holds only a hash of its token, so a copy of the database opens no session.
-- **Wrong passwords**: after 5 for one e-mail address, that address waits 15 minutes. This is kept in
-  memory, so a restart forgets it, and anybody who knows an address can make it wait.
-- **Other websites** cannot make a logged-in browser change something (`forbid_cross_site`).
+  off, and a new password ends all others. A browser that is not used for 7 days is logged out, and
+  every browser after 30 days (`SESSION_IDLE_HOURS`, `SESSION_MAX_HOURS`; use hours in a bank).
+- **The cookie** is `HttpOnly` (JavaScript cannot read it), `Secure` on https and `SameSite=Lax`. On https
+  its name starts with `__Host-`, so no neighbouring site can plant one. The database holds only a hash
+  of its token, so a copy of the database opens no session.
+- **Wrong passwords** within 15 minutes: 5 for one account from one address, 20 for one account from
+  anywhere, 50 from one address. So a guesser is stopped, and does not easily lock the real person out.
+  This is kept in memory; a restart forgets it.
+- **Other websites** cannot make a logged-in browser change something (`forbid_cross_site`), show the
+  platform in a frame, or run a script in it (`SecurityHeadersMiddleware` in `app/web.py`).
+- **The log** has every login and every wrong password, with the user's id and the address, never the password.
 
 ## Where a permission is decided
 
@@ -72,7 +80,29 @@ The site then asks for the setup code again; use the same e-mail address.
 | `public_view` | Anybody can look like a viewer, for a public demo. Working needs a login. |
 | `open` | No logins, everybody may do everything. Only for development on your own machine. |
 
+## Compared with the standards
+
+Checked on 2026-12-23 by the authors against [OWASP ASVS 5.0](https://github.com/OWASP/ASVS/tree/v5.0.0/5.0/en)
+(chapters V6 and V7, parts of V3), [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b/authenticators)
+and the [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html).
+This is not a certificate; an independent test belongs before the first real customer data.
+
+| Requirement | Here |
+|---|---|
+| Salted, slow password hash | scrypt N=2^14, r=8, p=5, one of the settings of the cheat sheet. The appendix of ASVS names a larger one (N=2^17, 128 MB for each login), which a 512 MB server cannot carry. |
+| At least 15 characters without a second factor (NIST) | yes |
+| No well-known passwords (ASVS 6.2.4) | yes |
+| No rules about symbols, no forced change (6.2.5, 6.2.10) | yes |
+| Limits against guessing, without locking people out (6.1.1, 6.3.1) | yes. NIST also wants an account disabled after 100 wrong tries in a row; here it only waits. |
+| Same answer for an unknown address and a wrong password (6.3.8) | yes |
+| Links are random, work once and end; the owner never knows a password (6.4.1, 6.4.6) | yes |
+| Sessions end on the server: logout, switched off, idle, maximum (7.3, 7.4) | yes |
+| Cookie flags, HSTS, CSP, no frames (3.3, 3.4) | yes |
+| Second factor (6.3.3, level 2) | **no** |
+| Passwords from known data leaks (6.2.12, level 2) | **no**: it would ask an outside service |
+| A person sees their own open sessions (7.5.2, level 2) | **no** |
+
 ## Not built yet
 
-Which data sources a person may use, a record of who did what, and logging in with a company account
-(SSO).
+A second factor; logging in with a company account (LDAP, Active Directory or SSO), which a bank will want
+in place of passwords here; which data sources a person may use; a record of who did what.

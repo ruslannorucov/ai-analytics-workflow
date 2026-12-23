@@ -6,14 +6,21 @@ event streams and downloads included. HttpOnly: no JavaScript can read it. SameS
 and forbid_cross_site (deps.py): another website cannot act with it.
 """
 
-import datetime as dt
-
 from fastapi import APIRouter, HTTPException, Request, Response, status
 
-from app.auth import AuthError, LinkNotValidError, Role, SetupState, TooManyAttemptsError, User, WrongCredentialsError
-from app.auth.service import SESSION_LIFETIME
+from app.auth import (
+    AuthError,
+    AuthService,
+    LinkNotValidError,
+    Role,
+    SetupState,
+    TooManyAttemptsError,
+    User,
+    WeakPasswordError,
+    WrongCredentialsError,
+)
 
-from .deps import SESSION_COOKIE, AuthServiceDep, CurrentUser, SettingsDep, granted_role
+from .deps import AuthServiceDep, ClientAddress, CurrentUser, SettingsDep, granted_role, session_cookie
 from .schemas import LinkAccept, LinkCheck, LinkedPerson, LoginRequest, PasswordChange, SessionInfo, SetupRequest
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -36,38 +43,42 @@ def get_session(settings: SettingsDep, auth: AuthServiceDep, user: CurrentUser) 
 
 
 @router.post("/login", response_model=User, responses=LOGIN)
-def login(body: LoginRequest, request: Request, response: Response, auth: AuthServiceDep) -> User:
+def login(body: LoginRequest, request: Request, response: Response, auth: AuthServiceDep,
+          address: ClientAddress) -> User:
     try:
-        return _start(request, response, auth.login(body.email, body.password))
+        return _start(request, response, auth, auth.login(body.email, body.password, address))
     except AuthError as exc:
         raise _http_error(exc) from None
 
 
 @router.post("/setup", response_model=User, status_code=status.HTTP_201_CREATED, responses=LOGIN)
-def set_up(body: SetupRequest, request: Request, response: Response, auth: AuthServiceDep) -> User:
+def set_up(body: SetupRequest, request: Request, response: Response, auth: AuthServiceDep,
+           address: ClientAddress) -> User:
     """Create the first owner with the setup code of the server (SETUP_CODE), and log in."""
     try:
-        return _start(request, response, auth.set_up(body.code, body.email, body.name, body.password))
+        return _start(request, response, auth,
+                      auth.set_up(body.code, body.email, body.name, body.password, address))
     except AuthError as exc:
         raise _http_error(exc) from None
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 def logout(request: Request, auth: AuthServiceDep) -> Response:
-    auth.logout(request.cookies.get(SESSION_COOKIE))
+    auth.logout(request.cookies.get(session_cookie(request)))
     response = Response(status_code=status.HTTP_204_NO_CONTENT)
-    response.delete_cookie(SESSION_COOKIE, path="/")
+    response.delete_cookie(session_cookie(request), path="/", httponly=True, samesite="lax",
+                           secure=request.url.scheme == "https")
     return response
 
 
 @router.post("/password", response_model=User, responses=LOGIN)
 def change_password(body: PasswordChange, request: Request, response: Response, auth: AuthServiceDep,
-                    user: CurrentUser) -> User:
+                    user: CurrentUser, address: ClientAddress) -> User:
     """Change your own password. Your other browsers are logged out."""
     if user is None:
         raise HTTPException(status_code=401, detail="Log in first.")
     try:
-        return _start(request, response, auth.change_password(user, body.current, body.password))
+        return _start(request, response, auth, auth.change_password(user, body.current, body.password, address))
     except AuthError as exc:
         # 422, not 401: the person is logged in, only the old password is wrong.
         raise (HTTPException(422, str(exc)) if isinstance(exc, WrongCredentialsError) else _http_error(exc)) from None
@@ -87,16 +98,18 @@ def check_link(body: LinkCheck, auth: AuthServiceDep) -> LinkedPerson:
 def accept_link(body: LinkAccept, request: Request, response: Response, auth: AuthServiceDep) -> User:
     """Choose a password with a one-time link, and log in."""
     try:
-        return _start(request, response, auth.accept_link(body.token, body.password))
+        return _start(request, response, auth, auth.accept_link(body.token, body.password))
     except AuthError as exc:
         raise _http_error(exc) from None
 
 
-def _start(request: Request, response: Response, opened: tuple[User, str]) -> User:
+def _start(request: Request, response: Response, auth: AuthService, opened: tuple[User, str]) -> User:
+    """Put the new session into the cookie, and end the one this browser had."""
     user, token = opened
+    name = session_cookie(request)
+    auth.logout(request.cookies.get(name))
     response.set_cookie(
-        SESSION_COOKIE, token, max_age=int(SESSION_LIFETIME / dt.timedelta(seconds=1)), path="/",
-        httponly=True, samesite="lax",
+        name, token, max_age=int(auth.session_max.total_seconds()), path="/", httponly=True, samesite="lax",
         secure=request.url.scheme == "https",  # uvicorn --proxy-headers: what the browser used, not the proxy
     )
     return user
@@ -105,4 +118,6 @@ def _start(request: Request, response: Response, opened: tuple[User, str]) -> Us
 def _http_error(exc: AuthError) -> HTTPException:
     if isinstance(exc, TooManyAttemptsError):
         return HTTPException(429, str(exc), headers={"Retry-After": str(exc.wait_seconds)})
+    if isinstance(exc, WeakPasswordError):
+        return HTTPException(422, str(exc))
     return HTTPException(404 if isinstance(exc, LinkNotValidError) else 401, str(exc))

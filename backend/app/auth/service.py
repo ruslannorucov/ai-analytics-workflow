@@ -14,16 +14,22 @@ from enum import StrEnum
 from uuid import UUID
 
 from .models import Invitation, Role, User
+from .password_rules import password_problem
 from .passwords import hash_password, hash_token, new_token, verify_password
 from .repository import UserRepository
 from .throttle import AttemptThrottle
 
 logger = logging.getLogger(__name__)
 
-SESSION_LIFETIME = dt.timedelta(days=30)
 LINK_LIFETIME = dt.timedelta(days=7)
-MAX_ATTEMPTS = 5
+
+# Wrong passwords within ATTEMPT_WINDOW. The first limit stops a guesser and leaves the owner of
+# the account, who sits elsewhere, able to log in; the second holds when guesses come from many
+# addresses; the third when one address tries many accounts.
 ATTEMPT_WINDOW = dt.timedelta(minutes=15)
+MAX_PER_ACCOUNT_AND_ADDRESS = 5
+MAX_PER_ACCOUNT = 20
+MAX_PER_ADDRESS = 50
 
 
 class AuthError(Exception):
@@ -31,6 +37,10 @@ class AuthError(Exception):
 
 
 class WrongCredentialsError(AuthError):
+    pass
+
+
+class WeakPasswordError(AuthError):
     pass
 
 
@@ -56,40 +66,51 @@ class SetupState(StrEnum):
 
 
 class AuthService:
-    def __init__(self, users: UserRepository, setup_code: str | None, throttle: AttemptThrottle | None = None):
+    """session_idle: a browser that is not used for this long is logged out; session_max: every browser is.
+
+    address: where a request comes from, for the limits of wrong passwords and the log.
+    """
+
+    def __init__(self, users: UserRepository, setup_code: str | None, *,
+                 session_idle: dt.timedelta = dt.timedelta(days=7), session_max: dt.timedelta = dt.timedelta(days=30)):
         self.users = users
         self._setup_code = setup_code or None
-        self._throttle = throttle or AttemptThrottle(MAX_ATTEMPTS, ATTEMPT_WINDOW.total_seconds())
+        self.session_max = session_max
+        self._session_idle = session_idle
+        self._throttle = AttemptThrottle(ATTEMPT_WINDOW.total_seconds())
         self._no_password = hash_password(new_token())  # checked for unknown addresses, see login()
 
     # -- sessions ------------------------------------------------------------------
 
-    def login(self, email: str, password: str) -> tuple[User, str]:
+    def login(self, email: str, password: str, address: str = "") -> tuple[User, str]:
         """The user and the secret for the session cookie."""
-        self._count_attempt(f"login {email}")
+        attempt = self._count_attempt(email, address)
         found = self.users.credentials(email)
         # An unknown address costs the same time and gives the same answer as a wrong password,
         # so nobody can find out who has an account.
         if not verify_password(password, found[1] if found else self._no_password) or not found:
-            logger.warning("Failed login")
+            logger.warning("Failed login of %s from %s", f"user {found[0]}" if found else "an unknown address", address)
             raise WrongCredentialsError("The e-mail address or the password is not right.")
-        self._throttle.succeeded(f"login {email}")
+        self._throttle.take_back(attempt)
+        logger.info("User %s logged in from %s", found[0], address)
         return self._open_session(found[0])
 
     def user_of(self, session_token: str | None) -> User | None:
-        return self.users.user_of_session(hash_token(session_token)) if session_token else None
+        return self.users.user_of_session(hash_token(session_token), self._session_idle) if session_token else None
 
     def logout(self, session_token: str | None) -> None:
         if session_token:
             self.users.end_session(hash_token(session_token))
 
-    def change_password(self, user: User, current: str, new: str) -> tuple[User, str]:
+    def change_password(self, user: User, current: str, new: str, address: str = "") -> tuple[User, str]:
         """Ends every session of the user and opens a new one for this browser."""
-        self._count_attempt(f"login {user.email}")
+        attempt = self._count_attempt(user.email, address)
         found = self.users.credentials(user.email)
         if not found or not verify_password(current, found[1]):
+            logger.warning("User %s gave a wrong current password", user.id)
             raise WrongCredentialsError("The current password is not right.")
-        self._throttle.succeeded(f"login {user.email}")
+        self._throttle.take_back(attempt)
+        _check_password(new, user.name, user.email)
         self.users.set_password(user.id, hash_password(new))
         logger.info("User %s changed the password", user.id)
         return self._open_session(user.id)
@@ -101,14 +122,16 @@ class AuthService:
             return SetupState.DONE
         return SetupState.NEEDED if self._setup_code else SetupState.NO_CODE
 
-    def set_up(self, code: str, email: str, name: str, password: str) -> tuple[User, str]:
-        self._count_attempt("setup")
+    def set_up(self, code: str, email: str, name: str, password: str, address: str = "") -> tuple[User, str]:
+        attempt = self._count_attempt("setup", address)
         if self._setup_code is None or not hmac.compare_digest(code.encode(), self._setup_code.encode()):
+            logger.warning("Wrong setup code from %s", address)
             raise WrongCredentialsError("The setup code is not right.")
+        self._throttle.take_back(attempt)
+        _check_password(password, name, email)
         owner = self.users.create_first_owner(email, name, hash_password(password))
         if owner is None:
             raise WrongCredentialsError("The first owner exists already. Log in instead.")
-        self._throttle.succeeded("setup")
         logger.info("User %s is the first owner", owner.id)
         return self._open_session(owner.id)
 
@@ -131,7 +154,8 @@ class AuthService:
         return user
 
     def accept_link(self, token: str, password: str) -> tuple[User, str]:
-        self.user_of_link(token)  # a wrong link must not cost a password hash
+        user = self.user_of_link(token)  # a wrong link must not cost a password hash
+        _check_password(password, user.name, user.email)
         user_id = self.users.use_link(hash_token(token), hash_password(password))
         if user_id is None:
             raise LinkNotValidError("This link was used already. Log in with your password.")
@@ -150,10 +174,21 @@ class AuthService:
 
     def _open_session(self, user_id: UUID) -> tuple[User, str]:
         token = new_token()
-        return self.users.add_session(user_id, hash_token(token), SESSION_LIFETIME), token
+        return self.users.add_session(user_id, hash_token(token), self.session_max), token
 
-    def _count_attempt(self, key: str) -> None:
-        wait = self._throttle.attempt(key)
+    def _count_attempt(self, account: str, address: str) -> dict[str, int]:
+        limits = {
+            f"account {account} from {address}": MAX_PER_ACCOUNT_AND_ADDRESS,
+            f"account {account}": MAX_PER_ACCOUNT,
+            f"address {address}": MAX_PER_ADDRESS,
+        }
+        wait = self._throttle.attempt(limits)
         if wait:
-            logger.warning("Too many tries to log in or set up")
+            logger.warning("Too many tries to log in or set up from %s", address)
             raise TooManyAttemptsError(wait)
+        return limits
+
+
+def _check_password(password: str, *personal: str) -> None:
+    if problem := password_problem(password, *personal):
+        raise WeakPasswordError(problem)

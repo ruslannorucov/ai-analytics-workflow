@@ -161,13 +161,18 @@ class UserRepository:
             conn.execute(text("UPDATE app.users SET last_login_at = now() WHERE id = :id"), {"id": user_id})
             return _user(conn, user_id)
 
-    def user_of_session(self, token_hash: str) -> User | None:
+    def user_of_session(self, token_hash: str, idle: dt.timedelta) -> User | None:
+        """The user, unless the session is over or was not used for `idle`. Notes that it is used now."""
         with self._transaction() as conn:
             row = conn.execute(
                 text(f"SELECT {_USER_COLUMNS} FROM app.users u JOIN app.sessions s ON s.user_id = u.id "
-                     "WHERE s.token_hash = :hash AND s.expires_at > now() AND u.active"),
-                {"hash": token_hash},
+                     "WHERE s.token_hash = :hash AND s.expires_at > now() AND s.last_used_at > now() - :idle AND u.active"),
+                {"hash": token_hash, "idle": idle},
             ).one_or_none()
+            if row:  # not at every request: a page sends several at once
+                conn.execute(text("UPDATE app.sessions SET last_used_at = now() "
+                                  "WHERE token_hash = :hash AND last_used_at < now() - interval '5 minutes'"),
+                             {"hash": token_hash})
         return User.model_validate(row) if row else None
 
     def end_session(self, token_hash: str) -> None:

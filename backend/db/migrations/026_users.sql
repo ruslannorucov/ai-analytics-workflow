@@ -23,10 +23,11 @@ COMMENT ON COLUMN app.users.password_hash IS 'app/auth/passwords.py. NULL: invit
 COMMENT ON COLUMN app.users.active IS 'false: cannot log in. People are switched off, not erased.';
 
 CREATE TABLE app.sessions (
-    token_hash  text PRIMARY KEY,
-    user_id     uuid NOT NULL REFERENCES app.users (id) ON DELETE CASCADE,
-    created_at  timestamptz NOT NULL DEFAULT now(),
-    expires_at  timestamptz NOT NULL
+    token_hash    text PRIMARY KEY,
+    user_id       uuid NOT NULL REFERENCES app.users (id) ON DELETE CASCADE,
+    created_at    timestamptz NOT NULL DEFAULT now(),
+    last_used_at  timestamptz NOT NULL DEFAULT now(),
+    expires_at    timestamptz NOT NULL
 );
 CREATE INDEX ix_sessions_user_id ON app.sessions (user_id);
 
@@ -40,10 +41,12 @@ CREATE TABLE app.user_links (
     expires_at  timestamptz NOT NULL
 );
 
+COMMENT ON COLUMN app.sessions.last_used_at IS 'To the nearest 5 minutes. A session that is not used ends before expires_at.';
+
 COMMENT ON TABLE app.user_links IS
     'One-time links to choose a password. At most one per person: a new link ends the earlier one.';
 COMMENT ON COLUMN app.user_links.token_hash IS 'SHA-256 of the secret in the link.';
 
 GRANT SELECT, INSERT, UPDATE ON app.users TO app_writer;
-GRANT SELECT, INSERT, DELETE ON app.sessions TO app_writer;
+GRANT SELECT, INSERT, UPDATE, DELETE ON app.sessions TO app_writer;
 GRANT SELECT, INSERT, UPDATE, DELETE ON app.user_links TO app_writer;

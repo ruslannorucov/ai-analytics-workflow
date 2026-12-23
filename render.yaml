@@ -25,6 +25,9 @@ services:
       # before the logins keeps its DEMO_ACCESS_CODE, which does the same.
       - key: SETUP_CODE
         sync: false
+      # Cloudflare, in front of every Render service, writes the visitor's address here.
+      - key: CLIENT_IP_HEADER
+        value: CF-Connecting-IP
       - key: LLM_MODEL
         value: gemini-flash-lite-latest   # fast and within the free quota (pending task P2)
       - key: LLM_ALLOWED_MODELS

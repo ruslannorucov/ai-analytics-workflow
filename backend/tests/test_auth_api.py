@@ -163,9 +163,39 @@ def test_people_are_managed_by_id(client):
 
 
 def test_the_cookie_is_secure_over_https(repository, no_owner):  # noqa: F811
-    with TestClient(create_app(load_settings(setup_code=CODE)), base_url="https://testserver") as client:
+    with TestClient(create_app(load_settings(setup_code=CODE, access_mode="private")),
+                    base_url="https://testserver") as client:
         body = {"code": CODE, "email": address(), "name": "Ruslan", "password": PASSWORD}
-        assert "Secure" in client.post("/auth/setup", json=body).headers["set-cookie"]
+        assert client.post("/auth/setup", json={**body, "password": "123456789123456789"}).status_code == 422
+        created = client.post("/auth/setup", json=body)
+        cookie_line = created.headers["set-cookie"]
+        assert cookie_line.startswith("__Host-session=") and "Secure" in cookie_line and "Path=/" in cookie_line
+        assert "max-age=31536000" in created.headers["strict-transport-security"]
+        assert client.get("/analyses").status_code == 200
+        first = client.cookies["__Host-session"]
+        client.post("/auth/login", json={"email": body["email"], "password": PASSWORD})
+        assert client.cookies["__Host-session"] != first
+        client.cookies.clear()  # the session this browser had before is over
+        assert client.get("/analyses", headers={"Cookie": f"__Host-session={first}"}).status_code == 401
+
+
+def test_the_address_of_a_visitor_comes_from_the_header_of_the_hosting(repository):  # noqa: F811
+    with TestClient(create_app(load_settings(client_ip_header="CF-Connecting-IP"))) as client:
+        body = {"email": address(), "password": "a guess"}
+
+        def tries(ip):
+            return client.post("/auth/login", json=body, headers={"CF-Connecting-IP": ip}).status_code
+
+        assert [tries("192.0.2.1") for _ in range(6)] == [401] * 5 + [429] and tries("192.0.2.2") == 401
+
+
+def test_the_browser_is_told_what_a_page_may_do(client):
+    for path in ("/health", "/api/health", "/analyses"):
+        headers = client.get(path).headers
+        assert "default-src 'self'" in headers["content-security-policy"]
+        assert "frame-ancestors 'none'" in headers["content-security-policy"]
+        assert headers["x-content-type-options"] == "nosniff" and "strict-transport-security" not in headers
+    assert "default-src" not in client.get("/docs").headers["content-security-policy"]
 
 
 @pytest.mark.parametrize("site, status", [("cross-site", 403), ("same-site", 403), ("same-origin", 422), ("none", 422)])
