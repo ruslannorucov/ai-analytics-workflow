@@ -15,6 +15,8 @@ backend/app/
     dashboards.py    GET, POST /dashboards, GET, PATCH, DELETE /dashboards/{id},
                      POST /dashboards/{id}/cards, DELETE /dashboards/{id}/cards/{card_id},
                      GET /dashboards/{id}/results,
+                     POST, GET, DELETE /dashboards/{id}/plan, POST .../plan/build,
+                     POST .../plan/items/{item_id}/retry (from a brief),
                      GET, PUT /dashboards/{id}/filters, POST /dashboards/{id}/filtered,
                      POST /dashboards/period, /dashboards/{id}/refresh, /dashboards/{id}/insights,
                      GET and POST /dashboards/{id}/messages (its chat) (M1)
@@ -60,6 +62,11 @@ from the code, where every endpoint can be tried from the browser.
 | `GET /dashboards/{id}` | The dashboard with its cards in page order. A card has its `size` (`number`, `wide`, `half`), the chart or metric, the SQL with its rows, its data source and the analysis it came from. Reads only stored copies. | 200, 404 |
 | `PATCH /dashboards/{id}` | A save of the Edit mode, all of it or nothing: `{"title": "...", "cards": [{"id": "...", "chart": {...}, "brief": "..."}, {"id": "...", "title": "..."}], "remove": ["card id"]}`. Every field is optional: `chart` is for a chart card, `title` for a number card. Returns the dashboard. Needs the access code. | 200, 401, 404 no such dashboard or card, 422 empty name or a chart its rows cannot draw |
 | `GET /dashboards/{id}/results?analysis_id=` | What can be added: per finished run its analysis, data source, day, `charts` and key `numbers`, each with `added` (already on this dashboard). Without rows. The newest 200 runs; `more` says that there are older ones. `analysis_id`: only the runs of this analysis. | 200, 404 |
+| `POST /dashboards/{id}/plan` | Plans the dashboard from a brief (one LLM call): `{"brief": "...", "name_it": false}`. Nothing starts. Returns the plan: `status` (`proposed`, `building`, `done`, `failed` with `error`), `items` (`kind` `existing` or `new`, `title`, `brief`, `status`, `run_status`, ...) and `missing`. Needs the access code. | 201, 401, 404, 409 one is being built, 422 |
+| `GET /dashboards/{id}/plan` | The plan and how far each item is, or `null`. The page asks every 3 seconds while it is built. | 200, 404 |
+| `POST /dashboards/{id}/plan/build` | The yes: `{"items": [1, 3]}`. Adds the existing results and starts the first new analysis; the others follow. Their SQL is approved as always. Needs the access code. | 200, 401, 404, 409, 422 |
+| `POST /dashboards/{id}/plan/items/{item_id}/retry` | "Try again" of a failed item. Needs the access code. | 200, 401, 404, 409 |
+| `DELETE /dashboards/{id}/plan` | Forgets the plan and stops the analysis that runs for it. The cards stay. Needs the access code. | 204, 401, 404 |
 | `DELETE /dashboards/{id}` | Hides it from the list. The analyses stay. Needs the access code. | 204, 401, 404 |
 | `POST /dashboards/{id}/cards` | Copies a result of a finished run: `{"run_id": "...", "chart": {...}}` or `{"run_id": "...", "metric": "q1_net_sales"}`. Needs the access code. | 201, 401, 404, 409 already there, full or not finished, 422 |
 | `POST /dashboards/period` | How the period of a result would move, before it is added. Body: like a new card. | 200, 404, 409, 422 |
@@ -230,6 +237,7 @@ python -m pytest
 | `test_evals.py`, `test_logging.py` | yes | Evaluation harness with a fake LLM, every reference query; JSON logs with run ids (M0) |
 | `test_cancel.py` | yes | Stopping a run while queued, paused, in an LLM call and in SQL (PostgreSQL and DuckDB); running it again |
 | `test_continue.py` | yes | Continuing from the failed step: which steps are kept, approvals, chat calculations, restarts, clean-up of old checkpoints |
+| `test_dashboard_builder.py` | yes | A dashboard from a brief with a fake LLM: the plan, one analysis after another, failures, restart, the endpoints (M1) |
 | `test_dashboard_filter_sql.py` | no | Dashboards: which SQL a filter fits, and what it becomes (M1) |
 | `test_dashboard_filters.py` | yes | Dashboards: filters of the dashboard, of a card and by a click, saving them (M1) |
 | `test_dashboards.py` | most | Dashboards: placement, copying a chart or number, mixed data sources, edits, what can be added, refusals, the endpoints (M1) |

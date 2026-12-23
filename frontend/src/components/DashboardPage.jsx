@@ -4,9 +4,12 @@ import { editDashboard, getDashboard, refreshDashboard, saveFilters, writeInsigh
 import { sourceLine } from '../state/charts';
 import { cardGroups, changeCard, draftCard, draftChanges, draftProblem, newDraft, periodText, summary } from '../state/dashboard';
 import { nextClick } from '../state/filters';
+import { analysesOf, isPlanShown } from '../state/plan';
 import { useDashboardChat } from '../state/useDashboardChat';
 import { useDashboardFilters } from '../state/useDashboardFilters';
+import { useDashboardPlan } from '../state/useDashboardPlan';
 import AddChartDialog from './AddChart';
+import BriefForm from './BriefForm';
 import { CardFilterButton, CardFilterNote } from './CardFilter';
 import ChartEditor from './ChartEditor';
 import ChartView from './ChartView';
@@ -19,12 +22,14 @@ import Header from './Header';
 import { AlertIcon, ChartIcon, EditIcon, PlusIcon, RefreshIcon, SparkIcon, TrashIcon } from './icons';
 import { Notice } from './Notice';
 import PeriodChoice from './PeriodChoice';
+import PlanPanel from './PlanPanel';
 
 /**
  * An open dashboard: its cards, "Add chart" and "Edit". The server says where each card goes:
  * key numbers on top, time series over the full width, other charts two in a row. A card is
  * a stored result, so the page opens without a query; it names its data source and leads to
- * the analysis behind it (onAnalysis(analysisId, runId)).
+ * the analysis behind it (onAnalysis(analysisId, runId)). onAnalysesChanged: a plan started an
+ * analysis, or one of its analyses ended.
  *
  * A daily job refreshes the numbers and writes a short insight per card. When it has not run
  * yet, the page shows the stored numbers at once and asks for both itself (refresh_due,
@@ -36,6 +41,9 @@ import PeriodChoice from './PeriodChoice';
  * Edit works on a draft: the cards show it at once, Save stores all of it, Cancel nothing.
  * Moving cards is not a part of it. The analyses never change.
  *
+ * A dashboard can be built from a written brief: PlanPanel above the cards shows what the Dashboard
+ * Agent proposes and, after the yes, how far it is. The results land here one by one.
+ *
  * The chat behind the robot button answers from the cards and the analyses behind them. A new
  * analysis starts only after a yes, and then opens on its own page.
  */
@@ -44,7 +52,7 @@ const WAIT_MS = 3000; // another page refreshes this dashboard: look again after
 const WAITS = 10; // ... at most this often
 const MARK_MS = 2500; // how long a card stays marked after "show it on the dashboard"
 
-export default function DashboardPage({ id, title, theme, onTheme, onMenu, onAnalysis, onNewAnalysis, onChanged }) {
+export default function DashboardPage({ id, title, theme, onTheme, onMenu, onAnalysis, onNewAnalysis, onChanged, onAnalysesChanged }) {
   const [view, setView] = useState(null);
   const [error, setError] = useState(null);
   const [attempt, setAttempt] = useState(0); // counts reloads
@@ -60,6 +68,14 @@ export default function DashboardPage({ id, title, theme, onTheme, onMenu, onAna
   const filters = useDashboardFilters(id, view);
   const [savingFilters, setSavingFilters] = useState(false);
   const chat = useDashboardChat(id, filters.request);
+  const reload = useCallback(() => {
+    setAttempt((n) => n + 1);
+    onChanged();
+  }, [onChanged]);
+  const planning = useDashboardPlan(id, view, reload);
+  const started = analysesOf(planning.plan); // analyses the plan has started, and how far they are
+  useEffect(() => onAnalysesChanged(), [started, onAnalysesChanged]);
+  const [describing, setDescribing] = useState(false); // "Describe what you need" of a dashboard with cards
   const here = useRef(true); // false: the user left this page
   const newest = useRef(0); // the newest update: an older one that is still on its way stops
 
@@ -215,7 +231,20 @@ export default function DashboardPage({ id, title, theme, onTheme, onMenu, onAna
               </Notice>
             )}
             {!view && !error && <p className="muted" role="status">Loading the dashboard…</p>}
-            {view?.cards.length === 0 && !draft && <Empty onAdd={() => setAdding(true)} />}
+            {isPlanShown(planning.plan) && !draft && <PlanPanel plan={planning} onAnalysis={onAnalysis} />}
+            {describing && !isPlanShown(planning.plan) && !draft && (
+              <section className="plan" aria-label="Build from a brief">
+                <BriefForm label="What do you want to add?" busy={planning.busy === 'plan'} error={planning.error}
+                  onSubmit={async (brief) => {
+                    if (await planning.propose(brief)) setDescribing(false);
+                  }}>
+                  <button type="button" className="btn" disabled={Boolean(planning.busy)} onClick={() => setDescribing(false)}>Cancel</button>
+                </BriefForm>
+              </section>
+            )}
+            {view?.cards.length === 0 && !draft && !isPlanShown(planning.plan) && (
+              <Empty planning={planning} onAdd={() => setAdding(true)} />
+            )}
             {view?.cards.length > 0 && !draft && (
               <div className="dash-bar">
                 <span className="dash-state muted small">
@@ -279,10 +308,11 @@ export default function DashboardPage({ id, title, theme, onTheme, onMenu, onAna
           <AddChartDialog
             dashboard={view}
             onNewAnalysis={() => onNewAnalysis(view)}
-            onChanged={() => {
-              setAttempt((n) => n + 1);
-              onChanged();
+            onDescribe={view.cards.length === 0 || isPlanShown(planning.plan) ? null : () => {
+              setAdding(false);
+              setDescribing(true);
             }}
+            onChanged={reload}
             onClose={() => setAdding(false)}
           />
         )}
@@ -313,17 +343,19 @@ export default function DashboardPage({ id, title, theme, onTheme, onMenu, onAna
   );
 }
 
-function Empty({ onAdd }) {
+function Empty({ planning, onAdd }) {
   return (
     <section className="dash-empty">
       <div className="welcome-icon" aria-hidden="true"><ChartIcon size={26} /></div>
       <h2>This dashboard is empty</h2>
       <p className="muted">
-        Add charts and key numbers from the analyses you already have, or start a new analysis for it.
+        Say what it should show, or add charts and key numbers one by one from the analyses you already have.
       </p>
-      <button type="button" className="btn btn-primary" onClick={onAdd}>
-        <PlusIcon size={18} /> Add chart
-      </button>
+      <BriefForm busy={planning.busy === 'plan'} error={planning.error} onSubmit={planning.propose}>
+        <button type="button" className="btn" disabled={Boolean(planning.busy)} onClick={onAdd}>
+          <PlusIcon size={16} /> Add chart
+        </button>
+      </BriefForm>
     </section>
   );
 }

@@ -16,7 +16,7 @@ from fastapi import FastAPI
 
 from app import __version__
 from app.config import Settings, get_settings
-from app.dashboards import DashboardFilters, DashboardService
+from app.dashboards import DashboardBuilder, DashboardFilters, DashboardService
 from app.datasets import DatasetCatalog
 from app.history import RunHistoryError, RunRepository
 from app.logging_config import configure_logging
@@ -57,7 +57,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         runner = WorkflowRunner(app_settings, app.state.datasets, app.state.run_repository,
                                 checkpointer=checkpointer)
         _recover_interrupted_runs(runner)
-        app.state.run_executor = RunExecutor(runner, max_workers=app_settings.max_concurrent_runs)
+        executor = app.state.run_executor = RunExecutor(runner, max_workers=app_settings.max_concurrent_runs)
+        # A dashboard built from a brief waits for its analyses: it hears of every run that ends.
+        app.state.dashboard_builder = DashboardBuilder(
+            app_settings, app.state.run_repository, app.state.dashboards, app.state.datasets,
+            start_run=executor.start, cancel_run=executor.cancel)
+        executor.on_finished = app.state.dashboard_builder.run_finished
+        executor.submit(_continue_dashboards, app.state.dashboard_builder)
         logger.info("AI Analytics Workflow API %s started (default model %s)", __version__, app_settings.llm_model)
         yield
         # Shutdown: stop taking runs, then release the connection pools.
@@ -103,6 +109,13 @@ def _recover_interrupted_runs(runner: WorkflowRunner) -> None:
         runner.recover_interrupted_runs()
     except RunHistoryError as exc:
         logger.warning("Could not check for interrupted runs: %s", exc)
+
+
+def _continue_dashboards(builder: DashboardBuilder) -> None:
+    try:
+        builder.resume()
+    except RunHistoryError as exc:
+        logger.warning("Could not check for dashboards that were being built: %s", exc)
 
 
 app = create_app()

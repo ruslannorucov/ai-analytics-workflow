@@ -97,7 +97,7 @@ class DashboardRefresher:
             error = None
             logger.info("Dashboard %s: %d insights written", dashboard_id, len(written))
         if llm is not None and (usage := llm.usage_for(NODE)).total_tokens:
-            self._repository.add_insight_call(dashboard_id, getattr(llm, "model_name", model),
+            self._repository.add_dashboard_call(dashboard_id, getattr(llm, "model_name", model),
                                               usage.input_tokens, usage.output_tokens)
         if error:  # the next try does not have to wait a day
             self._repository.set_dashboard_insights_at(dashboard_id, _now() - FRESH_FOR + RETRY_AFTER)
@@ -110,7 +110,7 @@ class DashboardRefresher:
         dashboard = self._repository.get_dashboard(dashboard_id)
         cards = read_cards(self._repository.list_dashboard_cards(dashboard_id), self._repository, self._datasets,
                            dashboard.filters)
-        return [cards[index] for index, _ in arrange([card.shown for card in cards])]
+        return [cards[index] for index, _ in arrange([card.shown for card in cards], [card.wish for card in cards])]
 
     def _refresh_card(self, card: Card, sources: Sources) -> CardResult:
         kept = card.result or CardResult(tried_at=_now())

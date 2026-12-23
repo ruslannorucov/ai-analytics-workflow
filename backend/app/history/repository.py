@@ -59,14 +59,14 @@ _RUN_COLUMNS = """id, analysis_id, seq, trigger, question, model, dataset, statu
     prompt_tokens, completion_tokens, total_tokens, cost_estimate_usd, final_result, error"""
 _STEP_COLUMNS = """id, run_id, node_id, attempt, status, started_at, finished_at, duration_ms,
     prompt_tokens, completion_tokens, input, output, error"""
-_ANALYSIS_COLUMNS = "id, title, brief, dataset, kind, created_at, dashboard, dashboard_day, for_dashboard_id"
+_ANALYSIS_COLUMNS = "id, title, brief, dataset, kind, created_at, dashboard, dashboard_day, for_dashboard_id, plan_approved"
 _UPLOAD_COLUMNS = "id, name, filename, size_bytes, profile, data_bytes, created_at"
 _EDIT_COLUMNS = "run_id, version, charts, source, created_at"
 _FINAL_COLUMNS = "analysis_id, version, run_ids, content, source, model, created_at"
-_DASHBOARD_COLUMNS = """d.id, d.title, d.created_at, d.updated_at, d.insights_at, d.filters,
+_DASHBOARD_COLUMNS = """d.id, d.title, d.created_at, d.updated_at, d.insights_at, d.filters, d.plan,
     (SELECT count(*) FROM app.dashboard_cards c WHERE c.dashboard_id = d.id) AS card_count"""
 _CARD_COLUMNS = """c.id, c.dashboard_id, c.analysis_id, c.run_id, c.dataset, c.kind, c.content, c.edit, c.result, c.insight,
-    c.data_at, c.position, c.created_at, CASE WHEN a.hidden_at IS NULL THEN a.title END AS analysis_title"""
+    c.data_at, c.position, c.place, c.width, c.created_at, CASE WHEN a.hidden_at IS NULL THEN a.title END AS analysis_title"""
 _MESSAGE_COLUMNS = "id, analysis_id, seq, role, kind, content, run_id, details, model, total_tokens, created_at"
 TITLE_LENGTH = 120
 _EVENT_COLUMNS = "id, run_id, seq, event_type, node_id, payload, created_at"
@@ -132,17 +132,18 @@ class RunRepository:
     # -- analyses ------------------------------------------------------------------
 
     def create_analysis(self, brief: str, model: str, dataset: str = "ecommerce", *, title: str | None = None,
-                        for_dashboard_id: UUID | None = None) -> tuple[Analysis, Run]:
+                        for_dashboard_id: UUID | None = None, plan_approved: bool = False) -> tuple[Analysis, Run]:
         """Record an analysis and its first run (seq 1, the brief as its question), in one transaction.
 
-        for_dashboard_id: the dashboard its results are meant for.
+        for_dashboard_id: the dashboard its results are meant for. plan_approved: a person
+        approved this brief already, so its runs ask only for the SQL.
         """
         with self._transaction() as conn:
             analysis = Analysis.model_validate(conn.execute(
-                text(f"INSERT INTO app.analyses (title, brief, dataset, for_dashboard_id) "
-                     f"VALUES (:title, :brief, :dataset, :for_dashboard) RETURNING {_ANALYSIS_COLUMNS}"),
+                text(f"INSERT INTO app.analyses (title, brief, dataset, for_dashboard_id, plan_approved) "
+                     f"VALUES (:title, :brief, :dataset, :for_dashboard, :approved) RETURNING {_ANALYSIS_COLUMNS}"),
                 {"title": analysis_title(title or brief), "brief": brief, "dataset": dataset,
-                 "for_dashboard": for_dashboard_id},
+                 "for_dashboard": for_dashboard_id, "approved": plan_approved},
             ).one())
             run = self._insert_run(conn, analysis.id, 1, "initial", brief, model, dataset)
         logger.info("Analysis %s created with run %s (model %s, dataset %s)", analysis.id, run.id, model, dataset)
@@ -189,7 +190,7 @@ class RunRepository:
             rows = conn.execute(
                 text(
                     f"""SELECT a.id, a.title, a.brief, a.dataset, a.kind, a.created_at, a.dashboard, a.dashboard_day,
-                              a.for_dashboard_id,
+                              a.for_dashboard_id, a.plan_approved,
                               shown.status, shown.not_possible, last.created_at AS updated_at, last.run_count,
                               CASE WHEN shown.status NOT IN ('completed', 'needs_review')
                                      OR last.status IN ('completed', 'needs_review') THEN NULL
@@ -232,7 +233,8 @@ class RunRepository:
     def _update_analysis(self, analysis_id: UUID, *, title: str, brief: str | None = None) -> Analysis:
         with self._transaction() as conn:
             row = conn.execute(
-                text("UPDATE app.analyses SET title = :title, brief = COALESCE(:brief, brief) "
+                text("UPDATE app.analyses SET title = :title, brief = COALESCE(CAST(:brief AS text), brief), "
+                     "plan_approved = plan_approved AND CAST(:brief AS text) IS NULL "
                      f"WHERE id = :id AND kind = 'analysis' AND hidden_at IS NULL RETURNING {_ANALYSIS_COLUMNS}"),
                 {"id": analysis_id, "title": title, "brief": brief},
             ).one_or_none()
@@ -398,7 +400,7 @@ class RunRepository:
         with self._transaction() as conn:
             row = conn.execute(
                 text("INSERT INTO app.dashboards (title) VALUES (:title) "
-                     "RETURNING id, title, created_at, updated_at, insights_at, filters, 0 AS card_count"),
+                     "RETURNING id, title, created_at, updated_at, insights_at, filters, plan, 0 AS card_count"),
                 {"title": title},
             ).one()
         return Dashboard.model_validate(row)
@@ -432,6 +434,28 @@ class RunRepository:
         with self._transaction() as conn:
             _change_dashboard(conn, dashboard_id, "filters = CAST(:filters AS jsonb)", filters=_json(filters))
 
+    def lock_dashboard_plan(self, dashboard_id: UUID) -> dict[str, Any] | None:
+        """The plan from a brief (DashboardPlan), for a change inside together(): others wait until it is stored."""
+        with self._transaction() as conn:
+            row = conn.execute(
+                text("SELECT plan FROM app.dashboards WHERE id = :id AND hidden_at IS NULL FOR UPDATE"),
+                {"id": dashboard_id},
+            ).one_or_none()
+        if row is None:
+            raise DashboardNotFoundError(f"Dashboard {dashboard_id} not found.")
+        return row.plan
+
+    def set_dashboard_plan(self, dashboard_id: UUID, plan: dict[str, Any] | None) -> None:
+        with self._transaction() as conn:
+            _change_dashboard(conn, dashboard_id, "plan = CAST(:plan AS jsonb)", plan=_json(plan))
+
+    def dashboards_being_built(self) -> list[UUID]:
+        """The dashboards whose plan was accepted and has not ended."""
+        with self._transaction() as conn:
+            return list(conn.execute(
+                text("SELECT id FROM app.dashboards WHERE hidden_at IS NULL AND plan ->> 'status' = 'building'")
+            ).scalars())
+
     def hide_dashboard(self, dashboard_id: UUID) -> None:
         """Remove a dashboard from the list (soft delete); the analyses behind its cards stay."""
         with self._transaction() as conn:
@@ -448,13 +472,17 @@ class RunRepository:
         return [DashboardCard.model_validate(row) for row in rows]
 
     def add_dashboard_card(self, dashboard_id: UUID, run: Run, kind: str, content: dict[str, Any], *,
-                           max_cards: int, edit: dict[str, Any] | None = None) -> DashboardCard:
+                           max_cards: int, edit: dict[str, Any] | None = None, place: int | None = None,
+                           width: str | None = None) -> DashboardCard:
         """Put a result of a finished run on a dashboard, after its other cards. edit: what the person chose with it.
+
+        place, width: where the Dashboard Agent wants it (None: code decides, see layout.py).
 
         Raises DashboardNotFoundError, DashboardCardExistsError and DashboardFullError.
         """
         values = {"dashboard": dashboard_id, "run": run.id, "analysis": run.analysis_id, "dataset": run.dataset,
-                  "kind": kind, "content": _json(content), "edit": _json(edit), "data_at": run.finished_at}
+                  "kind": kind, "content": _json(content), "edit": _json(edit), "data_at": run.finished_at,
+                  "place": place, "width": width}
         with self._transaction() as conn:
             _change_dashboard(conn, dashboard_id)  # also locks it: one card at a time gets the next position
             count, same = conn.execute(
@@ -470,9 +498,9 @@ class RunRepository:
                 text(
                     f"""WITH c AS (
                         INSERT INTO app.dashboard_cards
-                            (dashboard_id, analysis_id, run_id, dataset, kind, content, edit, data_at, position)
+                            (dashboard_id, analysis_id, run_id, dataset, kind, content, edit, data_at, place, width, position)
                         SELECT :dashboard, :analysis, :run, :dataset, :kind, CAST(:content AS jsonb),
-                               CAST(:edit AS jsonb), :data_at,
+                               CAST(:edit AS jsonb), :data_at, CAST(:place AS integer), CAST(:width AS text),
                                COALESCE(max(position), 0) + 1
                         FROM app.dashboard_cards WHERE dashboard_id = :dashboard RETURNING *)
                     SELECT {_CARD_COLUMNS} FROM c JOIN app.analyses a ON a.id = c.analysis_id"""
@@ -557,8 +585,8 @@ class RunRepository:
             conn.execute(text("UPDATE app.dashboard_cards SET insight = CAST(:value AS jsonb) WHERE id = :id"),
                          {"id": card_id, "value": _json(insight)})
 
-    def add_insight_call(self, dashboard_id: UUID, model: str, prompt_tokens: int, completion_tokens: int) -> None:
-        """Count the tokens of the LLM call that wrote the insights of a dashboard."""
+    def add_dashboard_call(self, dashboard_id: UUID, model: str, prompt_tokens: int, completion_tokens: int) -> None:
+        """Count the tokens of an LLM call about a dashboard outside its chat (insights, plan)."""
         with self._transaction() as conn:
             conn.execute(
                 text("INSERT INTO app.dashboard_insight_calls (dashboard_id, model, prompt_tokens, completion_tokens) "

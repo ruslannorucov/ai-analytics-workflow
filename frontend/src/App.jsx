@@ -488,6 +488,7 @@ export default function App() {
           onAnalysis={openAnalysis}
           onNewAnalysis={(target) => newAnalysis('', target)}
           onChanged={refreshDashboards}
+          onAnalysesChanged={refreshAnalyses}
         />
       )}
       {!dashboard && (

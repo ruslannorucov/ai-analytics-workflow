@@ -141,6 +141,21 @@ export const saveFilters = (id, { filters, cards }) =>
   request(`/dashboards/${id}/filters`, { method: 'PUT', body: JSON.stringify({ filters, cards }) });
 export const removeDashboardCard = (id, cardId) => request(`/dashboards/${id}/cards/${cardId}`, { method: 'DELETE' });
 
+/**
+ * What a dashboard for this brief would show (one AI call): { status, items, missing, ... }; nothing starts.
+ * nameIt: the agent names the dashboard too.
+ */
+export const planDashboard = (id, brief, nameIt = false) =>
+  request(`/dashboards/${id}/plan`, { method: 'POST', body: JSON.stringify({ brief, name_it: nameIt }) });
+/** The plan and how far each item is; null: there is none. */
+export const getPlan = (id) => request(`/dashboards/${id}/plan`);
+/** Yes to these items (ids): what exists is added, the new analyses run one after another. Returns the plan. */
+export const buildPlan = (id, items) =>
+  request(`/dashboards/${id}/plan/build`, { method: 'POST', body: JSON.stringify({ items }) });
+export const retryPlanItem = (id, item) => request(`/dashboards/${id}/plan/items/${item}/retry`, { method: 'POST' });
+/** Forget the plan and stop what runs for it; the cards stay. */
+export const discardPlan = (id) => request(`/dashboards/${id}/plan`, { method: 'DELETE' });
+
 /** The chat of a dashboard: { items: [messages, oldest first] }. */
 export const listDashboardMessages = (id) => request(`/dashboards/${id}/messages`);
 /** Ask about a dashboard: returns { items: [your question, the answer] }. editOf: as in sendMessage. filters: those of the page now. */

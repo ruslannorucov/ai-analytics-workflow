@@ -24,17 +24,18 @@ import datetime as dt
 import logging
 import re
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
 from app.datasets import DatasetCatalog
-from app.history import DashboardCard, DashboardNotFoundError, Run, RunNotFoundError, RunRepository
+from app.history import DashboardCard, DashboardNotFoundError, FinishedRun, Run, RunNotFoundError, RunRepository
 from app.models.agent_outputs import ChartSpec, Metric, QueryOutput, SqlAnalysisResult
 from app.models.enums import RunStatus
-from app.reports import ReportNotAvailableError, build_report_content, check_chart
+from app.reports import ReportContent, ReportNotAvailableError, build_report_content, check_chart
 
 from .cards import FRESH_FOR, Card, Rolling, describe_period, read_cards, read_rolling
-from .layout import arrange
+from .layout import Wish, arrange
 from .models import (
     AvailableResults,
     CardChange,
@@ -51,6 +52,7 @@ from .models import (
     PeriodMode,
     RunResults,
 )
+from .plan import read_plan
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +63,16 @@ _QUERY_NUMBER = re.compile(r"^q(\d+)_")  # q1_late_rate_latest was computed from
 
 class CardNotPossibleError(ValueError):
     """The result cannot be put on a dashboard; the message says why."""
+
+
+@dataclass(frozen=True)
+class FinishedResult:
+    """What a finished run offers. The second of each pair: it is on the dashboard already."""
+
+    record: FinishedRun
+    report: ReportContent  # its queries come without rows
+    charts: list[tuple[ChartSpec, bool]]
+    numbers: list[tuple[Metric, bool]]
 
 
 class DashboardService:
@@ -83,15 +95,17 @@ class DashboardService:
         dashboard = self._repository.get_dashboard(dashboard_id)
         names = {dataset: self._datasets.name_of(dataset) for dataset in {card.row.dataset for card in cards}}
         now = dt.datetime.now(dt.UTC)
-        asked = dashboard.insights_at
+        asked, plan = dashboard.insights_at, read_plan(dashboard.plan, self._repository)
+        building = plan is not None and plan.status == "building"  # one call for all of its cards, at the end
         return DashboardView(
             id=dashboard.id, title=dashboard.title, created_at=dashboard.created_at, updated_at=dashboard.updated_at,
             refreshed_at=max((card.result.tried_at for card in cards if card.result), default=None),
             refresh_due=any(card.refresh_due(now) for card in cards),
             filters=dashboard.filters or {},
-            insights_due=(asked is None or now - asked >= FRESH_FOR) and any(card.insight_due for card in cards),
+            plan=plan,
+            insights_due=not building and (asked is None or now - asked >= FRESH_FOR) and any(card.insight_due for card in cards),
             cards=[_show(cards[i], size, names[cards[i].row.dataset])
-                   for i, size in arrange([card.shown for card in cards])],
+                   for i, size in arrange([card.shown for card in cards], [card.wish for card in cards])],
         )
 
     def create(self, title: str, run_id: UUID | None = None, *, chart: ChartSpec | None = None,
@@ -130,50 +144,69 @@ class DashboardService:
 
         Of all data sources, the last finished first. analysis_id: only of this analysis.
         """
+        names: dict[str, str] = {}
+        items = []
+        finished, more = self.finished_results(dashboard_id, analysis_id)
+        for result in finished:
+            run = result.record.run
+            if run.dataset not in names:
+                names[run.dataset] = self._datasets.name_of(run.dataset)
+            items.append(RunResults(
+                run_id=run.id, analysis_id=run.analysis_id, analysis_title=result.record.analysis_title,
+                question=run.question if run.trigger == "chat" else None, dataset=run.dataset,
+                dataset_name=names[run.dataset], data_at=run.finished_at,
+                charts=[ChartResult(chart=chart, added=added) for chart, added in result.charts],
+                numbers=[NumberResult(metric=metric, added=added) for metric, added in result.numbers],
+            ))
+        return AvailableResults(items=items, more=more)
+
+    def finished_results(self, dashboard_id: UUID, analysis_id: UUID | None = None) -> tuple[list[FinishedResult], bool]:
+        """The newest finished runs with their charts and key numbers, and whether there are older ones."""
         self._repository.get_dashboard(dashboard_id)
         contents = [(card.run_id, CardContent.model_validate(card.content))
                     for card in self._repository.list_dashboard_cards(dashboard_id)]
         charts = [(run_id, content.chart) for run_id, content in contents if content.chart]
         numbers = {(run_id, content.metric.name) for run_id, content in contents if content.metric}
         finished = self._repository.list_finished_runs(MAX_RESULT_RUNS + 1, analysis_id)
-        names: dict[str, str] = {}
-        items = []
+        results = []
         for record in finished[:MAX_RESULT_RUNS]:
             run = record.run
             try:
                 report = build_report_content(run, record.steps, edit=record.edit)
             except ReportNotAvailableError:
                 continue
-            if run.dataset not in names:
-                names[run.dataset] = self._datasets.name_of(run.dataset)
-            offered = RunResults(
-                run_id=run.id, analysis_id=run.analysis_id, analysis_title=record.analysis_title,
-                question=run.question if run.trigger == "chat" else None, dataset=run.dataset,
-                dataset_name=names[run.dataset], data_at=run.finished_at,
-                charts=[ChartResult(chart=c, added=(run.id, c) in charts) for c in report.charts],
-                numbers=[NumberResult(metric=m, added=(run.id, m.name) in numbers) for m in report.key_metrics],
-            )
+            offered = FinishedResult(record, report, [(c, (run.id, c) in charts) for c in report.charts],
+                                     [(m, (run.id, m.name) in numbers) for m in report.key_metrics])
             if offered.charts or offered.numbers:
-                items.append(offered)
-        return AvailableResults(items=items, more=len(finished) > MAX_RESULT_RUNS)
+                results.append(offered)
+        return results, len(finished) > MAX_RESULT_RUNS
+
+    def report_of(self, run: Run) -> ReportContent:
+        """The report of one run as people see it, with the rows. Raises ReportNotAvailableError."""
+        return build_report_content(run, self._repository.list_steps(run.id), edit=self._repository.latest_report_edit(run.id))
 
     def hide(self, dashboard_id: UUID) -> None:
         self._repository.hide_dashboard(dashboard_id)
 
     def add_card(self, dashboard_id: UUID, run_id: UUID, *, chart: ChartSpec | None = None,
-                 metric: str | None = None, period: PeriodMode | None = None) -> DashboardCard:
+                 metric: str | None = None, period: PeriodMode | None = None, wish: Wish = Wish(),
+                 chart_title: str | None = None, brief: str = "") -> DashboardCard:
         """Copy a chart, or a key number by its name, from a finished run.
 
         period: a person's choice to keep it up to date or as it is; None: code decides.
+        wish, chart_title, brief: what the Dashboard Agent chose for it: its place, another title, and
+        what its insight should look at.
         Raises also CardNotPossibleError and DashboardCardExistsError.
         """
         run, content, rolling = self._result(run_id, chart, metric)
         if period == "rolling" and rolling.why_not:
             raise CardNotPossibleError(f"This cannot be kept up to date. {rolling.why_not}")
-        edit = CardEdit(period=period if period != rolling.default else None)
+        edit = CardEdit(period=period if period != rolling.default else None, brief=brief)
+        if content.chart and chart_title and chart_title != content.chart.title:
+            edit = edit.model_copy(update={"chart": content.chart.model_copy(update={"title": chart_title})})
         card = self._repository.add_dashboard_card(
             dashboard_id, run, "chart" if chart else "number", content.model_dump(mode="json"), max_cards=MAX_CARDS,
-            edit=_stored(edit))
+            edit=_stored(edit), place=wish.place, width=wish.width if chart else None)
         logger.info("Dashboard %s: %s card added from run %s (dataset %s)", dashboard_id, card.kind, run_id, run.dataset)
         return card
 
@@ -274,10 +307,10 @@ def _number_content(name: str, analysis: SqlAnalysisResult) -> CardContent:
     metric = next((m for m in analysis.metrics if m.name == name), None)
     if metric is None:
         raise CardNotPossibleError(f'This analysis has no number "{name}".')
-    return CardContent(metric=metric, query=_query_of(metric, analysis.queries))
+    return CardContent(metric=metric, query=query_of(metric, analysis.queries))
 
 
-def _query_of(metric: Metric, queries: list[QueryOutput]) -> QueryOutput | None:
+def query_of(metric: Metric, queries: list[QueryOutput]) -> QueryOutput | None:
     """The query a number was computed from, without its rows: a tile draws none."""
     number = _QUERY_NUMBER.match(metric.name)
     index = int(number.group(1)) - 1 if number else -1

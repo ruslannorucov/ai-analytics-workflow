@@ -4,15 +4,16 @@ import { addDashboardCard, listResults, removeDashboardCard } from '../api/clien
 import { findResults } from '../state/dashboard';
 import Dialog from './Dialog';
 import { formatDay, formatMetric, NEEDS_CODE } from './format';
-import { CheckIcon, ChartIcon, PlusIcon, SparkIcon } from './icons';
+import { CheckIcon, ChartIcon, EditIcon, PlusIcon, SparkIcon } from './icons';
 
 /**
  * "Add chart" of a dashboard: the charts and key numbers of finished analyses, of every data
  * source, with a search. Choosing one adds it at once and the window stays open for more;
  * Undo takes it off again. When what is needed does not exist yet: a new analysis.
+ * onDescribe: several at once, from a written brief.
  * analysisId: offer only the results of this analysis (it was started for the dashboard).
  */
-export default function AddChartDialog({ dashboard, analysisId = null, onNewAnalysis, onChanged, onOpen, onClose }) {
+export default function AddChartDialog({ dashboard, analysisId = null, onNewAnalysis, onDescribe, onChanged, onOpen, onClose }) {
   const [results, setResults] = useState(null); // GET /dashboards/{id}/results
   const [search, setSearch] = useState('');
   const [added, setAdded] = useState({}); // key of an item -> its new card, for Undo
@@ -56,6 +57,12 @@ export default function AddChartDialog({ dashboard, analysisId = null, onNewAnal
         <button type="button" className="pick pick-new" onClick={onNewAnalysis}>
           <span className="row-gap"><SparkIcon size={16} /> New analysis</span>
           <span className="muted small pick-hint">Its results are offered to this dashboard when it finishes</span>
+        </button>
+      )}
+      {onDescribe && (
+        <button type="button" className="pick pick-new" onClick={onDescribe}>
+          <span className="row-gap"><EditIcon size={16} /> Describe what you need</span>
+          <span className="muted small pick-hint">Several charts at once, from a short brief</span>
         </button>
       )}
       {!analysisId && results?.items.length > 0 && (
