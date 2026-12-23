@@ -145,7 +145,7 @@ class DashboardFilters:
         dataset = card.row.dataset
         days = None
         if filters.date is not None and filters.date.is_relative:
-            _, days = self._sources.open(dataset)
+            days = self._sources.days(dataset)
         dialect = self._datasets.data_source(dataset).sql_dialect
         return apply_filters(card.content.query.sql, dialect, card, filters, source, days)[1]
 
@@ -188,7 +188,7 @@ class DashboardFilters:
         found = []
         for dataset in datasets:
             try:
-                _, days = self._sources.open(dataset)
+                days = self._sources.days(dataset)
             except CannotCalculateError as exc:
                 logger.warning("No days for data source %s: %s", dataset, exc)
                 continue
