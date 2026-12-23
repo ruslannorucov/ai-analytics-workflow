@@ -54,6 +54,7 @@ For every card below write what its reader should notice in the newest numbers.
 - One sentence, two at most, about 30 words. Start with the finding, not with "This chart shows".
 - Say what is most useful to a manager: the newest value against the one before, the highest or
   lowest group, a clear trend. When nothing moved, say that it is stable.
+- When a card says "Only: ...", its numbers are about that part of the data. Name it in the note.
 - When a card has a brief, write about what the brief asks for.
 - Use only numbers that are listed under the card, in its rows or in "Computed". Never calculate
   a new one: no sums, shares, differences or percentages of your own. Every number is checked by
@@ -134,6 +135,8 @@ def _card_text(name: str, card: Card, facts: list[Metric], source: str, room: in
     lines.append(f"Data source: {source}")
     if period.end:
         lines.append(f"Covers: {period.start.isoformat() if period.start else 'all data'} to {period.end.isoformat()}")
+    for field in card.outcome.fields:
+        lines.append(f"Only: {field.label} = {' or '.join(field.values)}")
     if content.chart and card.data_end and (note := _incomplete(card, period.end)):
         lines.append(note)
     if card.edit.brief:

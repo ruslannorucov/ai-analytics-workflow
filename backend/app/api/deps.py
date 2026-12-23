@@ -12,7 +12,7 @@ from fastapi import Depends, Header, HTTPException, Request, status
 
 from app.chat import AnalystChat
 from app.config import Settings
-from app.dashboards import DashboardChat, DashboardRefresher, DashboardService
+from app.dashboards import DashboardChat, DashboardFilters, DashboardRefresher, DashboardService
 from app.datasets import DatasetCatalog
 from app.history import RunRepository
 from app.workflow.executor import RunExecutor
@@ -38,11 +38,16 @@ def get_dashboards(request: Request) -> DashboardService:
     return request.app.state.dashboards
 
 
+def get_dashboard_filters(request: Request) -> DashboardFilters:
+    return request.app.state.dashboard_filters
+
+
 SettingsDep = Annotated[Settings, Depends(get_settings_dep)]
 DatasetsDep = Annotated[DatasetCatalog, Depends(get_datasets)]
 RunRepositoryDep = Annotated[RunRepository, Depends(get_run_repository)]
 RunExecutorDep = Annotated[RunExecutor, Depends(get_run_executor)]
 DashboardsDep = Annotated[DashboardService, Depends(get_dashboards)]
+DashboardFiltersDep = Annotated[DashboardFilters, Depends(get_dashboard_filters)]
 
 
 def get_analyst_chat(
@@ -56,11 +61,11 @@ AnalystChatDep = Annotated[AnalystChat, Depends(get_analyst_chat)]
 
 
 def get_dashboard_chat(
-    settings: SettingsDep, runs: RunRepositoryDep, dashboards: DashboardsDep, datasets: DatasetsDep,
+    settings: SettingsDep, runs: RunRepositoryDep, filters: DashboardFiltersDep, dashboards: DashboardsDep, datasets: DatasetsDep,
     executor: RunExecutorDep,
 ) -> DashboardChat:
     """The chat of the dashboards; an analysis it starts goes to the same background executor as every run."""
-    return DashboardChat(settings, runs, dashboards, datasets, start_run=executor.start)
+    return DashboardChat(settings, runs, dashboards, datasets, start_run=executor.start, filters=filters)
 
 
 DashboardChatDep = Annotated[DashboardChat, Depends(get_dashboard_chat)]

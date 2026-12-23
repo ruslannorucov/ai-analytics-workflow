@@ -53,6 +53,11 @@ freshness_days = 2                # optional: warn when the latest data is older
 view = "orders"
 column = "order_date"
 
+[[dates]]                         # when a row happened: what the date filter of a dashboard uses
+view = "orders"
+column = "order_date"
+also = { opened_at = "day", closed_at = "day" }   # optional: columns with the same date, and how exact they are
+
 [[metrics]]
 name = "net_sales"
 description = "Revenue after discounts, from completed checks."
@@ -75,6 +80,11 @@ sql = "SELECT count(*) AS failing_rows FROM ..."   # one number: rows with the p
 severity = "warning"              # info, warning (default) or fail
 recommendation = "Remove the second payment before summing payments."
 ```
+
+A view can have several `[[dates]]`; the usual one comes first. A date that only describes
+something is left out on purpose: `menu_items.launched_on` says when a dish was added, and a
+filter on the last 30 days must not hide the older dishes. A view without a date is not
+filtered by date, and the card says so ([dashboards.md](dashboards.md#filters)).
 
 A quality check is a fixed query of the template, like a dbt test or a Soda check.
 It runs through the SQL guard as `analytics_reader`, and only when the run read one
@@ -136,7 +146,7 @@ An uploaded Excel or CSV file is a dataset too: `POST /uploads` returns its id
 (`file_...`), and `POST /analyses` takes it as `dataset`. Its template is built
 from the file by code (`app/uploads/template.py`, `kind = "file"`): the sheets as
 tables, the original headers as column comments, the first date column as the
-coverage, and instructions about masked personal data. It has no business rules or
+coverage, every date column as one that can be filtered, and instructions about masked personal data. It has no business rules or
 verified queries; the agents learn the data from the schema and the Excel Agent's
 profile. The data is read with DuckDB, not PostgreSQL; see
 [agents.md](agents.md#excel-agent-m1-pr-6). Uploaded files are not in

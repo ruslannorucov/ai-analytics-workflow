@@ -27,6 +27,28 @@ sample_questions = [
 view = "orders"
 column = "order_purchase_timestamp"
 
+# When a row happened: what the date filter of a dashboard uses, the usual date of a view first.
+[[dates]]
+view = "orders"
+column = "order_purchase_timestamp"
+
+[[dates]]
+view = "orders"
+column = "order_delivered_customer_date"
+
+[[dates]]
+view = "order_delivery"
+column = "order_purchase_timestamp"
+also = { purchase_month = "month" }
+
+[[dates]]
+view = "order_delivery"
+column = "order_delivered_customer_date"
+
+[[dates]]
+view = "order_reviews"
+column = "review_creation_date"
+
 [[metrics]]
 name = "orders"
 description = "Number of orders placed."

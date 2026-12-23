@@ -7,6 +7,7 @@ and no credentials, only what a data analyst would tell a new colleague:
 - dimensions: what the data can be split by, with values and synonyms
 - metrics: the agreed definitions of the numbers (net sales, average check)
 - relationships: how the views join
+- dates: which column of a view says when a row happened (the date filter of dashboards)
 - verified_queries: questions with SQL that a person checked
 - sample_questions: shown in the interface to get started
 - quality_checks: known data problems to look for, as SQL that counts the
@@ -39,6 +40,19 @@ class Coverage(_Strict):
 
     view: str = Field(pattern=IDENTIFIER)
     column: str = Field(pattern=IDENTIFIER)
+
+
+class EventDate(_Strict):
+    """A date column that says when a row happened: a date filter keeps the rows of its days.
+
+    Not every date is one: menu_items.launched_on says when a dish was added, and a filter on the
+    last 30 days must not hide the older dishes. A view can have several; the first is the usual one.
+    """
+
+    view: str = Field(pattern=IDENTIFIER)
+    column: str = Field(pattern=IDENTIFIER)
+    #: other columns of the view with the same date, and how exact they are, e.g. {"purchase_month": "month"}
+    also: dict[str, Literal["day", "week", "month", "quarter", "year"]] = {}
 
 
 class Dimension(_Strict):
@@ -102,6 +116,7 @@ class DatasetTemplate(_Strict):
     currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
     allowed_views: list[str] | None = None  # None = every view the read-only role can read in the schema
     coverage: Coverage | None = None
+    dates: list[EventDate] = []
     freshness_days: int | None = Field(default=None, ge=1)  # the latest data should be at most this old
     instructions: list[str] = []
     dimensions: list[Dimension] = []
@@ -109,6 +124,7 @@ class DatasetTemplate(_Strict):
     relationships: list[Relationship] = []
     verified_queries: list[VerifiedQuery] = []
     quality_checks: list[QualityCheckSpec] = []
+    masked_columns: list[str] = []  # an uploaded file: "table.column" with masked personal data
     sample_questions: list[str] = Field(default=[], max_length=6)
 
     model_config = ConfigDict(extra="forbid", frozen=True, populate_by_name=True)
@@ -148,6 +164,7 @@ class DatasetTemplate(_Strict):
         """Every view the template names (they must all exist and be readable)."""
         views = {d.view for d in self.dimensions} | {m.view for m in self.metrics}
         views |= {r.from_view for r in self.relationships} | {r.to_view for r in self.relationships}
+        views |= {d.view for d in self.dates}
         if self.coverage:
             views.add(self.coverage.view)
         for check in self.quality_checks:

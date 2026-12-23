@@ -85,7 +85,9 @@ def draw_chart(spec: ChartSpec, query: QueryOutput, width: float) -> Drawing:
             for i in range(len(series)):
                 chart.lines[i].strokeWidth = 2
                 chart.lines[i].strokeColor = palette[i]
-                if len(rows) <= MARKER_ROWS:  # few points: dots show where the values are
+                if spec.y[i] == spec.benchmark:
+                    chart.lines[i].strokeDashArray = [5, 3]
+                elif len(rows) <= MARKER_ROWS:  # few points: dots show where the values are
                     chart.lines[i].symbol = makeMarker("FilledCircle", size=4.5, fillColor=palette[i],
                                                        strokeColor=colors.white, strokeWidth=0.8)
         else:

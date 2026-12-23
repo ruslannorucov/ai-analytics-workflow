@@ -291,6 +291,8 @@ def _chart(ws, spec, query: QueryOutput, header: int, last: int):
             series.graphicalProperties.line.solidFill = color
             series.graphicalProperties.line.width = 28575  # 2.25 pt
             series.smooth = False
+            if column == spec.benchmark:
+                series.graphicalProperties.line.dashStyle = "dash"
         else:
             series.graphicalProperties.solidFill = color
             series.graphicalProperties.line.solidFill = color

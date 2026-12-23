@@ -1,15 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { editDashboard, getDashboard, refreshDashboard, writeInsights } from '../api/client';
+import { editDashboard, getDashboard, refreshDashboard, saveFilters, writeInsights } from '../api/client';
 import { sourceLine } from '../state/charts';
 import { cardGroups, changeCard, draftCard, draftChanges, draftProblem, newDraft, periodText, summary } from '../state/dashboard';
+import { nextClick } from '../state/filters';
 import { useDashboardChat } from '../state/useDashboardChat';
+import { useDashboardFilters } from '../state/useDashboardFilters';
 import AddChartDialog from './AddChart';
+import { CardFilterButton, CardFilterNote } from './CardFilter';
 import ChartEditor from './ChartEditor';
 import ChartView from './ChartView';
 import ChatLauncher from './ChatLauncher';
 import ChatPanel from './ChatPanel';
 import DataTable from './DataTable';
+import FilterBar from './FilterBar';
 import { formatDay, formatMetric, formatMoment, humanize, localTimes, NEEDS_CODE } from './format';
 import Header from './Header';
 import { AlertIcon, ChartIcon, EditIcon, PlusIcon, RefreshIcon, SparkIcon, TrashIcon } from './icons';
@@ -25,6 +29,9 @@ import PeriodChoice from './PeriodChoice';
  * A daily job refreshes the numbers and writes a short insight per card. When it has not run
  * yet, the page shows the stored numbers at once and asks for both itself (refresh_due,
  * insights_due); the button beside "Updated" does it at any time.
+ *
+ * Filters (FilterBar, the filter button of a card, a click on a bar or point) show other numbers of the same
+ * cards: the server runs their queries with the filter in it. Only "Save for everyone" stores them.
  *
  * Edit works on a draft: the cards show it at once, Save stores all of it, Cancel nothing.
  * Moving cards is not a part of it. The analyses never change.
@@ -50,7 +57,9 @@ export default function DashboardPage({ id, title, theme, onTheme, onMenu, onAna
   const [marked, setMarked] = useState(null); // the card a source of an answer points at
   const [updating, setUpdating] = useState(null); // 'numbers' | 'insights' while they are refreshed
   const [updateError, setUpdateError] = useState(null);
-  const chat = useDashboardChat(id);
+  const filters = useDashboardFilters(id, view);
+  const [savingFilters, setSavingFilters] = useState(false);
+  const chat = useDashboardChat(id, filters.request);
   const here = useRef(true); // false: the user left this page
   const newest = useRef(0); // the newest update: an older one that is still on its way stops
 
@@ -116,6 +125,23 @@ export default function DashboardPage({ id, title, theme, onTheme, onMenu, onAna
   );
   const rename = useCallback((name) => change({ title: name }), [change]);
 
+  const keepFilters = async () => {
+    setSavingFilters(true);
+    setUpdateError(null);
+    try {
+      const saved = await saveFilters(id, filters.active);
+      if (!here.current) return;
+      setView(saved);
+      filters.change(null);
+      bringUpToDate(saved); // the insights about the filtered numbers
+      onChanged();
+    } catch (err) {
+      setUpdateError(err.status === 401 ? NEEDS_CODE : `The filters were not saved: ${err.message}`);
+    } finally {
+      setSavingFilters(false);
+    }
+  };
+
   const edit = (next) => {
     setDraft(next);
     setOpen(null);
@@ -169,7 +195,9 @@ export default function DashboardPage({ id, title, theme, onTheme, onMenu, onAna
   }, [marked]);
 
   const gone = error?.status === 404 || error?.status === 422; // 422: a link to a dashboard of an older version
-  const { numbers, charts } = cardGroups((view?.cards ?? []).map((card) => draftCard(card, draft)));
+  // Edit is about what everybody sees: the filters of the moment wait until it is closed.
+  const { numbers, charts } = cardGroups(((draft ? view : filters.shown)?.cards ?? []).map((card) => draftCard(card, draft)));
+  const filtering = draft ? null : filters;
   const problem = draft && draftProblem(view, draft);
   const canAsk = view?.cards.length > 0;
   return (
@@ -213,6 +241,9 @@ export default function DashboardPage({ id, title, theme, onTheme, onMenu, onAna
                 {updateError && <p className="error-text small" role="alert">{localTimes(updateError)}</p>}
               </div>
             )}
+            {view?.cards.length > 0 && !draft && (
+              <FilterBar filters={filters} view={view} saving={savingFilters} onSave={keepFilters} />
+            )}
             {draft && (
               <form className="dash-bar is-editing" aria-label="Edit the dashboard" onSubmit={(event) => {
                 event.preventDefault();
@@ -233,13 +264,13 @@ export default function DashboardPage({ id, title, theme, onTheme, onMenu, onAna
               </form>
             )}
             {numbers.length > 0 && (
-              <section className="dash-numbers" aria-label="Key numbers">
-                {numbers.map((card) => <NumberCard key={card.id} card={card} marked={marked?.id === card.id} edit={editing(card)} onAnalysis={onAnalysis} />)}
+              <section className={`dash-numbers ${filtering?.busy ? 'is-busy' : ''}`} aria-label="Key numbers">
+                {numbers.map((card) => <NumberCard key={card.id} card={card} filters={filtering} marked={marked?.id === card.id} edit={editing(card)} onAnalysis={onAnalysis} />)}
               </section>
             )}
             {charts.length > 0 && (
-              <section className="dash-charts" aria-label="Charts">
-                {charts.map((card) => <ChartCard key={card.id} card={card} marked={marked?.id === card.id} edit={editing(card)} onAnalysis={onAnalysis} />)}
+              <section className={`dash-charts ${filtering?.busy ? 'is-busy' : ''}`} aria-label="Charts">
+                {charts.map((card) => <ChartCard key={card.id} card={card} filters={filtering} marked={marked?.id === card.id} edit={editing(card)} onAnalysis={onAnalysis} />)}
               </section>
             )}
           </div>
@@ -297,7 +328,7 @@ function Empty({ onAdd }) {
   );
 }
 
-function NumberCard({ card, marked, edit, onAnalysis }) {
+function NumberCard({ card, filters, marked, edit, onAnalysis }) {
   const { metric } = card;
   const name = metric.description ?? humanize(metric.name);
   if (edit?.removed) return <RemovedCard name={name} onKeep={edit.onKeep} />;
@@ -306,11 +337,15 @@ function NumberCard({ card, marked, edit, onAnalysis }) {
       <div className="dash-card-head">
         <div className="muted small">{name}</div>
         {edit && <CardTools name={name} edit={edit} />}
+        {filters && <CardFilterButton card={card} name={name} filters={filters} />}
       </div>
-      <div className="dash-value">
-        {formatMetric(metric)}
-        {metric.unit && metric.unit !== '%' && <span className="dash-unit"> {metric.unit}</span>}
-      </div>
+      {card.empty ? <p className="muted dash-no-data">No data for these filters.</p> : (
+        <div className="dash-value">
+          {formatMetric(metric)}
+          {metric.unit && metric.unit !== '%' && <span className="dash-unit"> {metric.unit}</span>}
+        </div>
+      )}
+      {filters && <CardFilterNote card={card} options={filters.options} />}
       <Insight text={card.insight} />
       {edit?.open && (
         <div className="chart-editor">
@@ -329,7 +364,7 @@ function NumberCard({ card, marked, edit, onAnalysis }) {
   );
 }
 
-function ChartCard({ card, marked, edit, onAnalysis }) {
+function ChartCard({ card, filters, marked, edit, onAnalysis }) {
   const [showData, setShowData] = useState(false);
   const { chart, query } = card;
   if (edit?.removed) return <RemovedCard name={chart.title} size={card.size} onKeep={edit.onKeep} />;
@@ -340,11 +375,17 @@ function ChartCard({ card, marked, edit, onAnalysis }) {
         <div>
           <h3>{chart.title}</h3>
           {chart.caption && <p className="muted small">{chart.caption}</p>}
+          {filters && <CardFilterNote card={card} options={filters.options} />}
           <Insight text={card.insight} />
         </div>
         {edit && <CardTools name={chart.title} edit={edit} />}
+        {filters && <CardFilterButton card={card} name={chart.title} filters={filters} />}
       </div>
-      <ChartView chart={chart} query={query} label={`${chart.title}. ${sourceLine(chart, query)}`} />
+      {card.empty ? <p className="muted dash-no-data">No data for these filters.</p> : (
+        <ChartView chart={chart} query={query} label={`${chart.title}. ${sourceLine(chart, query)}`}
+          picked={filters?.click?.card_id === card.id ? filters.click.value : null}
+          onPick={filters?.options?.clicks[card.id] ? (value) => filters.setClick((now) => nextClick(now, card.id, value)) : null} />
+      )}
       {edit?.open && (
         <ChartEditor chart={chart} queries={[query]} onChange={(next) => edit.onChange({ chart: next })}>
           <div className="editor-grid">

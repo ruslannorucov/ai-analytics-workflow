@@ -32,6 +32,35 @@ freshness_days = 2  # the POS sends yesterday's checks every morning
 view = "orders"
 column = "order_date"
 
+# When a row happened: what the date filter of a dashboard uses. Dates that only describe
+# something (when a dish was launched, when a member joined) are not listed on purpose.
+[[dates]]
+view = "orders"
+column = "order_date"
+also = { opened_at = "day", closed_at = "day" }
+
+[[dates]]
+view = "order_lines"
+column = "order_date"
+
+[[dates]]
+view = "daily_branch_sales"
+column = "sales_date"
+
+[[dates]]
+view = "payments"
+column = "payment_date"
+also = { paid_at = "day" }
+
+[[dates]]
+view = "reservations"
+column = "reservation_date"
+also = { reserved_for = "day" }
+
+[[dates]]
+view = "labor_daily"
+column = "work_date"
+
 [[metrics]]
 name = "net_sales"
 description = "Revenue after discounts, from completed checks."

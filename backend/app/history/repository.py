@@ -63,7 +63,7 @@ _ANALYSIS_COLUMNS = "id, title, brief, dataset, kind, created_at, dashboard, das
 _UPLOAD_COLUMNS = "id, name, filename, size_bytes, profile, data_bytes, created_at"
 _EDIT_COLUMNS = "run_id, version, charts, source, created_at"
 _FINAL_COLUMNS = "analysis_id, version, run_ids, content, source, model, created_at"
-_DASHBOARD_COLUMNS = """d.id, d.title, d.created_at, d.updated_at, d.insights_at,
+_DASHBOARD_COLUMNS = """d.id, d.title, d.created_at, d.updated_at, d.insights_at, d.filters,
     (SELECT count(*) FROM app.dashboard_cards c WHERE c.dashboard_id = d.id) AS card_count"""
 _CARD_COLUMNS = """c.id, c.dashboard_id, c.analysis_id, c.run_id, c.dataset, c.kind, c.content, c.edit, c.result, c.insight,
     c.data_at, c.position, c.created_at, CASE WHEN a.hidden_at IS NULL THEN a.title END AS analysis_title"""
@@ -398,7 +398,7 @@ class RunRepository:
         with self._transaction() as conn:
             row = conn.execute(
                 text("INSERT INTO app.dashboards (title) VALUES (:title) "
-                     "RETURNING id, title, created_at, updated_at, insights_at, 0 AS card_count"),
+                     "RETURNING id, title, created_at, updated_at, insights_at, filters, 0 AS card_count"),
                 {"title": title},
             ).one()
         return Dashboard.model_validate(row)
@@ -426,6 +426,11 @@ class RunRepository:
     def rename_dashboard(self, dashboard_id: UUID, title: str) -> None:
         with self._transaction() as conn:
             _change_dashboard(conn, dashboard_id, "title = :title", title=title)
+
+    def set_dashboard_filters(self, dashboard_id: UUID, filters: dict[str, Any] | None) -> None:
+        """The saved filters of a whole dashboard; None: it has none."""
+        with self._transaction() as conn:
+            _change_dashboard(conn, dashboard_id, "filters = CAST(:filters AS jsonb)", filters=_json(filters))
 
     def hide_dashboard(self, dashboard_id: UUID) -> None:
         """Remove a dashboard from the list (soft delete); the analyses behind its cards stay."""

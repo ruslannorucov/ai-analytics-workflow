@@ -98,6 +98,7 @@ class Dashboard(_Record):
     created_at: dt.datetime
     updated_at: dt.datetime
     insights_at: dt.datetime | None  # when its insights were last asked for
+    filters: dict[str, Any] | None  # the saved filters (Filters in app/dashboards/models.py)
     card_count: int
 
 

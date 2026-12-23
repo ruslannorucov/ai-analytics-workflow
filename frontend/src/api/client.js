@@ -132,15 +132,22 @@ export const refreshDashboard = (id, force = false) =>
 /** Then the short texts about the changed numbers (one AI call): { dashboard, error }. */
 export const writeInsights = (id, force = false) =>
   request(`/dashboards/${id}/insights${force ? '?force=true' : ''}`, { method: 'POST' });
+/** What a dashboard can be filtered by: { fields: [{ name, label, values, cards }], date_cards, clicks: { cardId: target } }. */
+export const getFilterOptions = (id) => request(`/dashboards/${id}/filters`);
+/** The dashboard through filters that are not stored. active: { filters, cards, click } as JSON text (state/filters.js). */
+export const getFiltered = (id, active) => request(`/dashboards/${id}/filtered`, { method: 'POST', body: active });
+/** Keep { filters, cards } for everybody; returns the dashboard with its new numbers. */
+export const saveFilters = (id, { filters, cards }) =>
+  request(`/dashboards/${id}/filters`, { method: 'PUT', body: JSON.stringify({ filters, cards }) });
 export const removeDashboardCard = (id, cardId) => request(`/dashboards/${id}/cards/${cardId}`, { method: 'DELETE' });
 
 /** The chat of a dashboard: { items: [messages, oldest first] }. */
 export const listDashboardMessages = (id) => request(`/dashboards/${id}/messages`);
-/** Ask about a dashboard: returns { items: [your question, the answer] }. editOf: as in sendMessage. */
-export const sendDashboardMessage = (id, text, editOf = null) =>
-  request(`/dashboards/${id}/messages`, { method: 'POST', body: JSON.stringify({ text, edit_of: editOf }) });
-export const retryDashboardMessage = (id, messageId) =>
-  request(`/dashboards/${id}/messages/${messageId}/retry`, { method: 'POST' });
+/** Ask about a dashboard: returns { items: [your question, the answer] }. editOf: as in sendMessage. filters: those of the page now. */
+export const sendDashboardMessage = (id, text, editOf = null, filters = null) =>
+  request(`/dashboards/${id}/messages`, { method: 'POST', body: JSON.stringify({ text, edit_of: editOf, filters }) });
+export const retryDashboardMessage = (id, messageId, filters = null) =>
+  request(`/dashboards/${id}/messages/${messageId}/retry`, { method: 'POST', body: JSON.stringify({ filters }) });
 /** The "Start new analysis" button of an offer: the answer's details.analysis_id is the new analysis. */
 export const acceptDashboardOffer = (id, messageId) =>
   request(`/dashboards/${id}/messages/${messageId}/accept`, { method: 'POST' });

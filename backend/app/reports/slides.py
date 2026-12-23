@@ -20,7 +20,8 @@ import io
 from pptx import Presentation
 from pptx.chart.data import CategoryChartData
 from pptx.dml.color import RGBColor
-from pptx.enum.chart import XL_CHART_TYPE, XL_LEGEND_POSITION
+from pptx.enum.chart import XL_CHART_TYPE, XL_LEGEND_POSITION, XL_MARKER_STYLE
+from pptx.enum.dml import MSO_LINE
 from pptx.enum.shapes import MSO_CONNECTOR, MSO_SHAPE
 from pptx.enum.text import MSO_AUTO_SIZE, PP_ALIGN
 from pptx.util import Emu, Inches, Pt
@@ -338,7 +339,10 @@ def _style_chart(chart, spec: ChartSpec, series: list[tuple[str, list[float | No
             s.format.line.color.rgb = color
             s.format.line.width = Pt(2.25)
             s.smooth = False
-            if s.marker is not None:
+            if spec.y[i] == spec.benchmark:
+                s.format.line.dash_style = MSO_LINE.DASH
+                s.marker.style = XL_MARKER_STYLE.NONE
+            elif s.marker is not None:
                 s.marker.format.fill.solid()
                 s.marker.format.fill.fore_color.rgb = color
                 s.marker.format.line.color.rgb = color

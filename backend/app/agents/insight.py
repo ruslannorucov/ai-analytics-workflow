@@ -66,8 +66,10 @@ Rules:
   bar for a few categories, hbar for many categories or long names. y: 1-3 numeric
   columns on the same scale (never a count next to a money amount). title states the
   message ("Khatai evening sales fell from September"), not just the measure. caption:
-  one sentence on what to see in the chart. Our code draws every value from the query
-  rows. No chart for a single number.
+  one sentence on what to see in the chart. When the results have a measure and its
+  benchmark (the same month a year before, a target) as two columns, show both as y of
+  one line chart and name the benchmark column in benchmark: it is drawn dashed.
+  Our code draws every value from the query rows. No chart for a single number.
 - chat_invitation: one short, friendly sentence (under 120 characters) that invites
   the user to ask you follow-up questions about this result in the chat.
 - Data quality: our code checked the data (list below). Put every warning or fail

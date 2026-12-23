@@ -171,6 +171,8 @@ def test_dataset_template_of_an_upload(prepared):
     assert template.kind == "file" and template.schema_name == SCHEMA and template.id == upload.id
     assert "sales (4 rows)" in template.description and "masked" in " ".join(template.instructions).lower()
     assert (template.coverage.view, template.coverage.column) == ("sales", "tarix")
+    assert ("sales", "tarix") in [(date.view, date.column) for date in template.dates]
+    assert template.masked_columns and all(name.startswith("sales.") for name in template.masked_columns)
 
 
 # -- DuckDB data source ---------------------------------------------------------------------

@@ -13,6 +13,7 @@ stays as it is when it is about a past period ("why did sales fall in October?")
 import datetime as dt
 import hashlib
 import json
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from uuid import UUID
@@ -20,12 +21,27 @@ from uuid import UUID
 from app.datasets import DatasetCatalog, UnknownDatasetError, coverage_end
 from app.history import DashboardCard, RunOrigin, RunRepository
 
-from .models import CardContent, CardEdit, CardInsight, CardPeriod, CardResult, NextPeriod, PeriodMode
+from .models import (
+    CardContent,
+    CardEdit,
+    CardFilters,
+    CardInsight,
+    CardPeriod,
+    CardResult,
+    FilterOutcome,
+    Filters,
+    NextPeriod,
+    PeriodMode,
+)
 from .period import Move, SqlPeriod, moved_span, names_a_period, plan_move, read_period
 
 FRESH_FOR = dt.timedelta(hours=12)  # a card refreshed less than this ago is not refreshed again by itself
 RETRY_AFTER = dt.timedelta(hours=1)  # after a failure
 LONGEST_UNIT = 367  # days until the next move of any period
+# "last 3 months" in a title (English, Azerbaijani), but not "Top 10 dishes"
+_NAMES_DAYS = re.compile(r"\b(last|past|son)\b|\d+[\s-]*((day|week|month|year)s?\b|gün|həftə|ay|il)", re.IGNORECASE)
+# "Late rate against last year": what it is compared with, and that stays true in any period
+_NAMES_BENCHMARK = re.compile(r"\b(vs|versus|against|compared|than|same|benchmark|müqayisə\w*|nisbətən)\b", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -37,6 +53,7 @@ class Rolling:
     data_end: dt.date | None = None  # the newest day of the data when the analysis ran
     why_not: str | None = None
     default: PeriodMode = "fixed"
+    can_query: bool = True  # False: its data source or its query is gone, the numbers can only stay
 
 
 @dataclass(frozen=True)
@@ -47,6 +64,7 @@ class Card:
     result: CardResult | None
     insight: CardInsight | None
     rolling: Rolling
+    wanted: CardFilters = CardFilters()  # the saved filters that act on it: of the dashboard and its own
 
     @property
     def id(self) -> UUID:
@@ -77,7 +95,23 @@ class Card:
         # The explanation of the analysis describes its own numbers; a person's own stays.
         if (self.numbers_changed or self.insight_text) and caption == self.content.chart.caption:
             caption = ""
+        if self.outcome.start and names_other_days(title):
+            title = f"{_words(', '.join(shown.chart.y))} by {_words(shown.chart.x).lower()}"  # it is about another period now
         return shown.model_copy(update={"chart": shown.chart.model_copy(update={"title": title, "caption": caption})})
+
+    @property
+    def outcome(self) -> FilterOutcome:
+        """What the filters did to the numbers that are shown."""
+        return self.result.outcome if self.result and self.result.query else FilterOutcome()
+
+    @property
+    def empty(self) -> bool:
+        """The filters left no data."""
+        if not self.outcome.applied:
+            return False
+        if self.now.metric is not None:
+            return self.now.metric.value is None
+        return not self.now.query.rows_for_charts
 
     @property
     def data_at(self) -> dt.datetime:
@@ -107,29 +141,49 @@ class Card:
 
         A card with the numbers of its analysis needs none: the analysis explained them.
         """
-        if not self.edit.brief and not self.numbers_changed:
+        if self.empty or (not self.edit.brief and not self.numbers_changed):
             return False
         return self.insight is None or (self.insight.basis, self.insight.brief) != (self.basis, self.edit.brief)
 
+    @property
+    def filters_changed(self) -> bool:
+        """The numbers are not those of the saved filters."""
+        return self.rolling.can_query and (self.result.filters if self.result else CardFilters()) != self.wanted
+
+    @property
+    def kept_current(self) -> bool:
+        """New data gives new numbers: the period rolls, or a filter such as "last 30 days" does."""
+        by_filter = self.outcome.start is not None and self.wanted.date is not None and self.wanted.date.preset
+        return self.mode == "rolling" or (self.rolling.can_query and bool(by_filter))
+
     def refresh_due(self, now: dt.datetime) -> bool:
-        if self.mode != "rolling":
+        if self.filters_changed and not (self.result and self.result.error):
+            return True
+        if not self.kept_current and not self.filters_changed:
             return False
         if self.result is None:
             return True
         return now - self.result.tried_at >= (RETRY_AFTER if self.result.error else FRESH_FOR)
 
     def period(self) -> CardPeriod:
-        return describe_period(self.rolling, self.mode, self.data_end)
+        period = describe_period(self.rolling, self.mode, self.data_end)
+        if self.outcome.start is None:
+            return period
+        return period.model_copy(update={"start": self.outcome.start, "end": self.outcome.end, "next": None})
 
 
-def read_cards(rows: Iterable[DashboardCard], repository: RunRepository, catalog: DatasetCatalog) -> list[Card]:
+def read_cards(rows: Iterable[DashboardCard], repository: RunRepository, catalog: DatasetCatalog,
+               dashboard_filters: dict | None = None) -> list[Card]:
+    """dashboard_filters: the saved filters of the whole dashboard (app.dashboards.filters)."""
+    saved = Filters.model_validate(dashboard_filters or {})
     rows = list(rows)
     origins = repository.origins_of_runs({row.run_id for row in rows}) if rows else {}
     cards = []
     for row in rows:
         content = CardContent.model_validate(row.content)
+        edit = CardEdit.model_validate(row.edit or {})
         cards.append(Card(
-            row=row, content=content, edit=CardEdit.model_validate(row.edit or {}),
+            row=row, content=content, edit=edit, wanted=CardFilters.merge(saved, edit.filters),
             result=CardResult.model_validate(row.result) if row.result else None,
             insight=CardInsight.model_validate(row.insight) if row.insight else None,
             rolling=read_rolling(content, row.dataset, origins.get(row.run_id), catalog),
@@ -142,12 +196,13 @@ def read_rolling(content: CardContent, dataset: str, origin: RunOrigin | None, c
     try:
         template = catalog.get(dataset)
     except UnknownDatasetError:
-        return Rolling(why_not="Its data source was removed.")
+        return Rolling(why_not="Its data source was removed.", can_query=False)
     data_end = coverage_end(origin.coverage) if origin and origin.coverage else None
     if template.kind == "file":
         return Rolling(data_end=data_end, why_not="It comes from an uploaded file, which does not change.")
     if content.query is None:
-        return Rolling(data_end=data_end, why_not="The query behind this number is not known.")
+        return Rolling(data_end=data_end, why_not="The query behind this number is not known.",
+                       can_query=False)
     period = read_period(content.query.sql, catalog.data_source(dataset).sql_dialect)
     if period.fixed_because:
         return Rolling(period, data_end=data_end, why_not=period.fixed_because)
@@ -165,6 +220,11 @@ def read_rolling(content: CardContent, dataset: str, origin: RunOrigin | None, c
     # "October", asked in November, looks like "the last full month": the words of the question decide.
     past = period.end is not None and period.end < data_end and names_a_period(origin.question)
     return Rolling(period, move, data_end, default="rolling" if move.reaches_data and not past else "fixed")
+
+
+def names_other_days(title: str) -> bool:
+    """Whether a title is about the days of the card's own period, so that a date filter makes it wrong."""
+    return names_a_period(title) or bool(_NAMES_DAYS.search(title) and not _NAMES_BENCHMARK.search(title))
 
 
 def describe_period(rolling: Rolling, mode: PeriodMode, data_end: dt.date | None) -> CardPeriod:
@@ -188,3 +248,8 @@ def _fingerprint(content: CardContent) -> str:
     rows = content.query.rows_for_charts if content.chart and content.query else None
     value = content.metric.value if content.metric else None
     return hashlib.sha256(json.dumps([rows, value], sort_keys=True).encode()).hexdigest()[:32]
+
+
+def _words(column: str) -> str:
+    text = column.replace("_", " ").strip()
+    return text[:1].upper() + text[1:]
