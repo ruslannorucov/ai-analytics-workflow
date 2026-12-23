@@ -32,6 +32,7 @@ from sqlglot.optimizer.scope import Scope, traverse_scope
 from .period import UNITS, DateInSql, Unit, date_of
 
 _COMPARISONS = (exp.EQ, exp.GT, exp.GTE, exp.LT, exp.LTE)
+_SAFETY_LIMIT = 500  # LIMIT 1000 comes from the SQL guard; LIMIT 10 is a top ten
 _COMPARES = "It compares periods, so there is not one period to change."
 
 
@@ -103,10 +104,13 @@ def filter_by_values(sql: str, dialect: str, views: Views, columns: Mapping[str,
 def filter_by_dates(sql: str, dialect: str, views: Views, start: dt.date, end: dt.date) -> str:
     """The query about the days from start to end, both included, in place of its own period."""
     query = _Query(sql, dialect, views)
+    looks_back = query.looks_back()
     bounds = [(scope, found) for scope in query.scopes if (found := query.bounds(scope))]
     literals = [x for x in query.tree.find_all(exp.Literal) if date_of(x) and not _is_excluded_day(x)]
     if len(literals) != sum(bound.literals for _, found in bounds for bound in found):
         raise CannotFilterError(_COMPARES)  # some date is in a CASE, a FILTER or a label
+    if looks_back:
+        return _filter_rows(query, bounds, start, end)
     if len({span for _, found in bounds for span in _spans(found)}) > 1:
         raise CannotFilterError(_COMPARES)
     # A part without a period next to one that has it reads all days on purpose, e.g. the first
@@ -130,6 +134,36 @@ def filter_by_dates(sql: str, dialect: str, views: Views, start: dt.date, end: d
             raise CannotFilterError("It looks for the first or the last day itself.")
         _restrict(scope, name, _within(exp.column(column), start, end))
     return query.sql()
+
+
+def _filter_rows(query: "_Query", bounds: list[tuple[Scope, list[_Bound]]], start: dt.date, end: dt.date) -> str:
+    """Each month next to the same month a year before: choose among the finished rows.
+
+    Filtered data would have no year before. So the query reads all days, and only the rows of the chosen
+    period are kept. start and end: the ends of whole units (row_unit).
+    """
+    name, _ = query.date_of_rows()
+    if not all(query.is_by_date(scope) for scope, _ in bounds) or any(
+            not isinstance(window.this, (exp.Lag, exp.Lead)) for window in query.tree.find_all(exp.Window)):
+        raise CannotFilterError(_COMPARES)  # a total of its period would become one of all days
+    for _, found in bounds:
+        for bound in found:
+            _drop(bound.condition)
+    order = query.tree.args.get("order")
+    descending = order is not None and bool(order.expressions[0].args.get("desc"))
+    query.tree.set("order", None)
+    query.tree.set("limit", None)  # the SQL guard sets it again
+    rows = exp.select("*").from_(query.tree.subquery("compared")).where(_within(exp.column(name), start, end))
+    return rows.order_by(exp.Ordered(this=exp.column(name), desc=descending)).sql(dialect=query.dialect, pretty=True)
+
+
+def row_unit(sql: str, dialect: str, views: Views) -> Unit | None:
+    """For a query that puts each period next to an earlier one: what a row stands for, e.g. a month.
+
+    Its rows are finished, so only whole ones can be chosen. None: any other query.
+    """
+    query = _Query(sql, dialect, views)
+    return query.date_of_rows()[1] if query.looks_back() else None
 
 
 def trace_output(sql: str, dialect: str, views: Views, name: str) -> Origin | None:
@@ -235,6 +269,74 @@ class _Query:
                     return Origin(scope, name, source.name.lower(), column.lower())
         return None
 
+    # -- does it look at other periods? ------------------------------------------------------------------------
+
+    def looks_back(self) -> bool:
+        """Whether a row gets a value of another period: lag(), or a join with month - INTERVAL '1 year'."""
+        if self.tree.find(exp.Lag, exp.Lead):
+            return True
+        for scope in self.scopes:
+            select = scope.expression
+            if not isinstance(select, exp.Select):
+                continue
+            joined = [on for join in select.args.get("joins") or [] if (on := join.args.get("on"))]
+            if any(on.find(exp.Add, exp.Sub) for on in joined):  # also: this.year = before.year + 1
+                return True
+            where = select.args.get("where")
+            equal = [c for c in _conditions(where.this) if isinstance(c, exp.EQ)] if where else []
+            if any(self._is_shifted(scope, node) for part in (*equal, *select.expressions)
+                   for node in part.find_all(exp.Add, exp.Sub)):
+                return True
+        return False
+
+    def _is_shifted(self, scope: Scope, node: exp.Expression) -> bool:
+        """month + INTERVAL '1 year', of a date that the filter knows."""
+        if not isinstance(node, (exp.Add, exp.Sub)) or not isinstance(_uncast(node.expression), exp.Interval):
+            return False
+        column, unit = _date_expression(node.this)
+        origin = self._origin(scope, column, unit) if column is not None else None
+        return origin is not None and self.views[origin.view].date_column(origin.column) is not None
+
+    def _is_of_one_row(self, scope: Scope, origin: Origin, limits: list[exp.Expression]) -> bool:
+        """delivered_at > bought_at + INTERVAL '3 days': two dates of the same row, not a period."""
+        columns = [column for limit in limits for column in limit.find_all(exp.Column)]
+        others = [self._origin(scope, column, "day") for column in columns]
+        return bool(others) and not any(limit.find(exp.Select) for limit in limits) and all(
+            other and other.scope is origin.scope and other.source == origin.source for other in others)
+
+    def is_by_date(self, scope: Scope) -> bool:
+        """Whether the rows of a SELECT belong to a date, also to a shifted one."""
+        items = scope.expression.expressions if isinstance(scope.expression, exp.Select) else []
+        return self.date_output(scope) is not None or any(self._is_shifted(scope, _uncast(item.unalias())) for item in items)
+
+    def date_output(self, scope: Scope) -> tuple[str, Unit] | None:
+        """The first result column of a SELECT that is an event date, and what its values stand for."""
+        if not isinstance(scope.expression, exp.Select):
+            return None
+        names = [name for item in scope.expression.expressions for name in (
+            self._star(scope, item) if item.is_star else [item.alias_or_name])]
+        for name in names:
+            origin = self.output(scope, name)
+            if origin and (known := self.views[origin.view].date_column(origin.column)):
+                return name, _coarser(origin.unit, known[1])
+        return None
+
+    def _star(self, scope: Scope, item: exp.Expression) -> list[str]:
+        """The columns behind * or c.*, of the SELECTs it reads."""
+        names = [item.table] if isinstance(item, exp.Column) else list(scope.selected_sources)
+        found = [source for name in names if isinstance(source := scope.sources.get(name), Scope)]
+        return [column for source in found for column in source.expression.named_selects]
+
+    def date_of_rows(self) -> tuple[str, Unit]:
+        """The date column of the result. Raises when its rows cannot be chosen by date."""
+        found = self.date_output(self.scopes[-1])
+        limit = self.tree.args.get("limit")
+        count = limit and (limit.args.get("expression") or limit.args.get("count"))
+        top_n = limit is not None and not (count and count.name.isdigit() and int(count.name) >= _SAFETY_LIMIT)
+        if found is None or top_n or self.tree.find(exp.TimeToStr):
+            raise CannotFilterError(_COMPARES)
+        return found
+
     # -- the period it has -----------------------------------------------------------------------------------
 
     def bounds(self, scope: Scope) -> list[_Bound]:
@@ -261,8 +363,9 @@ class _Query:
         known = self.views[origin.view].date_column(origin.column) if origin else None
         dates = [date_of(literal) if isinstance(literal := _uncast(limit), exp.Literal) else None for limit in limits]
         if not all(dates):
-            is_join = isinstance(condition, exp.EQ) and isinstance(limits[0], exp.Column)
-            if known is None or is_join:
+            is_join = isinstance(condition, exp.EQ) and (
+                isinstance(limits[0], exp.Column) or self._is_shifted(scope, _uncast(limits[0])))
+            if known is None or is_join or self._is_of_one_row(scope, origin, limits):
                 return None
             raise CannotFilterError("It counts its days back from the newest one itself.")
         if known is None:

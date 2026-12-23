@@ -4,13 +4,14 @@ import datetime as dt
 
 import pytest
 
-from app.dashboards.fields import days_of, unit_of
+from app.dashboards.fields import around, days_of, unit_of
 from app.dashboards.filter_sql import (
     CannotFilterError,
     DateColumn,
     View,
     filter_by_dates,
     filter_by_values,
+    row_unit,
     trace_output,
 )
 from app.dashboards.models import CardFilters, DateFilter, FieldFilter, Filters
@@ -192,6 +193,57 @@ def test_the_column_behind_a_result(sql, name, expected):
 def test_the_days_behind_a_point(value, unit, days):
     assert tuple(map(str, unit_of(value, unit))) == days
     assert unit_of("Khatai", unit) is None
+
+
+@pytest.mark.parametrize("unit, days", [
+    ("day", ("2026-11-19", "2026-11-19")), ("week", ("2026-11-16", "2026-11-22")), ("month", ("2026-11-01", "2026-11-30")),
+    ("quarter", ("2026-10-01", "2026-12-31")), ("year", ("2026-01-01", "2026-12-31")),
+])
+def test_the_unit_around_a_day(unit, days):
+    assert tuple(map(str, around(dt.date(2026, 11, 19), unit))) == days
+
+
+# -- each month next to the same month a year before --------------------------------------------------------
+
+BY_MONTH = "m AS (SELECT date_trunc('month', order_date)::date AS month, sum(net_sales) AS n FROM r.orders{} GROUP BY 1)"
+
+
+@pytest.mark.parametrize("sql", [
+    f"WITH {BY_MONTH.format('')} SELECT a.month, a.n, b.n AS before FROM m a LEFT JOIN m b ON b.month = a.month - INTERVAL '1 year' "
+    "WHERE a.month >= '2026-06-01' ORDER BY 1 LIMIT 1000",
+    f"WITH {BY_MONTH.format('')}, l AS (SELECT month, n, lag(n, 12) OVER (ORDER BY month) AS before FROM m) "
+    "SELECT * FROM l WHERE month >= '2026-06-01'",
+    "WITH " + BY_MONTH.format(" WHERE order_date >= '2025-06-01' AND order_date < '2026-12-01'")
+    + " SELECT a.month, a.n, b.n AS before FROM m a, m b WHERE b.month = a.month - INTERVAL '1 year'",
+    "WITH a AS (SELECT date_trunc('month', order_date) AS month, sum(net_sales) AS n FROM r.orders WHERE order_date >= '2026-06-01' "
+    "GROUP BY 1), b AS (SELECT date_trunc('month', order_date) + INTERVAL '1 year' AS month, sum(net_sales) AS n FROM r.orders "
+    "WHERE order_date >= '2025-06-01' AND order_date < '2025-12-01' GROUP BY 1) "
+    "SELECT a.month, a.n, b.n AS before FROM a LEFT JOIN b ON b.month = a.month",
+])
+def test_the_period_before_stays_in_the_data(sql):
+    """The benchmark must not disappear with the days that are not shown."""
+    assert row_unit(sql, "postgres", VIEWS) == "month"
+    found = by_days(sql)
+    inner, chosen = found.split(") AS compared WHERE ")
+    assert chosen == f"{within('month')} ORDER BY month ASC"
+    assert "2025" not in inner and "2026" not in inner and "LIMIT" not in inner
+
+
+@pytest.mark.parametrize("sql", [
+    f"WITH {BY_MONTH.format('')} SELECT month, n, lag(n) OVER (ORDER BY month) AS b, sum(n) OVER (ORDER BY month) AS total FROM m",
+    f"WITH {BY_MONTH.format('')} SELECT month, n - lag(n) OVER (ORDER BY month) AS change FROM m ORDER BY 2 LIMIT 3",
+    f"WITH {BY_MONTH.format('')} SELECT to_char(month, 'YYYY-MM') AS month, n, lag(n) OVER (ORDER BY month) AS before FROM m",
+    "WITH d AS (SELECT branch, order_date, lag(order_date) OVER (ORDER BY order_date) AS before FROM r.orders) "
+    "SELECT branch, count(before) FROM d GROUP BY 1",
+])
+def test_a_comparison_whose_rows_cannot_be_chosen_stays(sql):
+    with pytest.raises(CannotFilterError, match="compares"):
+        by_days(sql)
+
+
+def test_other_date_arithmetic_is_no_comparison():
+    late = "SELECT count(*) FROM r.deliveries WHERE delivered_at > bought_at + INTERVAL '3 days'"
+    assert row_unit(late, "postgres", VIEWS) is None and within("bought_at") in by_days(late)
 
 
 # -- the filters themselves --------------------------------------------------------------------------------
