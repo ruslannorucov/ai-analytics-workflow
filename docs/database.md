@@ -85,7 +85,9 @@ names, project refs, weak or reused role passwords) without connecting.
    print `35/35 checks passed`. Mode `verify` runs only the checks.
 
 The role passwords are set by the workflow itself: the database roles get the
-passwords written in the URLs. Use the session pooler, not the direct connection:
+passwords written in the URLs. A password that already works is not set again: Supabase's
+pooler remembers the login, and a changed one (even to the same password) can cut the running
+app off from the database. Use the session pooler, not the direct connection:
 GitHub's runners have no IPv6. The loaded database takes about 260 MB of
 Supabase's 500 MB free quota.
 

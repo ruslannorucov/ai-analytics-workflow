@@ -4,8 +4,9 @@ Usage (from the backend/ folder):
     python scripts/setup_database.py
 
 Steps:
-1. Create (or update the password of) the roles analytics_reader and app_writer,
-   using the user names and passwords in ANALYTICS_DATABASE_URL and APP_DATABASE_URL.
+1. Create the roles analytics_reader and app_writer with the user names and passwords in
+   ANALYTICS_DATABASE_URL and APP_DATABASE_URL. A role that can log in with its URL is left
+   alone; otherwise its password is updated.
 2. Apply every file in db/migrations/ that has not been applied yet, in name
    order, each in its own transaction. Applied files are recorded with a
    checksum in public.schema_migrations; editing an applied file is an error
@@ -17,9 +18,18 @@ Connects with DATABASE_ADMIN_URL. Safe to run again: it only does what is missin
 import hashlib
 import sys
 
+import psycopg
 from psycopg import sql
 
-from db_common import MIGRATIONS_DIR, ROLE_URL_VARS, connect, describe, load_env, role_credentials
+from db_common import MIGRATIONS_DIR, ROLE_URL_VARS, connect, describe, libpq_url, load_env, require_env, role_credentials
+
+
+def can_log_in(env_var: str) -> bool:
+    try:
+        psycopg.connect(libpq_url(require_env(env_var)), connect_timeout=10).close()
+    except psycopg.OperationalError:
+        return False
+    return True
 
 
 def ensure_roles(conn) -> None:
@@ -28,6 +38,11 @@ def ensure_roles(conn) -> None:
         if role != expected_role:
             sys.exit(f"[FAIL] roles: {env_var} must use the role {expected_role!r}, found {role!r}")
         exists = conn.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", [role]).fetchone()
+        # Setting even the same password again breaks a connection pooler that remembers the old
+        # login: Supabase's pooler then fails to log in, and the running app loses its database.
+        if exists and can_log_in(env_var):
+            print(f"[SKIP] role {role}: its password works")
+            continue
         verb = "ALTER" if exists else "CREATE"
         # Role names and passwords cannot be query parameters in DDL, so they are
         # quoted safely on the client with sql.Identifier / sql.Literal.
