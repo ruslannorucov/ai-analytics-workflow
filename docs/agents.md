@@ -116,6 +116,12 @@ Azerbaijani. View names, column names, SQL and metric names stay in English.
      is `InsightOutput.charts`. The LLM never writes a value: every point is drawn
      from the query rows, and `QueryOutput.chart_rows` keeps up to 400 rows (4,000
      cells) of a result for that, so a report never queries again.
+   - A benchmark in a trend ("each month with the same month a year before") is a
+     second column of the same query: the SQL joins the months to themselves by date,
+     so a refresh brings a new month together with its benchmark. `ChartSpec.benchmark`
+     names that column, and the line is drawn dashed on the screen, in the PDF, in
+     PowerPoint and in Excel. In the edit panel it is "Dashed line (benchmark)". Code
+     drops it when it is not one of at least two y columns of a line chart.
 
 Resuming after `interrupt()` runs the interrupted node again from its first line.
 That is why the LLM call (`write_sql`, `make_plan`) and the pause (`review_sql`,

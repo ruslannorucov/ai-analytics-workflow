@@ -27,8 +27,8 @@ from app.models.agent_outputs import Metric, QueryOutput
 from app.public_errors import internal_error
 
 from .cards import Card
-from .fields import SourceFields, days_of, read_fields
-from .filter_sql import CannotFilterError, filter_by_dates, filter_by_values
+from .fields import SourceFields, around, days_of, read_fields
+from .filter_sql import CannotFilterError, filter_by_dates, filter_by_values, row_unit
 from .models import AppliedField, CardFilters, CardResult, FilterOutcome, SkippedFilter
 from .period import move_sql, read_period
 
@@ -182,6 +182,8 @@ def apply_filters(sql: str, dialect: str, card: Card, filters: CardFilters, sour
             days = days_of(filters.date, newest)
             if days is None:
                 raise CannotFilterError("Its data source does not say how new its data is.")
+            if unit := row_unit(sql, dialect, source.views):  # its rows are whole months, so it shows whole months
+                days = around(days[0], unit)[0], around(days[1], unit)[1]
             sql = filter_by_dates(sql, dialect, source.views, *days)
             start, end = days
             if filters.date.preset == "all_dates":

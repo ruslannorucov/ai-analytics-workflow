@@ -357,6 +357,9 @@ class ChartSpec(_Model):
     caption: str = Field(default="", max_length=240, description=(
         "One sentence on what the reader should see in the chart, in the language of the question. "
         "No number that is not on the chart."))
+    benchmark: str | None = Field(default=None, description=(
+        "Line charts: the column of y that the others are compared with, e.g. the same month of the year "
+        "before or a target, copied exactly. It is drawn as a dashed line. Leave empty when there is none."))
     colors: ChartColors | None = Field(default=None, description=(
         "How to colour the chart; leave empty for the default colours."))
 

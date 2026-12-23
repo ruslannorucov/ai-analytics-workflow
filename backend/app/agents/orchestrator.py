@@ -108,6 +108,9 @@ Rules for the plan:
   depends on them.
 - Each sql_analysis task names the metric, the grouping (e.g. by month, by branch)
   and the filter it needs. Prefer a few aggregated results over raw rows.
+- A benchmark in a trend ("each month next to the same month a year before") is one
+  task: per period the measure and, beside it in the same row, its benchmark. The
+  periods are those the user wants to see; the earlier ones are only read for it.
 - When the business context defines a metric the question asks about, name that
   metric in the task so its definition is used.
 - required_views: only names from the list below, without the schema prefix.

@@ -41,6 +41,8 @@ RETRY_AFTER = dt.timedelta(hours=1)  # after a failure
 LONGEST_UNIT = 367  # days until the next move of any period
 # "last 3 months" in a title (English, Azerbaijani), but not "Top 10 dishes"
 _NAMES_DAYS = re.compile(r"\b(last|past|son)\b|\d+[\s-]*((day|week|month|year)s?\b|gün|həftə|ay|il)", re.IGNORECASE)
+# "Late rate against last year": what it is compared with, and that stays true in any period
+_NAMES_BENCHMARK = re.compile(r"\b(vs|versus|against|compared|than|same|benchmark|müqayisə\w*|nisbətən)\b", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -98,7 +100,7 @@ class Card:
         # The explanation of the analysis describes its own numbers; a person's own stays.
         if (self.numbers_changed or self.insight_text) and caption == self.content.chart.caption:
             caption = ""
-        if self.outcome.start and (names_a_period(title) or _NAMES_DAYS.search(title)):
+        if self.outcome.start and names_other_days(title):
             title = f"{_words(', '.join(shown.chart.y))} by {_words(shown.chart.x).lower()}"  # it is about another period now
         return shown.model_copy(update={"chart": shown.chart.model_copy(update={"title": title, "caption": caption})})
 
@@ -223,6 +225,11 @@ def read_rolling(content: CardContent, dataset: str, origin: RunOrigin | None, c
     # "October", asked in November, looks like "the last full month": the words of the question decide.
     past = period.end is not None and period.end < data_end and names_a_period(origin.question)
     return Rolling(period, move, data_end, default="rolling" if move.reaches_data and not past else "fixed")
+
+
+def names_other_days(title: str) -> bool:
+    """Whether a title is about the days of the card's own period, so that a date filter makes it wrong."""
+    return names_a_period(title) or bool(_NAMES_DAYS.search(title) and not _NAMES_BENCHMARK.search(title))
 
 
 def describe_period(rolling: Rolling, mode: PeriodMode, data_end: dt.date | None) -> CardPeriod:

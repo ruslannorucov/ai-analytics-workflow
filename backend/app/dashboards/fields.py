@@ -107,13 +107,24 @@ def unit_of(value: str, unit: str) -> tuple[dt.date, dt.date] | None:
         day = dt.date.fromisoformat(f"{value}-01" if len(value) == 7 else value[:10])
     except ValueError:
         return None
+    if unit == "day" and len(value) == 7:
+        unit = "month"
     if unit == "week":
         return day, day + dt.timedelta(days=6)
-    if unit == "day" and len(value) > 7:
+    return around(day, unit)
+
+
+def around(day: dt.date, unit: str) -> tuple[dt.date, dt.date]:
+    """The first and the last day of the week, month ... that a day is in."""
+    if unit == "day":
         return day, day
+    if unit == "week":
+        monday = day - dt.timedelta(days=day.weekday())
+        return monday, monday + dt.timedelta(days=6)
     months = {"quarter": 3, "year": 12}.get(unit, 1)
+    day = day.replace(month=(day.month - 1) // months * months + 1, day=1)
     last = dt.date(day.year + (day.month + months - 2) // 12, (day.month + months - 2) % 12 + 1, 1)
-    return day.replace(day=1), last.replace(day=calendar.monthrange(last.year, last.month)[1])
+    return day, last.replace(day=calendar.monthrange(last.year, last.month)[1])
 
 
 def _text_columns(schema: SchemaInfo) -> dict[str, set[str]]:

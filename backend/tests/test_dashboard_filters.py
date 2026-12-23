@@ -10,7 +10,7 @@ from app.agents.analysis import profile, to_dataframe
 from app.config import load_settings
 from app.dashboards import ActiveFilters, CardChange, DashboardChat, DashboardFilters, DashboardService, Filters
 from app.dashboards.agent import DashboardDecision
-from app.dashboards.cards import _NAMES_DAYS
+from app.dashboards.cards import names_other_days
 from app.dashboards.models import CardContent
 from app.datasets import DatasetCatalog
 from app.main import create_app
@@ -112,6 +112,27 @@ def test_the_last_weeks_and_all_dates(filters, board, datasets, date, period, wh
     assert (str(branch.period.start), str(branch.period.end)) == period
     [[sales]] = truth(datasets, f"status = 'completed' AND {where}")
     assert sum(row["net_sales"] for row in rows(branch)) == pytest.approx(float(sales))
+
+
+def test_a_benchmark_of_the_month_before_stays_under_the_slicer(filters, dashboards, analysed, refresher):
+    monthly = "SELECT date_trunc('month', order_date)::date AS month, sum(net_sales) AS net_sales FROM restaurant_analytics.orders"
+    sql = f"""WITH m AS ({monthly} WHERE status = 'completed' GROUP BY 1)
+        SELECT a.month, a.net_sales, b.net_sales AS month_before FROM m a LEFT JOIN m b ON b.month = a.month - INTERVAL '1 month'
+        WHERE a.month >= '2026-06-01' AND a.month < '2026-11-01' ORDER BY 1"""
+    chart = CHART.model_copy(update={"y": ["net_sales", "month_before"]})
+    board = dashboards.create("Benchmark", analysed(sql, chart=chart).id, chart=chart).id
+    refresher().refresh(board)
+    [card] = dashboards.view(board).cards
+    assert months(card)[-1] == "2026-11-01"  # November came with its benchmark
+    assert rows(card)[-1]["month_before"] == rows(card)[-2]["net_sales"]
+
+    dates = {"start": "2026-09-15", "end": "2026-10-10"}
+    [chosen] = filters.view(board, active(date=dates)).cards
+    assert rows(chosen) == rows(card)[-3:-1] and not chosen.filtered.skipped
+    assert (str(chosen.period.start), str(chosen.period.end)) == ("2026-09-01", "2026-10-31")  # its rows are whole months
+    [khatai] = filters.view(board, active(date=dates, fields=[KHATAI])).cards
+    [august] = filters.view(board, active(date={"start": "2026-08-01", "end": "2026-08-31"}, fields=[KHATAI])).cards
+    assert rows(khatai)[0]["month_before"] == rows(august)[0]["net_sales"]
 
 
 def test_the_steps_of_the_slicer_are_saved_and_filter_nothing(filters, dashboards, board):
@@ -346,6 +367,8 @@ def test_the_chat_knows_the_filters(filters, board, repository, dashboards, data
     ("90-day sales", True),
     ("Top 10 dishes by sales", False),
     ("Top 5 dayparts", False),
+    ("Late rate against the same month last year", False),
+    ("October 2026 against last year", True),
 ])
 def test_a_title_that_names_days_is_replaced(title, expected):
-    assert bool(_NAMES_DAYS.search(title)) is expected
+    assert names_other_days(title) is expected

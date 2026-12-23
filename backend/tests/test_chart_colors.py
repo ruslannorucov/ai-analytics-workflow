@@ -6,6 +6,7 @@ from dataclasses import replace
 import pytest
 from openpyxl import load_workbook
 from pptx import Presentation
+from pptx.enum.dml import MSO_LINE
 
 from app.agents.chart_colors import MUTED, RAMPS, ZERO, check_colors, hue, point_colors, series_colors
 from app.agents.charts import check_charts, resolve_chart
@@ -101,3 +102,23 @@ def test_exports_draw_the_same_bar_colours():
     fills = [getattr(p.graphicalProperties.solidFill.srgbClr, "val", p.graphicalProperties.solidFill.srgbClr)
              for p in excel_chart.series[0].dPt]
     assert fills == [hue("red")[1:].upper(), MUTED[1:].upper(), MUTED[1:].upper()]
+
+
+def test_exports_draw_the_benchmark_dashed():
+    query = QueryOutput(purpose="Rate by month", sql="", columns=["month", "rate", "rate_year_before"], row_count=2,
+                        hit_row_limit=False, duration_ms=1,
+                        sample_rows=[{"month": "2026-01-01", "rate": 4.1, "rate_year_before": 3.9},
+                                     {"month": "2026-02-01", "rate": 4.3, "rate_year_before": None}])
+    spec = ChartSpec(query=query.purpose, type="line", x="month", y=["rate", "rate_year_before"], title="Rate",
+                     benchmark="rate_year_before")
+    content = build_report_content(_run(), _steps(), "Olist")
+    content = replace(content, charts=[spec], analysis=content.analysis.model_copy(update={"queries": [query]}))
+    assert export_report(content, "pdf")[0].startswith(b"%PDF-")
+
+    deck = Presentation(io.BytesIO(export_report(content, "pptx")[0]))
+    [chart] = [s.chart for slide in deck.slides for s in slide.shapes if s.has_chart]
+    assert [s.format.line.dash_style for s in chart.plots[0].series] == [None, MSO_LINE.DASH]
+
+    book = load_workbook(io.BytesIO(export_report(content, "xlsx")[0]))
+    [excel_chart] = next(ws._charts for ws in book if ws._charts)
+    assert [s.graphicalProperties.line.dashStyle for s in excel_chart.series] == ["solid", "dash"]

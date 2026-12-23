@@ -220,11 +220,20 @@ two populations, so the whole card is left as it is. The page then says "Not fil
 and a click on that shows the reason. The usual reasons:
 
 - the view of the card does not have the field, such as the channel of a reservation;
-- the SQL compares periods ("October against September"), so a new date has no clear meaning;
+- the SQL compares two fixed periods ("October against September"), so a new date has no clear meaning;
 - the view has no date in the dataset's `[[dates]]` ([datasets.md](datasets.md#what-a-template-holds)).
 
-A chart that compares periods, such as August 2017 with August 2018, comes from an analysis that asks for
-it. On the dashboard it keeps its periods, whatever the slicer says.
+**Comparing with an earlier period.** The analysis makes the comparison; there are two kinds of it:
+
+- *Each month next to the same month a year before* (a line and its dashed benchmark). Ask for it in the
+  analysis, such as "late delivery rate by month, with the same month of the year before as the benchmark, as
+  a line chart", and add that chart to the dashboard. The dates of the refresh move
+  both, so a new month comes with its benchmark. A date filter must not take the year before out of the
+  data, so for such SQL (`lag()`, or a join with `month - INTERVAL '1 year'`) it reads all days and chooses
+  among the finished rows. They are whole months, so the card shows whole months, also when the slicer
+  starts in the middle of one.
+- *Two fixed periods*, such as August 2017 with August 2018 as two columns. It keeps its periods, whatever the
+  slicer says, and the card says so.
 
 A card set to "Keep as it is" ignores the date of the dashboard, but can have a date of its own.
 

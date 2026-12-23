@@ -113,6 +113,7 @@ Actions:
   and charts to its complete new chart list. Use only queries and columns listed
   under that calculation; y must be number columns on the same scale. A title states
   the message; write titles and explanations in the language of the user.
+  A line to compare with (last year, a target) goes in benchmark: it is drawn dashed.
   Colours go in the chart's colors, never as colour codes: one colour per value
   column (mode series with hues, e.g. "make it blue"); a gradient by value (mode
   by_value, one hue, order high_dark when higher values should be darker, e.g. "shade
