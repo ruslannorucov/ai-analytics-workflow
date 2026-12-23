@@ -12,6 +12,7 @@ from app.main import create_app
 from app.models.agent_outputs import InsightOutput, OrchestratorOutput, SqlAnalysisOutput
 from app.models.enums import RunStatus, StepStatus
 from fakes import FakeLlm
+from logins import cookie
 from test_chat import FINAL, add_result, finished_analysis
 from test_reports import ANALYSIS, PLAN, REPORT
 
@@ -182,30 +183,28 @@ def test_health_reports_unreachable_databases_without_secrets():
 
 @pytest.fixture
 def locked_client(db_settings, repository, executor):
-    """The API with DEMO_ACCESS_CODE set."""
-    from pydantic import SecretStr
-
-    settings = db_settings.model_copy(update={"demo_access_code": SecretStr("open-sesame-2026")})
+    """The API as anybody can look at it (public_view); to work, a login is needed."""
+    settings = db_settings.model_copy(update={"access_mode": "public_view"})
     app = create_app(settings)
     app.dependency_overrides[get_run_executor] = lambda: executor
     with TestClient(app) as test_client:
         yield test_client
 
 
-@pytest.mark.parametrize("headers", [{}, {"X-Access-Code": "wrong"}, {"X-Access-Code": ""}])
-def test_access_code_guards_the_actions_that_spend_tokens(locked_client, executor, headers):
+@pytest.mark.parametrize("headers", [{}, {"Cookie": "session=wrong"}, {"Cookie": "session="}])
+def test_a_login_guards_the_actions_that_spend_tokens(locked_client, executor, headers):
     started = len(executor.started)
     response = locked_client.post("/runs", json={"question": QUESTION}, headers=headers)
     assert response.status_code == 401
     assert locked_client.post("/analyses", json={"brief": QUESTION}, headers=headers).status_code == 401
-    assert response.json() == {"detail": "This demo needs an access code to ask questions."}
+    assert response.json() == {"detail": "Log in to do this."}
     approval = locked_client.post(f"/runs/{uuid.uuid4()}/approval", json={"approved": True}, headers=headers)
     assert approval.status_code == 401  # checked before the run is even looked up
     assert len(executor.started) == started  # nothing was started
 
 
-def test_access_code_lets_the_owner_in_and_reading_stays_open(locked_client, executor):
-    response = locked_client.post("/runs", json={"question": QUESTION}, headers={"X-Access-Code": "open-sesame-2026"})
+def test_a_member_works_and_reading_stays_open(locked_client, executor):
+    response = locked_client.post("/runs", json={"question": QUESTION}, headers=cookie(locked_client))
     assert response.status_code == 201
     run_id = response.json()["id"]
     assert locked_client.get(f"/runs/{run_id}").status_code == 200  # anyone can read and replay
@@ -243,11 +242,11 @@ def test_capability_gaps_list(client, repository):
     assert client.get("/capability-gaps", params={"limit": 1000}).status_code == 422
 
 
-def test_delete_needs_the_access_code(locked_client, repository):
+def test_delete_needs_a_login(locked_client, repository):
     run = repository.create_run(QUESTION, "test-model")
     repository.finish_run(run.id, RunStatus.FAILED, error="stopped in test")
     assert locked_client.delete(f"/runs/{run.id}").status_code == 401
-    assert locked_client.delete(f"/runs/{run.id}", headers={"X-Access-Code": "open-sesame-2026"}).status_code == 204
+    assert locked_client.delete(f"/runs/{run.id}", headers=cookie(locked_client)).status_code == 204
 
 
 def test_report_pdf(client, repository):
@@ -330,14 +329,14 @@ def test_report_pdf_shows_the_edited_charts(client, repository):
     assert client.get(f"/runs/{run.id}/report.pdf").content.startswith(b"%PDF-")
 
 
-def test_report_edits_need_the_access_code(locked_client, repository):
+def test_report_edits_need_a_login(locked_client, repository):
     run = _finished_report_run(repository)
     url = f"/runs/{run.id}/report/charts"
     assert locked_client.get(url).status_code == 200  # reading stays open
     assert locked_client.put(url, json={"charts": [], "base_version": 0}).status_code == 401
     assert locked_client.post(f"{url}/undo").status_code == 401
     assert locked_client.delete(url).status_code == 401
-    ok = locked_client.put(url, json={"charts": [], "base_version": 0}, headers={"X-Access-Code": "open-sesame-2026"})
+    ok = locked_client.put(url, json={"charts": [], "base_version": 0}, headers=cookie(locked_client))
     assert ok.status_code == 200
 
 
@@ -389,7 +388,7 @@ def test_analysis_chat(client, db_settings, repository, datasets, executor):
         client.app.dependency_overrides.pop(get_analyst_chat)
 
 
-def test_analysis_chat_needs_the_access_code(locked_client):
+def test_analysis_chat_needs_a_login(locked_client):
     url = f"/analyses/{uuid.uuid4()}/messages"
     assert locked_client.post(url, json={"text": "Hello?"}).status_code == 401  # before the analysis is looked up
     assert locked_client.post(f"{url}/1/accept").status_code == 401
@@ -427,7 +426,7 @@ def test_final_report(client, db_settings, repository, datasets, executor):
         client.app.dependency_overrides.pop(get_analyst_chat)
 
 
-def test_final_report_needs_the_access_code(locked_client):
+def test_final_report_needs_a_login(locked_client):
     assert locked_client.post(f"/analyses/{uuid.uuid4()}/final-report").status_code == 401
 
 

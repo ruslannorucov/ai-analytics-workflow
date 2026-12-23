@@ -13,7 +13,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Literal
 
-from pydantic import Field, NonNegativeFloat, PositiveInt, SecretStr, ValidationError, field_validator, model_validator
+from pydantic import AliasChoices, Field, NonNegativeFloat, PositiveInt, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from app.datasource import DataSourceSettings
@@ -37,6 +37,7 @@ class Settings(BaseSettings):
         env_file=BACKEND_DIR / ".env",
         env_file_encoding="utf-8",
         env_ignore_empty=True,  # "GEMINI_API_KEY=" counts as not set
+        populate_by_name=True,
         extra="ignore",  # .env also holds variables for scripts (DATABASE_ADMIN_URL, ...)
     )
 
@@ -86,9 +87,20 @@ class Settings(BaseSettings):
     upload_max_bytes: PositiveInt = 10 * 1024 * 1024  # largest Excel/CSV file accepted (M1 Excel Agent)
     max_concurrent_runs: int = Field(default=2, ge=1, le=20)  # worker threads; more runs wait as "pending"
     sse_poll_interval_seconds: float = Field(default=0.5, gt=0, le=10)  # how often a live stream reads new events
-    # Public demo: when set, asking a question and answering the SQL approval need this
-    # code (header X-Access-Code). Reading past runs stays open to everyone.
-    demo_access_code: SecretStr | None = None
+    # -- access (app/auth) --
+    # private: everything needs a login. public_view: anybody can look, a login is needed to work.
+    # open: no logins, everybody may do everything; only for development on your own machine and tests.
+    access_mode: Literal["private", "public_view", "open"] = "private"
+    # Creates the first owner on a new installation; it opens nothing once there is one.
+    # DEMO_ACCESS_CODE is its name on servers that were set up before the logins (M2).
+    setup_code: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("setup_code", "demo_access_code"))
+    # A browser is logged out when it is not used for so long, and in any case after the maximum.
+    session_idle_hours: PositiveInt = 7 * 24
+    session_max_hours: PositiveInt = 30 * 24
+    # The request header in which the hosting puts the visitor's address, for the limit of wrong
+    # passwords. Only a header the hosting always sets itself: X-Forwarded-For can be made up.
+    client_ip_header: str | None = None
 
     @field_validator("datasets", "llm_allowed_models", "llm_fallback_models", mode="before")
     @classmethod
@@ -102,7 +114,7 @@ class Settings(BaseSettings):
     def _upper(cls, value):
         return value.upper() if isinstance(value, str) else value
 
-    @field_validator("log_format", mode="before")
+    @field_validator("log_format", "access_mode", mode="before")
     @classmethod
     def _lower(cls, value):
         return value.lower() if isinstance(value, str) else value

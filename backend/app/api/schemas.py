@@ -1,11 +1,13 @@
 """Request and response bodies of the API (the stored records live in app/history/models.py)."""
 
 import datetime as dt
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import AfterValidator, BaseModel, Field, model_validator
 
+from app.auth import MIN_PASSWORD_LENGTH, Role, SetupState, User
+from app.auth.password_rules import MAX_PASSWORD_LENGTH
 from app.dashboards import (
     MAX_CARDS,
     ActiveFilters,
@@ -276,3 +278,83 @@ class FinalReportView(BaseModel):
     )
     sections: list[FinalReportSection]
     new_results: list[UUID] = Field(description="Results that finished after this version: combine again to add them.")
+
+
+# -- logins and users (app/auth) --
+
+
+def _email(value: str) -> str:
+    value = value.strip().lower()
+    name, at, domain = value.partition("@")
+    if not (name and at and "." in domain.strip(".")) or "@" in domain or any(c.isspace() for c in value):
+        raise ValueError("This is not an e-mail address.")
+    return value
+
+
+def _person_name(value: str) -> str:
+    value = " ".join(value.split())
+    if not value:
+        raise ValueError("The name is empty.")
+    return value
+
+
+Email = Annotated[str, Field(max_length=254), AfterValidator(_email)]
+PersonName = Annotated[str, Field(max_length=80), AfterValidator(_person_name)]
+NewPassword = Annotated[str, Field(min_length=MIN_PASSWORD_LENGTH, max_length=MAX_PASSWORD_LENGTH)]
+GivenSecret = Annotated[str, Field(min_length=1, max_length=MAX_PASSWORD_LENGTH)]
+
+
+class LoginRequest(BaseModel):
+    email: Email
+    password: GivenSecret
+
+
+class SetupRequest(BaseModel):
+    code: GivenSecret
+    email: Email
+    name: PersonName
+    password: NewPassword
+
+
+class PasswordChange(BaseModel):
+    current: GivenSecret
+    password: NewPassword
+
+
+class LinkCheck(BaseModel):
+    token: GivenSecret
+
+
+class LinkAccept(LinkCheck):
+    password: NewPassword
+
+
+class LinkedPerson(BaseModel):
+    name: str
+    email: str
+    invited: bool  # false: they have a password and choose a new one
+
+
+class SessionInfo(BaseModel):
+    user: User | None
+    can_view: bool  # false: only the login page
+    can_work: bool  # ask, approve, upload, build
+    can_manage: bool  # the users
+    login: bool  # false: the server runs without logins (ACCESS_MODE=open)
+    setup: SetupState
+
+
+class UserCreate(BaseModel):
+    email: Email
+    name: PersonName
+    role: Role
+
+
+class UserUpdate(BaseModel):
+    name: PersonName | None = None
+    role: Role | None = None
+    active: bool | None = None
+
+
+class UserList(BaseModel):
+    items: list[User]

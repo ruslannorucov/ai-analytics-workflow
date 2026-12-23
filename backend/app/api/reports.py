@@ -9,7 +9,7 @@ GET    /runs/{id}/report.{format}     the report as a file: pdf, pptx (PowerPoin
 
 Edits change how the results are shown, never the results (app/reports/edits.py).
 They are stored in app.report_edits; the agents' outputs in app.run_steps stay as
-they were. Reading stays open to demo visitors; editing needs the access code.
+they were. Every role can read; editing needs the role Member.
 """
 
 from uuid import UUID
@@ -28,13 +28,13 @@ from app.reports import (
     export_report,
 )
 
-from .deps import DatasetsDep, RunRepositoryDep, require_access_code
+from .deps import NEEDS_MEMBER, DatasetsDep, RunRepositoryDep, require_member
 from .schemas import ReportCharts, ReportChartsUpdate
 
 router = APIRouter(prefix="/runs", tags=["reports"])
 
 _EDIT_RESPONSES = {
-    401: {"description": "This demo needs an access code (DEMO_ACCESS_CODE is set)."},
+    **NEEDS_MEMBER,
     404: {"description": "No such run."},
     409: {"description": "The run has no report, or the report changed since base_version."},
 }
@@ -49,7 +49,7 @@ def get_report_charts(run_id: UUID, runs: RunRepositoryDep) -> ReportCharts:
 @router.put(
     "/{run_id}/report/charts",
     response_model=ReportCharts,
-    dependencies=[Depends(require_access_code)],
+    dependencies=[Depends(require_member)],
     responses={**_EDIT_RESPONSES, 422: {"description": "A chart cannot be drawn from the run's results."}},
 )
 def save_report_charts(run_id: UUID, body: ReportChartsUpdate, runs: RunRepositoryDep) -> ReportCharts:
@@ -74,7 +74,7 @@ def save_report_charts(run_id: UUID, body: ReportChartsUpdate, runs: RunReposito
 @router.post(
     "/{run_id}/report/charts/undo",
     response_model=ReportCharts,
-    dependencies=[Depends(require_access_code)],
+    dependencies=[Depends(require_member)],
     responses=_EDIT_RESPONSES,
 )
 def undo_report_charts(run_id: UUID, runs: RunRepositoryDep) -> ReportCharts:
@@ -87,7 +87,7 @@ def undo_report_charts(run_id: UUID, runs: RunRepositoryDep) -> ReportCharts:
 @router.delete(
     "/{run_id}/report/charts",
     response_model=ReportCharts,
-    dependencies=[Depends(require_access_code)],
+    dependencies=[Depends(require_member)],
     responses=_EDIT_RESPONSES,
 )
 def reset_report_charts(run_id: UUID, runs: RunRepositoryDep) -> ReportCharts:

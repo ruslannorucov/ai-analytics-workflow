@@ -998,28 +998,6 @@ code {
   color: var(--bad);
   font-size: 14px;
 }
-.access-code {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-.access-code label {
-  font-weight: 600;
-  font-size: 14px;
-  white-space: nowrap;
-}
-.access-code input {
-  flex: 1;
-  min-width: 0;
-  min-height: 44px;
-  padding: 0 12px;
-  border-radius: 12px;
-  border: 1px solid var(--bd);
-  background: var(--sf);
-  color: var(--tx);
-  font: inherit;
-}
 .empty {
   padding: 40px 12px;
   text-align: center;
@@ -3023,4 +3001,147 @@ button.filter-chip-text,
   width: 100%;
   color: var(--mu);
   font-size: 13px;
+}
+
+/* -- in front of the app: login, first owner, one-time links ------------------------------------------ */
+.access {
+  min-height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 24px 16px;
+}
+.access-card {
+  width: min(400px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 24px;
+  border: 1px solid var(--bd);
+  border-radius: 16px;
+  background: var(--sf);
+  box-shadow: var(--shadow);
+}
+.access-card h1 {
+  margin: 0;
+  font-size: 22px;
+}
+.access-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.access-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.access-field .field,
+.user-link .field {
+  min-height: 44px;
+  font-family: inherit;
+  color: var(--tx);
+}
+
+/* -- the account menu and the users ------------------------------------------------------------------- */
+.account {
+  position: relative;
+}
+.account-btn {
+  width: 38px;
+  height: 38px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--ics);
+  color: var(--pr);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.account-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 30;
+  min-width: 230px;
+  padding: 6px;
+  border: 1px solid var(--bd);
+  border-radius: 12px;
+  background: var(--sf);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
+}
+.account-who {
+  display: flex;
+  flex-direction: column;
+  padding: 8px 12px 10px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--bd);
+  overflow-wrap: anywhere;
+}
+.user-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.user-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--bd);
+}
+.user-list li.is-off b {
+  color: var(--mu);
+}
+.user-who {
+  flex: 1 1 200px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-wrap: anywhere;
+}
+.user-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.user-tools .field {
+  width: auto;
+  padding: 7px 10px;
+  color: var(--tx);
+  font: inherit;
+  font-size: 14px;
+}
+.user-link {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--ics);
+}
+.user-link .field {
+  min-width: 0;
+  color: var(--tx);
+}
+.user-invite {
+  padding: 12px;
+  border: 1px solid var(--bd);
+  border-radius: 12px;
+}
+.role-choice {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.role-choice label {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  cursor: pointer;
 }

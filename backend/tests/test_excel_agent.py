@@ -8,7 +8,6 @@ import os
 import pytest
 from fakes import FakeLlm
 from fastapi.testclient import TestClient
-from pydantic import SecretStr
 
 from app.agents import ApprovalDecision
 from app.agents.orchestrator import OrchestratorDecision
@@ -21,11 +20,11 @@ from app.models.agent_outputs import InsightReport
 from app.models.enums import RunStatus, StepStatus
 from app.uploads import prepare_upload
 from app.workflow.runner import WorkflowRunner
+from logins import cookie
 from test_api import RecordingExecutor
 from test_uploads import BRANCHES, SALES, xlsx
 
 QUESTION = "[test] How did sales change from January to February?"
-CODE = {"X-Access-Code": "open-sesame-2026"}
 
 
 @pytest.fixture(scope="module")
@@ -35,8 +34,7 @@ def executor():
 
 @pytest.fixture(scope="module")
 def client(db_settings, repository, executor):
-    settings = db_settings.model_copy(update={"demo_access_code": SecretStr(CODE["X-Access-Code"]),
-                                              "upload_max_bytes": 20_000})
+    settings = db_settings.model_copy(update={"access_mode": "public_view", "upload_max_bytes": 20_000})
     app = create_app(settings)
     app.dependency_overrides[get_run_executor] = lambda: executor
     with TestClient(app) as test_client:
@@ -44,7 +42,7 @@ def client(db_settings, repository, executor):
 
 
 def upload(client, filename="Sales 2026.xlsx", content=None, **params):
-    return client.post("/uploads", params={"filename": filename, **params}, headers=CODE,
+    return client.post("/uploads", params={"filename": filename, **params}, headers=cookie(client),
                        content=xlsx(Sales=SALES, Branches=BRANCHES) if content is None else content)
 
 
@@ -65,16 +63,16 @@ def test_upload_list_analyse_and_remove(client, executor):
     assert file_id in [u["id"] for u in client.get("/uploads").json()["items"]]
     assert client.get(f"/uploads/{file_id}").json()["profile"] == body["profile"]
 
-    analysis = client.post("/analyses", json={"brief": QUESTION, "dataset": file_id}, headers=CODE)
+    analysis = client.post("/analyses", json={"brief": QUESTION, "dataset": file_id}, headers=cookie(client))
     assert analysis.status_code == 201, analysis.text
     assert analysis.json()["dataset"] == file_id and executor.started
 
     assert client.delete(f"/uploads/{file_id}").status_code == 401
-    assert client.delete(f"/uploads/{file_id}", headers=CODE).status_code == 204
+    assert client.delete(f"/uploads/{file_id}", headers=cookie(client)).status_code == 204
     assert client.get(f"/uploads/{file_id}").status_code == 404
     assert file_id not in [u["id"] for u in client.get("/uploads").json()["items"]]
-    assert client.delete(f"/uploads/{file_id}", headers=CODE).status_code == 404
-    gone = client.post("/analyses", json={"brief": QUESTION, "dataset": file_id}, headers=CODE)
+    assert client.delete(f"/uploads/{file_id}", headers=cookie(client)).status_code == 404
+    gone = client.post("/analyses", json={"brief": QUESTION, "dataset": file_id}, headers=cookie(client))
     assert gone.status_code == 422 and "removed" in gone.json()["detail"]
 
 
@@ -82,7 +80,7 @@ def test_a_named_csv_upload(client):
     response = upload(client, filename="orders.csv", content=b"order;amount\n1;10,5\n2;20\n", name="  Orders  ")
     assert response.status_code == 201
     assert response.json()["name"] == "Orders" and response.json()["profile"]["masked"] == []
-    assert client.delete(f"/uploads/{response.json()['id']}", headers=CODE).status_code == 204
+    assert client.delete(f"/uploads/{response.json()['id']}", headers=cookie(client)).status_code == 204
 
 
 @pytest.mark.parametrize("filename, content, status, detail", [
@@ -95,7 +93,7 @@ def test_files_that_are_refused(client, filename, content, status, detail):
     assert response.status_code == status and detail in response.json()["detail"]
 
 
-def test_uploading_needs_the_access_code(client):
+def test_uploading_needs_a_login(client):
     response = client.post("/uploads", params={"filename": "a.csv"}, content=b"a\n1\n")
     assert response.status_code == 401
 

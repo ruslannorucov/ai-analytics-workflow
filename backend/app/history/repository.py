@@ -17,7 +17,7 @@ import json
 import logging
 import threading
 from collections.abc import Collection, Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -1114,6 +1114,10 @@ class RunRepository:
                 yield conn
         except SQLAlchemyError as exc:
             raise _translate(exc) from None
+
+    def transaction(self) -> AbstractContextManager[Connection]:
+        """For the other tables of the app schema (app/auth): the same pool and the same errors."""
+        return self._transaction()
 
     @contextmanager
     def together(self) -> Iterator[None]:

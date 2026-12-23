@@ -1,7 +1,7 @@
 """Phase 5 demo: ask a question through the API and watch the live SSE events in the terminal.
 
-Start the API first (from backend/):
-    uvicorn app.main:app
+Start the API first (from backend/). This script does not log in, so the API runs without logins:
+    ACCESS_MODE=open uvicorn app.main:app
 
 Then, in a second terminal:
     python scripts/follow_run.py "Analyze why customer delivery delays increased during the last three months."

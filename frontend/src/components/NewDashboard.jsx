@@ -3,7 +3,6 @@ import { useRef, useState } from 'react';
 import { createDashboard, planDashboard } from '../api/client';
 import { nameFromBrief } from '../state/plan';
 import BriefForm from './BriefForm';
-import { NEEDS_CODE } from './format';
 import { ChartIcon } from './icons';
 
 /**
@@ -22,7 +21,7 @@ export default function NewDashboard({ onCreated }) {
     try {
       onCreated(await call());
     } catch (err) {
-      setError(err.status === 401 ? NEEDS_CODE : err.message);
+      setError(err.message);
       setBusy(null);
     }
   };

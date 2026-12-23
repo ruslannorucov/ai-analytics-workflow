@@ -18,7 +18,7 @@ from app.models.enums import RunStatus
 from app.workflow.runner import RunNotCancellableError, RunNotResumableError
 
 from .analyses import check_request
-from .deps import AnalystChatDep, DatasetsDep, RunExecutorDep, RunRepositoryDep, SettingsDep, require_access_code
+from .deps import NEEDS_MEMBER, AnalystChatDep, DatasetsDep, RunExecutorDep, RunRepositoryDep, SettingsDep, require_member
 from .schemas import RunCreate, RunDetail, RunList, RunRetry
 
 router = APIRouter(prefix="/runs", tags=["runs"])
@@ -28,8 +28,8 @@ router = APIRouter(prefix="/runs", tags=["runs"])
     "",
     response_model=Run,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_access_code)],
-    responses={401: {"description": "This demo needs an access code (DEMO_ACCESS_CODE is set)."}},
+    dependencies=[Depends(require_member)],
+    responses={**NEEDS_MEMBER},
 )
 def create_run(
     body: RunCreate, response: Response, settings: SettingsDep, datasets: DatasetsDep, runs: RunRepositoryDep,
@@ -68,9 +68,9 @@ def get_run(run_id: UUID, runs: RunRepositoryDep) -> RunDetail:
     "/{run_id}/approval",
     response_model=Run,
     status_code=status.HTTP_202_ACCEPTED,
-    dependencies=[Depends(require_access_code)],
+    dependencies=[Depends(require_member)],
     responses={
-        401: {"description": "This demo needs an access code (DEMO_ACCESS_CODE is set)."},
+        **NEEDS_MEMBER,
         404: {"description": "No such run."},
         409: {"description": "The run is not waiting for approval."},
     },
@@ -105,9 +105,9 @@ def submit_approval(run_id: UUID, decision: ApprovalDecision, runs: RunRepositor
     "/{run_id}/cancel",
     response_model=Run,
     status_code=status.HTTP_202_ACCEPTED,
-    dependencies=[Depends(require_access_code)],
+    dependencies=[Depends(require_member)],
     responses={
-        401: {"description": "This demo needs an access code (DEMO_ACCESS_CODE is set)."},
+        **NEEDS_MEMBER,
         404: {"description": "No such run."},
         409: {"description": "The run has already ended."},
     },
@@ -133,9 +133,9 @@ def cancel_run(run_id: UUID, runs: RunRepositoryDep, executor: RunExecutorDep) -
     "/{run_id}/retry",
     response_model=Run,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_access_code)],
+    dependencies=[Depends(require_member)],
     responses={
-        401: {"description": "This demo needs an access code (DEMO_ACCESS_CODE is set)."},
+        **NEEDS_MEMBER,
         404: {"description": "No such run."},
         409: {"description": "A run of the analysis is still working, or the run cannot continue at its failed step."},
     },
@@ -158,9 +158,9 @@ def retry_run(run_id: UUID, response: Response, chat: AnalystChatDep, body: RunR
 @router.delete(
     "/{run_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_access_code)],
+    dependencies=[Depends(require_member)],
     responses={
-        401: {"description": "This demo needs an access code (DEMO_ACCESS_CODE is set)."},
+        **NEEDS_MEMBER,
         404: {"description": "No such run."},
         409: {"description": "The run has not finished yet."},
     },

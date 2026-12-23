@@ -2,7 +2,6 @@ import { createContext, useContext, useEffect, useState } from 'react';
 
 import { addDashboardCard, createDashboard, deleteDashboard, getCardPeriod, removeDashboardCard } from '../api/client';
 import Dialog from './Dialog';
-import { NEEDS_CODE } from './format';
 import { CheckIcon, PlusIcon } from './icons';
 import PeriodChoice from './PeriodChoice';
 
@@ -60,7 +59,7 @@ export function AddToDashboardDialog({ card, label, dashboards, onChanged, onOpe
       setAdded(await call());
       onChanged();
     } catch (err) {
-      setError(err.status === 401 ? NEEDS_CODE : err.message);
+      setError(err.message);
     } finally {
       setSending(false);
     }

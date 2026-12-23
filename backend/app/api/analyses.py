@@ -27,12 +27,13 @@ from app.history import Analysis, DashboardNotFoundError, Run, RunNotFoundError,
 from app.reports import EXPORT_FORMATS, ExportFormat, export_final
 
 from .deps import (
+    NEEDS_MEMBER,
     AnalystChatDep,
     DatasetsDep,
     RunExecutorDep,
     RunRepositoryDep,
     SettingsDep,
-    require_access_code,
+    require_member,
 )
 from .reports import file_response
 from .schemas import (
@@ -97,8 +98,8 @@ def check_request(text: str, model: str | None, dataset: str | None, settings: S
     "",
     response_model=AnalysisCreated,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_access_code)],
-    responses={401: {"description": "This demo needs an access code (DEMO_ACCESS_CODE is set)."},
+    dependencies=[Depends(require_member)],
+    responses={**NEEDS_MEMBER,
                404: {"description": "No such dashboard (dashboard_id)."}},
 )
 def create_analysis(
@@ -141,9 +142,9 @@ def get_analysis(analysis_id: UUID, runs: RunRepositoryDep) -> AnalysisDetail:
 @router.patch(
     "/{analysis_id}",
     response_model=Analysis,
-    dependencies=[Depends(require_access_code)],
+    dependencies=[Depends(require_member)],
     responses={
-        401: {"description": "This demo needs an access code (DEMO_ACCESS_CODE is set)."},
+        **NEEDS_MEMBER,
         404: {"description": "No such analysis."},
     },
 )
@@ -162,9 +163,9 @@ def rename_analysis(analysis_id: UUID, body: AnalysisUpdate, runs: RunRepository
     "/{analysis_id}/brief",
     response_model=Run,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_access_code)],
+    dependencies=[Depends(require_member)],
     responses={
-        401: {"description": "This demo needs an access code (DEMO_ACCESS_CODE is set)."},
+        **NEEDS_MEMBER,
         404: {"description": "No such analysis."},
         409: {"description": "A run of the analysis is still working."},
     },
@@ -189,9 +190,9 @@ def change_brief(analysis_id: UUID, body: BriefUpdate, response: Response, setti
 @router.delete(
     "/{analysis_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_access_code)],
+    dependencies=[Depends(require_member)],
     responses={
-        401: {"description": "This demo needs an access code (DEMO_ACCESS_CODE is set)."},
+        **NEEDS_MEMBER,
         404: {"description": "No such analysis."},
         409: {"description": "One of its runs has not finished yet."},
     },
@@ -219,9 +220,9 @@ def list_messages(analysis_id: UUID, runs: RunRepositoryDep) -> MessageList:
     "/{analysis_id}/messages",
     response_model=MessageList,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_access_code)],
+    dependencies=[Depends(require_member)],
     responses={
-        401: {"description": "This demo needs an access code (DEMO_ACCESS_CODE is set)."},
+        **NEEDS_MEMBER,
         404: {"description": "No such analysis."},
         409: {"description": "A run of the analysis is still working, or edit_of is not your newest question."},
     },
@@ -251,9 +252,9 @@ def post_message(analysis_id: UUID, body: MessageCreate, settings: SettingsDep, 
     "/{analysis_id}/messages/{message_id}/accept",
     response_model=MessageList,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_access_code)],
+    dependencies=[Depends(require_member)],
     responses={
-        401: {"description": "This demo needs an access code (DEMO_ACCESS_CODE is set)."},
+        **NEEDS_MEMBER,
         404: {"description": "No such analysis."},
         409: {"description": "A run of the analysis is still working, or the offer is not open any more."},
     },
@@ -275,9 +276,9 @@ def accept_offer(analysis_id: UUID, message_id: int, chat: AnalystChatDep) -> Me
     "/{analysis_id}/messages/{message_id}/retry",
     response_model=MessageList,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_access_code)],
+    dependencies=[Depends(require_member)],
     responses={
-        401: {"description": "This demo needs an access code (DEMO_ACCESS_CODE is set)."},
+        **NEEDS_MEMBER,
         404: {"description": "No such analysis."},
         409: {"description": "A run of the analysis is still working, or the message is not the newest error."},
     },
@@ -347,9 +348,9 @@ def download_final_report(analysis_id: UUID, export_format: ExportFormat, runs: 
     "/{analysis_id}/final-report",
     response_model=MessageList,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_access_code)],
+    dependencies=[Depends(require_member)],
     responses={
-        401: {"description": "This demo needs an access code (DEMO_ACCESS_CODE is set)."},
+        **NEEDS_MEMBER,
         404: {"description": "No such analysis."},
         409: {"description": "A run of the analysis is still working, or it has fewer than two results."},
     },

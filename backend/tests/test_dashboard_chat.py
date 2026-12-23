@@ -15,6 +15,7 @@ from app.llm import LlmError
 from app.main import create_app
 from app.models.enums import RunStatus
 from fakes import FakeLlm
+from logins import cookie
 from test_chat import add_result, finished_analysis
 from test_dashboards import BARS, LINE, NUMBER, result_of
 from test_reports import QUERY
@@ -271,12 +272,12 @@ def test_no_new_analysis_when_the_data_was_removed(chat, repository, dashboards,
 
 def test_the_endpoints(chat, dashboard, dashboards, monkeypatch):
     fake = chat(OFFER, LlmError("Too many requests."), answer("21.4%."))
-    code = {"X-Access-Code": "let-me-in"}
     url = f"/dashboards/{dashboard.id}/messages"
-    with TestClient(create_app(load_settings(demo_access_code="let-me-in"))) as client:
+    with TestClient(create_app(load_settings(access_mode="public_view"))) as client:
+        code = cookie(client)
         monkeypatch.setattr(client.app.state.run_executor, "start", fake.started.append)
         monkeypatch.setattr("app.chat.base.create_llm_client", lambda *args: fake.llm)
-        assert client.get(url).json() == {"items": []}  # reading needs no code
+        assert client.get(url).json() == {"items": []}  # reading needs no login
         assert client.post(url, json={"text": "Why?"}).status_code == 401
         assert client.post(url, json={"text": "  "}, headers=code).status_code == 422
         asked = client.post(url, json={"text": "Why?"}, headers=code)

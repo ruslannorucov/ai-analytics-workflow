@@ -67,11 +67,11 @@ Steps:
 1. Sign in at render.com with GitHub and give Render access to this repository.
 2. **New > Blueprint**, pick the repository. Render reads `render.yaml` and asks
    for the secrets: `ANALYTICS_DATABASE_URL`, `APP_DATABASE_URL` (the same
-   values as the GitHub secrets), `GEMINI_API_KEY` and, optionally,
-   `DEMO_ACCESS_CODE` (see below).
+   values as the GitHub secrets), `GEMINI_API_KEY` and `SETUP_CODE` (a long random
+   text that creates the first owner, see below).
 3. **Apply**. Render builds the Dockerfile and starts the service. The deploy
    finishes when `/api/health` answers 200, so the database must be set up first.
-4. Open the `https://<name>.onrender.com` address it shows.
+4. Open the `https://<name>.onrender.com` address it shows and create the owner account.
 
 After that, every commit on `main` whose CI passes is deployed automatically
 (`autoDeployTrigger: checksPass`). `DATABASE_ADMIN_URL` is not given to Render:
@@ -85,21 +85,15 @@ A run that waits for SQL approval is saved in the database, so it can still be
 approved after the service slept or restarted. A run that was executing a step
 when the service stopped is marked failed and the question has to be asked again.
 
-## Protecting the public demo
+## Who can open it
 
-Anyone with the address could ask questions and use up the Gemini quota and the
-daily token limit. Set `DEMO_ACCESS_CODE` (a long one) to keep that for yourself:
+Without a login the site shows only the login page, so nobody else can read analyses or use up the
+Gemini quota. The first owner is created with `SETUP_CODE` and invites the others. See
+[logins.md](logins.md), also for a forgotten password and for `ACCESS_MODE=public_view`, which lets
+visitors look without a login.
 
-- Asking a question (`POST /runs`) and answering the SQL approval
-  (`POST /runs/{id}/approval`) then need the header `X-Access-Code`. A wrong or
-  missing code gets 401, checked in constant time.
-- Everything else stays open: visitors can open past analyses with their
-  workflow, report and SQL, which costs no tokens. Good for a LinkedIn link.
-- The web interface asks for the code the first time a question is refused and
-  keeps it in that browser (localStorage).
-
-Leave it unset for an open demo. The daily token limit (`LLM_DAILY_TOKEN_LIMIT`)
-still applies in both cases.
+A service that was created before the logins keeps its `DEMO_ACCESS_CODE`: the value is now the setup
+code. (Render does not ask for a new `sync: false` value on an existing service.)
 
 ## Keeping the free database awake
 

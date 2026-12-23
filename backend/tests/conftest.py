@@ -1,6 +1,12 @@
 """Shared fixtures for the tests that need the Phase 1 database."""
 
+import os
+
 import pytest
+
+# Most tests are about what the platform does, not about who may do it: without logins, as on a
+# developer's machine. The tests of the logins and roles choose another mode themselves.
+os.environ["ACCESS_MODE"] = "open"
 
 from app.config import ConfigError, load_settings
 from app.datasets import DatasetCatalog, load_templates

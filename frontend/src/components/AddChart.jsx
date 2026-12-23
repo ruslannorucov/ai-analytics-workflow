@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { addDashboardCard, listResults, removeDashboardCard } from '../api/client';
 import { findResults } from '../state/dashboard';
 import Dialog from './Dialog';
-import { formatDay, formatMetric, NEEDS_CODE } from './format';
+import { formatDay, formatMetric } from './format';
 import { CheckIcon, ChartIcon, EditIcon, PlusIcon, SparkIcon } from './icons';
 
 /**
@@ -38,7 +38,7 @@ export default function AddChartDialog({ dashboard, analysisId = null, onNewAnal
       setAdded((cards) => ({ ...cards, [key]: cardId }));
       onChanged();
     } catch (err) {
-      setError(err.status === 401 ? NEEDS_CODE : err.message);
+      setError(err.message);
     } finally {
       setBusy(false);
     }

@@ -1,5 +1,7 @@
 import { useState } from 'react';
 
+import { useCanWork } from '../state/session';
+import AccountMenu from './AccountMenu';
 import { EditIcon, MenuIcon, MoonIcon, SunIcon } from './icons';
 
 /**
@@ -7,13 +9,14 @@ import { EditIcon, MenuIcon, MoonIcon, SunIcon } from './icons';
  * section: where the page belongs, in front of its title ("Dashboards / Branch sales").
  */
 export default function Header({ title, section, theme, onTheme, onMenu, onRename }) {
+  const canWork = useCanWork();
   return (
     <header className="main-head">
       <button type="button" className="icon-btn only-drawer" onClick={onMenu} aria-label="Open menu">
         <MenuIcon />
       </button>
       {section && <span className="main-section">{section} <span aria-hidden="true">/</span></span>}
-      <Title key={title} title={title} onRename={onRename} />
+      <Title key={title} title={title} onRename={canWork ? onRename : null} />
       <div className="seg-group" role="group" aria-label="Theme">
         <button
           type="button"
@@ -34,6 +37,7 @@ export default function Header({ title, section, theme, onTheme, onMenu, onRenam
           <MoonIcon size={16} />
         </button>
       </div>
+      <AccountMenu />
     </header>
   );
 }

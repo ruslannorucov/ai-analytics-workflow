@@ -11,6 +11,9 @@ backend/app/
   logging_config.py  log format and levels
   api/               HTTP layer: routers, request/response schemas, errors
     health.py        GET /health
+    auth.py          /auth: session, login, logout, setup, password, one-time links (M2)
+    users.py         /users: who has access (owners only) (M2)
+    deps.py          shared objects, and every permission check
     datasets.py      GET /datasets
     dashboards.py    GET, POST /dashboards, GET, PATCH, DELETE /dashboards/{id},
                      POST /dashboards/{id}/cards, DELETE /dashboards/{id}/cards/{card_id},
@@ -27,6 +30,7 @@ backend/app/
     reports.py       GET, PUT, DELETE /runs/{id}/report/charts, POST .../undo (chart edits, M1 PR 7b),
                      GET /runs/{id}/report.{pdf,pptx,xlsx}
     events.py        GET /runs/{id}/events (SSE, Phase 5)
+  auth/              users, passwords, sessions, invitations (M2)
   workflow/          workflow definition, LangGraph graph, runner, background executor
   models/            statuses, node ids and structured agent outputs
   chat/              Analyst Chat Agent: the chat of an analysis (M1 PR 5)
@@ -53,45 +57,59 @@ from the code, where every endpoint can be tried from the browser.
 
 ## Endpoints
 
+Everything except `/health` and `/auth` needs a login: without one the answer is 401, and 403 when the
+role is not enough. "Needs the role Member" also includes an owner. See [logins.md](logins.md).
+
 | Method and path | What it does | Status codes |
 |---|---|---|
 | `GET /health` | Checks every dataset (`dataset_<id>`: a real guarded query as `analytics_reader` in its schema) and the run history (a read of `app.runs` as `app_writer`). | 200 ok, 503 degraded |
+| `GET /auth/session` | Who is logged in (`user` or null), what they may do (`can_view`, `can_work`, `can_manage`), whether this server has logins (`login`) and its first owner (`setup`: `done`, `needed` or `no_code`). | 200 |
+| `POST /auth/login` | `{"email": "...", "password": "..."}`. Sets the session cookie. | 200, 401, 429 too many wrong passwords |
+| `POST /auth/logout` | Ends this session. | 204 |
+| `POST /auth/setup` | The first owner: `{"code": "...", "email": "...", "name": "...", "password": "..."}`, with the `SETUP_CODE` of the server. Logs in. | 201, 401, 422, 429 |
+| `POST /auth/password` | A new password of your own: `{"current": "...", "password": "..."}`. Ends your other sessions. | 200, 401, 422, 429 |
+| `POST /auth/link` | Whose one-time link this is: `{"token": "..."}`. | 200, 404 used or too old |
+| `POST /auth/link/accept` | Uses the link: `{"token": "...", "password": "..."}`. Logs in. | 200, 404, 422 |
+| `GET /users` | Everybody with access. Owners only, like the next three. | 200, 401, 403 |
+| `POST /users` | Invites a person: `{"email": "...", "name": "...", "role": "member"}`. Returns `user` and, only this time, the `token` of the link. | 201, 409, 422 |
+| `PATCH /users/{id}` | `{"name": "...", "role": "viewer", "active": false}`, every field optional. | 200, 404, 409 the last owner, 422 |
+| `POST /users/{id}/link` | A new link (forgotten password, lost invitation); the earlier one stops working. | 201, 404, 409 switched off |
 | `GET /datasets` | The datasets a question can be asked about, with sample questions, and the default. From the templates only. See [datasets.md](datasets.md). | 200 |
 | `GET /dashboards` | The dashboards, last changed first: `id`, `title`, `card_count`, `updated_at`. See [dashboards.md](dashboards.md). | 200 |
-| `POST /dashboards` | A new dashboard: `{"title": "Branch sales"}`, optionally with its first `card` (as below). Needs the access code. | 201, 401, 404, 409, 422 |
+| `POST /dashboards` | A new dashboard: `{"title": "Branch sales"}`, optionally with its first `card` (as below). Needs the role Member. | 201, 401, 404, 409, 422 |
 | `GET /dashboards/{id}` | The dashboard with its cards in page order. A card has its `size` (`number`, `wide`, `half`), the chart or metric, the SQL with its rows, its data source and the analysis it came from. Reads only stored copies. | 200, 404 |
-| `PATCH /dashboards/{id}` | A save of the Edit mode, all of it or nothing: `{"title": "...", "cards": [{"id": "...", "chart": {...}, "brief": "..."}, {"id": "...", "title": "..."}], "remove": ["card id"]}`. Every field is optional: `chart` is for a chart card, `title` for a number card. Returns the dashboard. Needs the access code. | 200, 401, 404 no such dashboard or card, 422 empty name or a chart its rows cannot draw |
+| `PATCH /dashboards/{id}` | A save of the Edit mode, all of it or nothing: `{"title": "...", "cards": [{"id": "...", "chart": {...}, "brief": "..."}, {"id": "...", "title": "..."}], "remove": ["card id"]}`. Every field is optional: `chart` is for a chart card, `title` for a number card. Returns the dashboard. Needs the role Member. | 200, 401, 404 no such dashboard or card, 422 empty name or a chart its rows cannot draw |
 | `GET /dashboards/{id}/results?analysis_id=` | What can be added: per finished run its analysis, data source, day, `charts` and key `numbers`, each with `added` (already on this dashboard). Without rows. The newest 200 runs; `more` says that there are older ones. `analysis_id`: only the runs of this analysis. | 200, 404 |
-| `POST /dashboards/{id}/plan` | Plans the dashboard from a brief (one LLM call): `{"brief": "...", "name_it": false}`. Nothing starts. Returns the plan: `status` (`proposed`, `building`, `done`, `failed` with `error`), `items` (`kind` `existing` or `new`, `title`, `brief`, `status`, `run_status`, ...) and `missing`. Needs the access code. | 201, 401, 404, 409 one is being built, 422 |
+| `POST /dashboards/{id}/plan` | Plans the dashboard from a brief (one LLM call): `{"brief": "...", "name_it": false}`. Nothing starts. Returns the plan: `status` (`proposed`, `building`, `done`, `failed` with `error`), `items` (`kind` `existing` or `new`, `title`, `brief`, `status`, `run_status`, ...) and `missing`. Needs the role Member. | 201, 401, 404, 409 one is being built, 422 |
 | `GET /dashboards/{id}/plan` | The plan and how far each item is, or `null`. The page asks every 3 seconds while it is built. | 200, 404 |
-| `POST /dashboards/{id}/plan/build` | The yes: `{"items": [1, 3]}`. Adds the existing results and starts the first new analysis; the others follow. Their SQL is approved as always. Needs the access code. | 200, 401, 404, 409, 422 |
-| `POST /dashboards/{id}/plan/items/{item_id}/retry` | "Try again" of a failed item. Needs the access code. | 200, 401, 404, 409 |
-| `DELETE /dashboards/{id}/plan` | Forgets the plan and stops the analysis that runs for it. The cards stay. Needs the access code. | 204, 401, 404 |
-| `DELETE /dashboards/{id}` | Hides it from the list. The analyses stay. Needs the access code. | 204, 401, 404 |
-| `POST /dashboards/{id}/cards` | Copies a result of a finished run: `{"run_id": "...", "chart": {...}}` or `{"run_id": "...", "metric": "q1_net_sales"}`. Needs the access code. | 201, 401, 404, 409 already there, full or not finished, 422 |
+| `POST /dashboards/{id}/plan/build` | The yes: `{"items": [1, 3]}`. Adds the existing results and starts the first new analysis; the others follow. Their SQL is approved as always. Needs the role Member. | 200, 401, 404, 409, 422 |
+| `POST /dashboards/{id}/plan/items/{item_id}/retry` | "Try again" of a failed item. Needs the role Member. | 200, 401, 404, 409 |
+| `DELETE /dashboards/{id}/plan` | Forgets the plan and stops the analysis that runs for it. The cards stay. Needs the role Member. | 204, 401, 404 |
+| `DELETE /dashboards/{id}` | Hides it from the list. The analyses stay. Needs the role Member. | 204, 401, 404 |
+| `POST /dashboards/{id}/cards` | Copies a result of a finished run: `{"run_id": "...", "chart": {...}}` or `{"run_id": "...", "metric": "q1_net_sales"}`. Needs the role Member. | 201, 401, 404, 409 already there, full or not finished, 422 |
 | `POST /dashboards/period` | How the period of a result would move, before it is added. Body: like a new card. | 200, 404, 409, 422 |
-| `POST /dashboards/{id}/refresh?force=` | New numbers for the cards that are due, without AI. Returns the dashboard. `force=true` (all rolling cards now) needs the access code. | 200, 401, 404 |
-| `POST /dashboards/{id}/insights?force=` | One LLM call for the cards whose numbers or brief changed. Returns `dashboard`, and `error` when it did not work. `force=true` needs the access code. | 200, 401, 404 |
+| `POST /dashboards/{id}/refresh?force=` | New numbers for the cards that are due, without AI. Returns the dashboard. `force=true` (all rolling cards now) needs the role Member. | 200, 401, 403, 404 |
+| `POST /dashboards/{id}/insights?force=` | One LLM call for the cards whose numbers or brief changed. Returns `dashboard`, and `error` when it did not work. `force=true` needs the role Member. | 200, 401, 403, 404 |
 | `GET /dashboards/{id}/filters` | What it can be filtered by: `fields` with their values, and which cards each fits, the cards the date fits, the first and last day of their data, and what a click on each chart means. | 200, 404 |
 | `POST /dashboards/{id}/filtered` | The dashboard with these filters in place of the saved ones: `{"filters": {"date": {"preset": "last_month"}, "fields": [{"field": "branch", "values": ["Khatai"]}]}, "cards": {"card id": {...}}, "click": ...}`. A date is `{"preset": "last_month"}`, `{"last": 4, "unit": "week"}` or `{"start": "2026-09-01", "end": "2026-09-30"}`. Stores nothing, no AI. Each card says in `filtered` what was applied and what was `skipped`, with the reason. | 200, 404, 422 |
-| `PUT /dashboards/{id}/filters` | Keeps `filters` and `cards` (as above) for everybody and calculates the cards again. Returns the dashboard. Needs the access code. | 200, 401, 404, 422 |
-| `DELETE /dashboards/{id}/cards/{card_id}` | Takes a card off. Needs the access code. | 204, 401, 404 |
+| `PUT /dashboards/{id}/filters` | Keeps `filters` and `cards` (as above) for everybody and calculates the cards again. Returns the dashboard. Needs the role Member. | 200, 401, 404, 422 |
+| `DELETE /dashboards/{id}/cards/{card_id}` | Takes a card off. Needs the role Member. | 204, 401, 404 |
 | `GET /dashboards/{id}/messages` | The chat of the dashboard, oldest first (`items`, the same shape as the chat of an analysis). | 200, 404 |
-| `POST /dashboards/{id}/messages` | Asks about the dashboard (one LLM call). Body: `{"text": "...", "edit_of": null}`. Returns the question and the answer, whose `kind` is `answer`, `clarification`, `offer` (`details.title`, `brief`, `dataset`, `dataset_name`: nothing has started), `new_analysis` (you said yes: `details.analysis_id`) or `error`. `details.sources` lists the cards and analyses it rests on. Needs the access code. | 201, 401, 404, 409 empty dashboard or not the newest question, 422 |
-| `POST /dashboards/{id}/messages/{message_id}/accept` | The "Start new analysis" button of an `offer`, without an LLM call. The analysis waits for the approval of its plan. Needs the access code. | 201, 401, 404, 409 taken already, or its data source was removed |
-| `POST /dashboards/{id}/messages/{message_id}/retry` | "Try again" under the newest `error`. Returns only the new answer. Needs the access code. | 201, 401, 404, 409 |
+| `POST /dashboards/{id}/messages` | Asks about the dashboard (one LLM call). Body: `{"text": "...", "edit_of": null}`. Returns the question and the answer, whose `kind` is `answer`, `clarification`, `offer` (`details.title`, `brief`, `dataset`, `dataset_name`: nothing has started), `new_analysis` (you said yes: `details.analysis_id`) or `error`. `details.sources` lists the cards and analyses it rests on. Needs the role Member. | 201, 401, 404, 409 empty dashboard or not the newest question, 422 |
+| `POST /dashboards/{id}/messages/{message_id}/accept` | The "Start new analysis" button of an `offer`, without an LLM call. The analysis waits for the approval of its plan. Needs the role Member. | 201, 401, 404, 409 taken already, or its data source was removed |
+| `POST /dashboards/{id}/messages/{message_id}/retry` | "Try again" under the newest `error`. Returns only the new answer. Needs the role Member. | 201, 401, 404, 409 |
 | `GET /workflow` | The workflow graph: nodes (agents), edges (what travels between them), entry node, start nodes, human checkpoints inside a node (the plan review and the SQL review) and `only_for` (the Excel Agent runs only for uploaded files). No states. | 200 |
 | `POST /analyses` | Starts an analysis (M1): records it with its first run and starts the run in the background. Body: `{"brief": "...", "model": null, "dataset": null, "dashboard_id": null}`; the brief is a question or a few sentences of requirements, `dashboard_id` the dashboard its results are meant for. Returns the analysis with `run` (status `pending`) and a `Location` header. The run first shows its plan for approval. | 201, 404 no such dashboard, 422 invalid input, 503 database down |
 | `GET /analyses?limit=20&offset=0` | Most recently active analyses first, each with `run_count` and its `status`: the status of its newest result, whatever happened in the chat after it; that of the latest run while one works or when there is no result yet. `not_possible` says the data could not answer the question. `last_problem` (`failed`, `cancelled`, `rejected`, `not_possible` or null) says how the latest run ended when it came after the result and has none itself. | 200 |
-| `PATCH /analyses/{id}` | Renames an analysis. Body: `{"title": "..."}`. The brief does not change. Needs the access code. | 200, 401, 404, 422 empty or too long |
-| `PUT /analyses/{id}/brief` | Changes the brief and plans again: records a new run (`trigger: initial`) with the new brief, whose plan waits for approval. Earlier runs keep the question they answered. The title follows the brief unless somebody renamed the analysis. Body: `{"brief": "..."}`. Needs the access code. | 201 the run, 401, 404, 409 a run still working, 422 |
+| `PATCH /analyses/{id}` | Renames an analysis. Body: `{"title": "..."}`. The brief does not change. Needs the role Member. | 200, 401, 404, 422 empty or too long |
+| `PUT /analyses/{id}/brief` | Changes the brief and plans again: records a new run (`trigger: initial`) with the new brief, whose plan waits for approval. Earlier runs keep the question they answered. The title follows the brief unless somebody renamed the analysis. Body: `{"brief": "..."}`. Needs the role Member. | 201 the run, 401, 404, 409 a run still working, 422 |
 | `GET /analyses/{id}` | One analysis with all its runs (`runs`, oldest first) and the `dashboards` that show a result of it (`id`, `title`). | 200, 404 |
 | `GET /analyses/{id}/messages` | The chat of the analysis, oldest first (`items`). Each message has `role` (`user` or `assistant`), `kind` (`question`, `answer`, `clarification`, `offer`, `calculation`, `chart_edit`, `final_report`, `new_analysis` or `error`), `content`, `run_id` (calculations and chart edits), `details` and `total_tokens`. | 200, 404 |
-| `POST /analyses/{id}/messages` | Asks the Analyst Chat Agent (one LLM call, a few seconds). Body: `{"text": "...", "run_id": "..."}` (`run_id` optional: the result tab open on screen, what "this chart" means; `edit_of` optional: the id of the newest question, which this text replaces). Returns the recorded question and answer (`items`). An edited question is a new message with `details.edit_of`; the old one stays recorded, and the agent no longer reads it. An `offer` answer proposes a calculation (`details.task`, `details.title`) and starts nothing. A `calculation` answer started a new run of the analysis (`trigger: chat`): follow it at `/runs/{run_id}/events` and approve its SQL; `details.offer` names the offer it carries out, if any. A `chart_edit` answer saved a new chart version of a report (`details.run_id`, `details.version`; reload `/runs/{run_id}/report/charts`) or says why not (`details.error`). A `final_report` answer combined the results (`details.version`, `details.headline`; read it with `GET /analyses/{id}/final-report`). A `new_analysis` answer has a ready brief in `details.brief`. See [agents.md](agents.md#analyst-chat-agent-m1-pr-5). Needs the access code like `POST /analyses`. | 201, 401, 404, 409 a run of the analysis still working or the question cannot be edited, 422 empty or too long |
-| `POST /analyses/{id}/messages/{message_id}/accept` | The "Calculate" button of an `offer`: starts the offered calculation without an LLM call. Returns the user's yes and the `calculation` answer. Needs the access code. | 201, 401, 404, 409 a run still working or the offer was taken already |
-| `POST /analyses/{id}/messages/{message_id}/retry` | "Try again" under an `error`: answers the question behind it again. Only the newest message can be tried again. Body: `{"run_id": null}` as above. Returns only the new answer: the question is not recorded twice and the error stays. Needs the access code. | 201, 401, 404, 409 a run still working, or not the newest error |
+| `POST /analyses/{id}/messages` | Asks the Analyst Chat Agent (one LLM call, a few seconds). Body: `{"text": "...", "run_id": "..."}` (`run_id` optional: the result tab open on screen, what "this chart" means; `edit_of` optional: the id of the newest question, which this text replaces). Returns the recorded question and answer (`items`). An edited question is a new message with `details.edit_of`; the old one stays recorded, and the agent no longer reads it. An `offer` answer proposes a calculation (`details.task`, `details.title`) and starts nothing. A `calculation` answer started a new run of the analysis (`trigger: chat`): follow it at `/runs/{run_id}/events` and approve its SQL; `details.offer` names the offer it carries out, if any. A `chart_edit` answer saved a new chart version of a report (`details.run_id`, `details.version`; reload `/runs/{run_id}/report/charts`) or says why not (`details.error`). A `final_report` answer combined the results (`details.version`, `details.headline`; read it with `GET /analyses/{id}/final-report`). A `new_analysis` answer has a ready brief in `details.brief`. See [agents.md](agents.md#analyst-chat-agent-m1-pr-5). Needs the role Member like `POST /analyses`. | 201, 401, 404, 409 a run of the analysis still working or the question cannot be edited, 422 empty or too long |
+| `POST /analyses/{id}/messages/{message_id}/accept` | The "Calculate" button of an `offer`: starts the offered calculation without an LLM call. Returns the user's yes and the `calculation` answer. Needs the role Member. | 201, 401, 404, 409 a run still working or the offer was taken already |
+| `POST /analyses/{id}/messages/{message_id}/retry` | "Try again" under an `error`: answers the question behind it again. Only the newest message can be tried again. Body: `{"run_id": null}` as above. Returns only the new answer: the question is not recorded twice and the error stays. Needs the role Member. | 201, 401, 404, 409 a run still working, or not the newest error |
 | `GET /analyses/{id}/final-report` | The newest final report: `version`, `source` (`button` or `chat`), `model`, `content` (the Report Agent's `headline`, `summary`, `takeaways` with the calculations they rest on, `recommendations`, `next_questions` and the `number_check` of each), `sections` (one per result: `run_id`, `seq`, `question`, `status`, its `report`, `analysis`, `plan` and `quality` as they are now; charts from `/runs/{run_id}/report/charts`) and `new_results` (results newer than this version). See [agents.md](agents.md#report-agent-the-final-report-m1-pr-7d). | 200, 404 none yet |
-| `POST /analyses/{id}/final-report` | The "Combine results" button: the Report Agent writes a new version (one LLM call). Returns the request and the `final_report` answer as chat messages. Needs the access code. | 201, 401, 404, 409 a run still working or fewer than two results |
+| `POST /analyses/{id}/final-report` | The "Combine results" button: the Report Agent writes a new version (one LLM call). Returns the request and the `final_report` answer as chat messages. Needs the role Member. | 201, 401, 404, 409 a run still working or fewer than two results |
 | `GET /analyses/{id}/final-report.{format}` | The newest final report as a `pdf`, `pptx` or `xlsx` file, each result as it is now. No LLM call. | 200, 404 none yet, 422 another format |
 | `DELETE /analyses/{id}` | Removes the analysis and its runs from the history (hidden, like `DELETE /runs/{id}`). | 204, 404, 409 a run still working |
 | `POST /runs` | Records a new run and starts it in the background. The run gets an analysis of its own, with the question as the brief (same as `POST /analyses`). Body: `{"question": "...", "model": null, "dataset": null}` (empty = the default). An unknown model or dataset is a 422. Returns the run with status `pending` and a `Location` header at once. | 201, 422 invalid input, 503 database down |
@@ -100,17 +118,17 @@ from the code, where every endpoint can be tried from the browser.
 | `GET /runs/{id}/events` | Live events of the run over SSE, from the start (or after `Last-Event-ID` / `?after=`) to `run_completed`. A finished run is replayed. See [live-events.md](live-events.md). | 200 `text/event-stream`, 404 |
 | `GET /runs/{id}/report.{format}` | The run's report as a file, with the edited charts: `pdf`, `pptx` (PowerPoint) or `xlsx` (Excel). See "Report exports" below. | 200, 404, 409 no report, 422 another format |
 | `GET /runs/{id}/report/charts` | The charts the report shows (`charts`), the agents' charts (`original`) and the saved edit shown (`version`, 0 = none). See "Report chart edits" below. | 200, 404, 409 no report |
-| `PUT /runs/{id}/report/charts` | Saves edited charts as a new version. Body: `{"charts": [...], "base_version": 0, "source": "panel"}`, at most 4 charts. Needs the access code. | 200, 401, 404, 409 no report or changed since `base_version`, 422 a chart cannot be drawn (reason in `detail`) |
-| `POST /runs/{id}/report/charts/undo` | Back to the version before the newest one. Needs the access code. | 200, 401, 404, 409 |
-| `DELETE /runs/{id}/report/charts` | Back to the agents' charts (every saved version is removed). Needs the access code. | 200, 401, 404, 409 |
+| `PUT /runs/{id}/report/charts` | Saves edited charts as a new version. Body: `{"charts": [...], "base_version": 0, "source": "panel"}`, at most 4 charts. Needs the role Member. | 200, 401, 404, 409 no report or changed since `base_version`, 422 a chart cannot be drawn (reason in `detail`) |
+| `POST /runs/{id}/report/charts/undo` | Back to the version before the newest one. Needs the role Member. | 200, 401, 404, 409 |
+| `DELETE /runs/{id}/report/charts` | Back to the agents' charts (every saved version is removed). Needs the role Member. | 200, 401, 404, 409 |
 | `GET /capability-gaps?limit=50&offset=0` | The "I can't do this" log: parts of questions the platform could not do (`kind`: `capability`, `data` or `not_allowed`), with the run's question and dataset, most recent first (limit 1 to 200). Runs removed from the history are left out. See [agents.md](agents.md#i-cant-do-this-log). | 200 |
-| `POST /uploads?filename=Sales.xlsx&name=` | Uploads an Excel (`.xlsx`, `.xlsm`) or CSV (`.csv`, `.txt`) file (M1 PR 6). The body is the file's bytes (`application/octet-stream`), not a form. The file is read, its personal data is masked and its sheets are stored as tables; the original file is not kept. Returns the upload with its `profile` (tables, columns with type and period, masked columns) and a `Location` header. Its `id` (`file_...`) is the `dataset` of an analysis. See [datasets.md](datasets.md#uploaded-files-m1-pr-6). Needs the access code. | 201, 401, 413 larger than `UPLOAD_MAX_BYTES`, 422 empty or unreadable (the reason is in `detail`) |
+| `POST /uploads?filename=Sales.xlsx&name=` | Uploads an Excel (`.xlsx`, `.xlsm`) or CSV (`.csv`, `.txt`) file (M1 PR 6). The body is the file's bytes (`application/octet-stream`), not a form. The file is read, its personal data is masked and its sheets are stored as tables; the original file is not kept. Returns the upload with its `profile` (tables, columns with type and period, masked columns) and a `Location` header. Its `id` (`file_...`) is the `dataset` of an analysis. See [datasets.md](datasets.md#uploaded-files-m1-pr-6). Needs the role Member. | 201, 401, 413 larger than `UPLOAD_MAX_BYTES`, 422 empty or unreadable (the reason is in `detail`) |
 | `GET /uploads?limit=50` | Uploaded files, newest first (never their data). | 200 |
 | `GET /uploads/{id}` | One upload with its profile. | 200, 404 |
-| `DELETE /uploads/{id}` | Removes the file from the list; analyses about it keep their results but cannot calculate again. Needs the access code. | 204, 401, 404 |
+| `DELETE /uploads/{id}` | Removes the file from the list; analyses about it keep their results but cannot calculate again. Needs the role Member. | 204, 401, 404 |
 | `POST /runs/{id}/approval` | Answers the approval the run waits for: its plan (`kind: plan_approval`) or its SQL (`sql_approval`). Body: `{"approved": true}` or `{"approved": false, "feedback": "..."}` (feedback = plan again / write new SQL with it; no feedback = reject and stop). The run continues in the background. | 202, 404, 409 not awaiting approval, 422 |
-| `POST /runs/{id}/cancel` | Stops a run. A queued or waiting run is `cancelled` in the answer; a working one is still `running` and ends a moment later (see [live-events.md](live-events.md#stopping-a-run)). Asking twice is fine. Needs the access code. | 202, 401, 404, 409 already ended |
-| `POST /runs/{id}/retry` | Runs an ended run again, with or without a result: a new run of the same analysis with the same task and the same approvals. The old run stays. Optional body: `{"from_failed_step": true}` keeps the finished steps of a run without a result and starts at the step that did not finish (see [live-events.md](live-events.md#continue-from-the-failed-step)). A chat calculation is announced in the chat. Needs the access code. | 201 with `Location`, 401, 404, 409 another run still working, or nothing to continue from |
+| `POST /runs/{id}/cancel` | Stops a run. A queued or waiting run is `cancelled` in the answer; a working one is still `running` and ends a moment later (see [live-events.md](live-events.md#stopping-a-run)). Asking twice is fine. Needs the role Member. | 202, 401, 404, 409 already ended |
+| `POST /runs/{id}/retry` | Runs an ended run again, with or without a result: a new run of the same analysis with the same task and the same approvals. The old run stays. Optional body: `{"from_failed_step": true}` keeps the finished steps of a run without a result and starts at the step that did not finish (see [live-events.md](live-events.md#continue-from-the-failed-step)). A chat calculation is announced in the chat. Needs the role Member. | 201 with `Location`, 401, 404, 409 another run still working, or nothing to continue from |
 
 Errors always have the shape `{"detail": "..."}` and never contain SQL,
 connection URLs or stack traces; those go to the server log only.
@@ -149,6 +167,10 @@ without showing any secret.
 | `LLM_TIMEOUT_SECONDS`, `LLM_MAX_RETRIES` | `180`, `4` | Provider call timeout and retries on 429/503. |
 | `LLM_FALLBACK_MODELS` | the other models of `LLM_ALLOWED_MODELS` | Models a call moves to when a model is overloaded (503) or out of quota (429); `none` turns it off. See [agents.md](agents.md#llm-layer-and-budget-guard). |
 | `LLM_RETRIES_BEFORE_FALLBACK` | `1` | Retries on a model that has a fallback before the switch. |
+| `ACCESS_MODE` | `private` | Who may look without a login: `private`, `public_view` or `open`. See [logins.md](logins.md). |
+| `SETUP_CODE` | none | Creates the first owner. Its old name `DEMO_ACCESS_CODE` works too. |
+| `SESSION_IDLE_HOURS`, `SESSION_MAX_HOURS` | `168`, `720` | A browser is logged out after 7 days without use, and after 30 days in any case. |
+| `CLIENT_IP_HEADER` | none | Header with the visitor's address, set by the proxy (`CF-Connecting-IP` on Render). |
 | `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR`. |
 | `LOG_FORMAT` | `text` | `json` writes one JSON object per line (time, level, logger, message, `run_id`, exception); set on Render. |
 | `MAX_QUESTION_LENGTH` | `2000` | Longest question `POST /runs` accepts. |
@@ -256,8 +278,8 @@ Removes a finished run from the history: `204 No Content`. The run is hidden
 (`app.runs.hidden_at`), not erased: it disappears from `GET /runs`,
 `GET /runs/{id}` and its event stream (404), but still counts toward the daily
 token budget, and the writer role keeps having no DELETE privilege. A run that is
-still working answers `409`. With `DEMO_ACCESS_CODE` set it needs the
-`X-Access-Code` header, like asking a question.
+still working answers `409`. It needs the role Member,
+like asking a question.
 
 ## Report exports
 
@@ -315,7 +337,7 @@ and subject as metadata.
 
 - Built only from the recorded run history (`app/reports/content.py` reads the
   latest successful step of each agent). No LLM call, so a download costs no
-  tokens, needs no access code, and always matches what the interface showed.
+  tokens, is open to every role, and always matches what the interface showed.
 - A run without an Insight Agent result (still working, failed earlier, SQL
   rejected) answers `409` with the reason.
 - Layout with ReportLab (`app/reports/pdf.py`), a pure Python PDF library: no

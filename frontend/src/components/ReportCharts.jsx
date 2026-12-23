@@ -5,13 +5,12 @@ import {
 } from '../api/client';
 import { MAX_CHARTS, chartQuery, isEdited, move, newChart, sourceLine } from '../state/charts';
 import { chartCard } from '../state/dashboard';
+import { useCanWork } from '../state/session';
 import { AddToDashboardButton } from './AddToDashboard';
 import ChartEditor from './ChartEditor';
 import ChartView from './ChartView';
 import DataTable from './DataTable';
 import { ArrowDownIcon, ArrowUpIcon, DownloadIcon, EditIcon, PlusIcon, TrashIcon, UndoIcon } from './icons';
-
-const EDIT_LOCKED = 'Editing this demo needs the access code. Start an analysis once to enter it.';
 
 /**
  * The charts of a run's report as the server keeps them (with people's edits), and how
@@ -38,7 +37,7 @@ function useReportCharts(runId, revision) {
       setData({ ...(await call()), runId });
       return true;
     } catch (exc) {
-      setError(exc instanceof ApiError && exc.status === 401 ? EDIT_LOCKED : exc.message);
+      setError(exc.message);
       if (exc instanceof ApiError && exc.status === 409) {
         const fresh = await getReportCharts(runId).catch(() => null);
         setData(fresh && { ...fresh, runId });
@@ -93,7 +92,7 @@ function figurePng(chartCanvas, title, caption, source) {
 
 /**
  * One figure: its message as title, a sentence to read it by, the chart, the data and the source.
- * runId: the run it can be added to a dashboard from (null while its changes are not saved).
+ * onEdit null: it cannot be changed (a viewer). runId: the run it can be added to a dashboard from (null while its changes are not saved).
  */
 function Figure({ number, chart, query, edited, onEdit, runId }) {
   const view = useRef(null);
@@ -120,9 +119,11 @@ function Figure({ number, chart, query, edited, onEdit, runId }) {
           {chart.caption && <p className="small">{chart.caption}</p>}
         </div>
         <div className="figure-tools">
-          <button type="button" className="icon-btn" onClick={onEdit} title="Edit this chart" aria-label={`Edit figure ${number}`}>
-            <EditIcon size={16} />
-          </button>
+          {onEdit && (
+            <button type="button" className="icon-btn" onClick={onEdit} title="Edit this chart" aria-label={`Edit figure ${number}`}>
+              <EditIcon size={16} />
+            </button>
+          )}
           <button type="button" className="icon-btn" onClick={download} title="Download as PNG" aria-label={`Download figure ${number} as PNG`}>
             <DownloadIcon size={16} />
           </button>
@@ -149,6 +150,7 @@ function Figure({ number, chart, query, edited, onEdit, runId }) {
  * The PDF and every later export show the saved version.
  */
 export default function ReportCharts({ runId, analysis, revision = 0 }) {
+  const canWork = useCanWork();
   const { data: loaded, error, save, undo, reset } = useReportCharts(runId, revision);
   const data = loaded?.runId === runId ? loaded : null; // never another tab's charts
   const [draft, setDraft] = useState(null); // charts being edited, or null
@@ -195,7 +197,7 @@ export default function ReportCharts({ runId, analysis, revision = 0 }) {
               chart={chart}
               query={query}
               edited={isEdited(chart, data.original)}
-              onEdit={() => (open === index ? setOpen(null) : start(index))}
+              onEdit={canWork ? () => (open === index ? setOpen(null) : start(index)) : null}
               runId={editing ? null : runId}
             />
             {open === index && (
@@ -236,14 +238,18 @@ export default function ReportCharts({ runId, analysis, revision = 0 }) {
           data.version > 0 && (
             <>
               <span className="small muted">Charts edited · version {data.version}</span>
-              <button type="button" className="btn btn-small" onClick={undo}>
-                <UndoIcon size={14} /> Undo
-              </button>
-              <button type="button" className="btn btn-small" onClick={reset}>Reset to original</button>
+              {canWork && (
+                <>
+                  <button type="button" className="btn btn-small" onClick={undo}>
+                    <UndoIcon size={14} /> Undo
+                  </button>
+                  <button type="button" className="btn btn-small" onClick={reset}>Reset to original</button>
+                </>
+              )}
             </>
           )
         )}
-        {charts.length < MAX_CHARTS && queries.length > 0 && (
+        {canWork && charts.length < MAX_CHARTS && queries.length > 0 && (
           <button type="button" className="btn btn-small" onClick={add}>
             <PlusIcon size={14} /> Add chart
           </button>

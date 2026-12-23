@@ -89,9 +89,6 @@ export const formatDate = (day) =>
 export const formatMoment = (iso) =>
   `${formatDay(iso)}, ${new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`;
 
-/** Shown when a demo visitor changes something without the access code (HTTP 401). */
-export const NEEDS_CODE = 'Changes in this demo need the access code. Start an analysis once to enter it.';
-
 export function relativeDay(iso) {
   const date = new Date(iso);
   const today = new Date();
