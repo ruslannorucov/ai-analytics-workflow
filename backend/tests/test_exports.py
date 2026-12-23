@@ -79,6 +79,29 @@ def test_excel_of_a_report_has_the_data_as_a_table_and_a_chart():
     assert book["SQL"]["D2"].value == QUERY.sql
 
 
+def test_exports_draw_a_line_per_category():
+    rows = [{"month": month, "branch": branch, "sales": sales, "last_year": sales - 1}
+            for branch, sales in (("Khatai", 3.0), ("Nizami", 5.0)) for month in ("2026-09-01", "2026-10-01")]
+    query = QUERY.model_copy(update={"purpose": "By branch", "columns": list(rows[0]), "row_count": len(rows),
+                                     "sample_rows": rows, "chart_rows": []})
+    spec = ChartSpec(query="By branch", type="line", x="month", y=["sales", "last_year"], title="Sales", benchmark="last_year")
+    content = _content()
+    content = replace(content, charts=[spec], analysis=content.analysis.model_copy(update={"queries": [query]}))
+
+    deck = Presentation(io.BytesIO(export_report(content, "pptx")[0]))
+    [chart] = [shape.chart for slide in deck.slides for shape in slide.shapes if shape.has_chart]
+    assert list(chart.plots[0].categories) == ["2026-09", "2026-10"]
+    assert [(s.name, list(s.values)) for s in chart.plots[0].series] == [
+        ("Khatai", [3, 3]), ("Khatai, last year", [2, 2]), ("Nizami", [5, 5]), ("Nizami, last year", [4, 4])]
+
+    sheet = load_workbook(io.BytesIO(export_report(content, "xlsx")[0]))["Q1 By branch"]
+    [chart] = sheet._charts
+    assert len(chart.series) == 4
+    table = [[c.value for c in row] for row in sheet.iter_rows(min_row=4, max_row=6, min_col=17, max_col=21)]
+    assert table == [["Month", "Khatai", "Khatai, last year", "Nizami", "Nizami, last year"],
+                     ["2026-09", 3, 2, 5, 4], ["2026-10", 3, 2, 5, 4]]
+
+
 def test_final_report_exports():
     final = _final()
     data, filename, _ = export_final(final, "pdf")

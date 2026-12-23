@@ -122,6 +122,13 @@ Azerbaijani. View names, column names, SQL and metric names stay in English.
      names that column, and the line is drawn dashed on the screen, in the PDF, in
      PowerPoint and in Excel. In the edit panel it is "Dashed line (benchmark)". Code
      drops it when it is not one of at least two y columns of a line chart.
+   - A line chart whose rows have a category beside the date (sales by month and branch)
+     gets one line per category. Nothing is stored for it: the rule reads the rows when the
+     chart is drawn (`plot()` in `app/reports/charts.py`, `chartSeries()` in
+     `frontend/src/state/charts.js`, tests on both sides with the same cases), so the
+     screen, the PDF, PowerPoint and Excel agree and older charts follow it too. It draws
+     the first value column, for at most 5 categories (the largest); the source line says
+     what is left out. A benchmark is dashed in the colour of its category.
 
 Resuming after `interrupt()` runs the interrupted node again from its first line.
 That is why the LLM call (`write_sql`, `make_plan`) and the pause (`review_sql`,

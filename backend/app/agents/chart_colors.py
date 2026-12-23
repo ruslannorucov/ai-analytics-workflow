@@ -31,6 +31,8 @@ RAMPS: dict[str, list[str]] = {
 MID = 3  # the step used as "the" colour of a hue
 MUTED = RAMPS["gray"][0]  # what a highlight leaves gray
 ZERO = RAMPS["gray"][1]
+#: The place in the default palette (green, orange, blue, violet, magenta) that looks most like a hue.
+NEAREST_DEFAULT = {"green": 0, "teal": 0, "orange": 1, "red": 1, "blue": 2, "purple": 3}
 POINT_MODES = ("by_value", "highlight", "diverging")  # one colour per bar
 
 
@@ -63,6 +65,15 @@ def series_colors(spec: ChartSpec, default: list[str]) -> list[str]:
     colors = spec.colors
     hues = colors.hues if colors is not None and colors.mode == "series" else []
     return [hue(hues[i]) if i < len(hues) else default[i % len(default)] for i in range(len(spec.y))]
+
+
+def line_colors(spec: ChartSpec, default: list[str]) -> list[str]:
+    """Colours for a chart with one line per category, in order: the hue a person chose, then the
+    default palette without its colour closest to that hue, so that no two lines look alike."""
+    colors = spec.colors
+    hues = colors.hues[:1] if colors is not None and colors.mode == "series" else []
+    skip = {NEAREST_DEFAULT[h] for h in hues if h in NEAREST_DEFAULT}
+    return [hue(h) for h in hues] + [c for i, c in enumerate(default) if i not in skip]
 
 
 def point_colors(spec: ChartSpec, rows: list[dict[str, JsonScalar]]) -> list[str] | None:

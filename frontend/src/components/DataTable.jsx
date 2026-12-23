@@ -10,7 +10,7 @@ export default function DataTable({ chart, query }) {
           <tr>
             <th>{humanizeColumn(chart.x)}</th>
             {series.map((s) => (
-              <th key={s.column} className="num">{humanizeColumn(s.column)}</th>
+              <th key={s.name} className="num">{s.name}</th>
             ))}
           </tr>
         </thead>
@@ -19,7 +19,7 @@ export default function DataTable({ chart, query }) {
             <tr key={`${label}-${i}`}>
               <td>{label}</td>
               {series.map((s) => (
-                <td key={s.column} className="num">{s.values[i] === null ? '' : s.values[i].toLocaleString('en-US')}</td>
+                <td key={s.name} className="num">{s.values[i] === null ? '' : s.values[i].toLocaleString('en-US')}</td>
               ))}
             </tr>
           ))}

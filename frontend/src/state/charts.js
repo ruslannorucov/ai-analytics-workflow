@@ -10,6 +10,8 @@ export const CHART_TYPES = [
   { id: 'hbar', label: 'Horizontal bars' },
 ];
 
+export const MAX_LINES = 5; // of a line per category: more cannot be told apart
+
 const ISO_DAY = /^(\d{4}-\d{2}-\d{2})([T ].*)?$/;
 
 /** The rows a chart can use: up to 400 kept for charts, else the sample. */
@@ -40,24 +42,133 @@ export function axisLabels(values) {
   return days.every((d) => d.endsWith('-01')) ? days.map((d) => d.slice(0, 7)) : days;
 }
 
-/** The labels and series of one chart, and how many rows the result has in all. */
+const PERIOD = /^\d{4}-\d{2}/;
+const present = (value) => value !== null && value !== undefined;
+
+/** A column of names: not of numbers, dates or periods. */
+function isCategory(values) {
+  const known = values.filter(present);
+  return known.length > 0 && known.every((v) => typeof v === 'string') && !known.every((v) => PERIOD.test(v));
+}
+
+const groupOf = (row, columns) => columns.map((c) => (present(row[c]) && row[c] !== '' ? String(row[c]) : '(empty)')).join(', ');
+
+/**
+ * The columns whose categories make the dates of a line chart repeat, e.g. ['branch'] for sales by
+ * month and branch: each category gets its own line. Empty: every date has one row, or no text
+ * column explains the repeats.
+ */
+export function splitColumns(chart, query) {
+  const rows = queryRows(query);
+  const different = (key) => new Set(rows.map(key)).size === rows.length;
+  if (chart.type !== 'line' || different((row) => row[chart.x])) return [];
+  const texts = (query?.columns ?? []).filter(
+    (c) => c !== chart.x && !chart.y.includes(c) && isCategory(rows.map((row) => row[c])));
+  return [...texts.map((c) => [c]), texts].find(
+    (columns) => columns.length > 0 && different((row) => JSON.stringify([row[chart.x], groupOf(row, columns)]))) ?? [];
+}
+
+/** With a line per category: the value column, its benchmark, and the columns there is no room for. */
+function splitValues(chart) {
+  const benchmark = chart.y.length > 1 && chart.y.includes(chart.benchmark) ? chart.benchmark : null;
+  const [value, ...others] = chart.y.filter((c) => c !== benchmark);
+  return { value, benchmark, others };
+}
+
+/** Each value once: dates and numbers ascending, anything else as it came. */
+function inOrder(values) {
+  const once = [...new Set(values)];
+  if (once.every(isNumber)) return once.sort((a, b) => a - b);
+  return once.every((v) => typeof v === 'string' && PERIOD.test(v)) ? once.sort() : once;
+}
+
+const byName = (a, b) => {
+  const [x, y] = [a.toLowerCase(), b.toLowerCase()];
+  if (x !== y) return x < y ? -1 : 1;
+  return a < b ? -1 : 1;
+};
+
+/** One line per category; `color` is its place in the palette, and a benchmark has the colour of its category. */
+function linesPerCategory(chart, rows, by) {
+  const { value, benchmark } = splitValues(chart);
+  const cells = new Map();
+  rows.forEach((row) => {
+    const name = groupOf(row, by);
+    if (!cells.has(name)) cells.set(name, new Map());
+    cells.get(name).set(row[chart.x], row);
+  });
+  const size = (name) => [...cells.get(name).values()].reduce((sum, row) => sum + Math.abs(isNumber(row[value]) ? row[value] : 0), 0);
+  // The largest ones, then by name: a line keeps its colour when the numbers change.
+  const names = [...cells.keys()].sort(byName);
+  const kept = new Set([...names].sort((a, b) => size(b) - size(a)).slice(0, MAX_LINES));
+  const periods = inOrder(rows.map((row) => row[chart.x]));
+  const values = (name, column) => periods.map((x) => {
+    const found = cells.get(name).get(x)?.[column];
+    return isNumber(found) ? found : null;
+  });
+  const series = names.filter((name) => kept.has(name)).flatMap((name, color) => [
+    { name, values: values(name, value), color, dashed: false },
+    ...(benchmark
+      ? [{ name: `${name}, ${humanizeColumn(benchmark).toLowerCase()}`, values: values(name, benchmark), color, dashed: true }]
+      : []),
+  ]);
+  return { periods, series };
+}
+
+/**
+ * The labels and series of one chart, and how many rows the result has in all. `periods`: the
+ * value of the x column behind each label. `by`: the columns with the categories, when each
+ * has its own line.
+ */
 export function chartSeries(chart, query) {
   const all = queryRows(query);
   const rows = chart.type === 'line' ? all : all.slice(0, BAR_ROWS);
+  const counts = { rows, shown: rows.length, total: Math.max(query?.row_count ?? 0, all.length) };
+  const by = splitColumns(chart, query);
+  if (by.length > 0) {
+    const { periods, series } = linesPerCategory(chart, rows, by);
+    return { ...counts, labels: axisLabels(periods), periods, series, by };
+  }
+  const periods = rows.map((row) => row[chart.x]);
   return {
-    labels: axisLabels(rows.map((row) => row[chart.x])),
-    series: chart.y.map((column) => ({ column, values: rows.map((row) => (isNumber(row[column]) ? row[column] : null)) })),
-    rows,
-    shown: rows.length,
-    total: Math.max(query?.row_count ?? 0, all.length),
+    ...counts,
+    labels: axisLabels(periods),
+    periods,
+    series: chart.y.map((column, color) => ({
+      name: humanizeColumn(column),
+      values: rows.map((row) => (isNumber(row[column]) ? row[column] : null)),
+      color,
+      dashed: chart.type === 'line' && chart.y.length > 1 && column === chart.benchmark,
+    })),
+    by,
   };
+}
+
+/** What a chart with a line per category leaves out, for a dashboard card, which has no source line. */
+export function leftOutNote(chart, query) {
+  const by = splitColumns(chart, query);
+  if (by.length === 0) return null;
+  const { others } = splitValues(chart);
+  const groups = new Set(queryRows(query).map((row) => groupOf(row, by))).size;
+  return [
+    groups > MAX_LINES ? `Lines: the ${MAX_LINES} largest of ${groups}.` : null,
+    others.length > 0 ? `Not drawn: ${others.map(humanizeColumn).join(', ')}.` : null,
+  ].filter(Boolean).join(' ') || null;
 }
 
 /** The source line under a chart, as in the PDF. */
 export function sourceLine(chart, query) {
-  const { shown, total } = chartSeries(chart, query);
+  const { rows: used, by, shown, total } = chartSeries(chart, query);
   const rows = shown < total ? `first ${shown} of ${total.toLocaleString('en-US')} rows` : `${total.toLocaleString('en-US')} rows`;
-  return `Source: ${query.purpose} (${rows}). Values: ${chart.y.map(humanizeColumn).join(', ')}.`;
+  const source = `Source: ${query.purpose} (${rows}).`;
+  if (by.length === 0) return `${source} Values: ${chart.y.map(humanizeColumn).join(', ')}.`;
+  const { value, benchmark, others } = splitValues(chart);
+  const groups = new Set(used.map((row) => groupOf(row, by))).size;
+  const most = groups > MAX_LINES ? `, the ${MAX_LINES} largest of ${groups}` : '';
+  const per = by.map((c) => humanizeColumn(c).toLowerCase()).join(' and ');
+  return `${source} Values: ${humanizeColumn(value)}, one line per ${per}${most}.${
+    benchmark ? ` Dashed: ${humanizeColumn(benchmark)}.` : ''}${
+    others.length > 0 ? ` Not drawn: ${others.map(humanizeColumn).join(', ')}.` : ''}`;
 }
 
 /** 1250 -> "1.3K", 2500000 -> "2.5M": short value-axis labels. */

@@ -28,7 +28,7 @@ from pptx.util import Emu, Inches, Pt
 
 from app.models.agent_outputs import ChartSpec, QueryOutput
 
-from .charts import chart_caption, chart_colors, chart_series
+from .charts import Series, bar_colors, chart_caption, plot
 from .content import FinalReportContent, ReportContent
 from .text import (
     evidence_text,
@@ -176,18 +176,18 @@ class _Deck:
             self._text(slide, spec.caption, MARGIN, top - Inches(0.15), height=Inches(0.5), size=15, color=MUTED)
             top += Inches(0.45)
         chart_height = HEIGHT - top - Inches(1.0)
-        labels, series = chart_series(spec, query)
+        labels, series, *_ = plot(spec, query)
         data = CategoryChartData()
         data.categories = labels
-        for name, values in series:
-            data.add_series(name, values)
+        for s in series:
+            data.add_series(s.name, s.values)
         kind = {
             "line": XL_CHART_TYPE.LINE_MARKERS if len(labels) <= LINE_MARKERS else XL_CHART_TYPE.LINE,
             "bar": XL_CHART_TYPE.COLUMN_CLUSTERED,
             "hbar": XL_CHART_TYPE.BAR_CLUSTERED,
         }[spec.type]
         chart = slide.shapes.add_chart(kind, MARGIN, top, WIDTH - 2 * MARGIN, chart_height, data).chart
-        _style_chart(chart, spec, series, *chart_colors(spec, query))
+        _style_chart(chart, spec, series, bar_colors(spec, query))
         self._text(slide, chart_caption(spec, query), MARGIN, HEIGHT - Inches(0.95), height=Inches(0.35), size=11,
                    color=MUTED)
         self._footer(slide)
@@ -320,9 +320,8 @@ class _Deck:
             _font(run.font, size, False, TEXT)
 
 
-def _style_chart(chart, spec: ChartSpec, series: list[tuple[str, list[float | None]]], series_hex: list[str],
-                 bar_hex: list[str] | None) -> None:
-    """Our colours (as on screen), recessive axes and grid, a legend only for 2 or 3 series, a zero-based axis."""
+def _style_chart(chart, spec: ChartSpec, series: list[Series], bar_hex: list[str] | None) -> None:
+    """Our colours (as on screen), recessive axes and grid, a legend only for several series, a zero-based axis."""
     chart.has_title = False  # the slide title states the message
     chart.font.size = Pt(12)
     chart.font.color.rgb = MUTED
@@ -334,12 +333,12 @@ def _style_chart(chart, spec: ChartSpec, series: list[tuple[str, list[float | No
     if spec.type != "line":
         plot.gap_width = 60
     for i, s in enumerate(plot.series):
-        color = RGBColor.from_string(series_hex[i].lstrip("#"))
+        color = RGBColor.from_string(series[i].color.lstrip("#"))
         if spec.type == "line":
             s.format.line.color.rgb = color
             s.format.line.width = Pt(2.25)
             s.smooth = False
-            if spec.y[i] == spec.benchmark:
+            if series[i].dashed:
                 s.format.line.dash_style = MSO_LINE.DASH
                 s.marker.style = XL_MARKER_STYLE.NONE
             elif s.marker is not None:
@@ -355,7 +354,7 @@ def _style_chart(chart, spec: ChartSpec, series: list[tuple[str, list[float | No
             point = plot.series[0].points[index].format
             point.fill.solid()
             point.fill.fore_color.rgb = RGBColor.from_string(hex_color.lstrip("#"))
-    values = [v for _, vs in series for v in vs if v is not None]
+    values = [v for one in series for v in one.values if v is not None]
     axis = chart.value_axis
     axis.has_major_gridlines = True
     axis.major_gridlines.format.line.color.rgb = GRID

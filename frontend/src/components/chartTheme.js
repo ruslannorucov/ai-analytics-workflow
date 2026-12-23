@@ -12,11 +12,11 @@ Chart.register(
 );
 
 // The PDF's colours (backend/app/reports/charts.py) and their dark-mode steps. Both sets
-// were checked with the dataviz palette validator (light and dark surface): colour-blind
+// were checked with the dataviz palette validator (light and dark surface, every pair): colour-blind
 // separation, lightness band, 3:1 contrast. The legend and axis labels carry identity too.
 export const SERIES = {
-  light: ['#0f7a50', '#f47230', '#257de0'],
-  dark: ['#1f9d6a', '#e76624', '#338ced'],
+  light: ['#0f7a50', '#f47230', '#257de0', '#631bba', '#be45a7'],
+  dark: ['#1f9d6a', '#e76624', '#338ced', '#8d4eb1', '#eb4db6'],
 };
 
 /** The current theme, following <html data-theme> as the theme switch changes it. */

@@ -1,7 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 
-import { pointColors, seriesColors } from '../state/chartColors';
-import { chartSeries, humanizeColumn, shortNumber } from '../state/charts';
+import { lineColors, pointColors, seriesColors } from '../state/chartColors';
+import { chartSeries, shortNumber } from '../state/charts';
 import { Chart, cssVar, SERIES, useThemeName } from './chartTheme';
 
 const MARKER_ROWS = 40; // up to this many points a line shows its dots
@@ -28,40 +28,41 @@ const lineLabels = (chart) => Chart.defaults.plugins.legend.labels.generateLabel
 const faded = (color) => (/^#[0-9a-f]{6}$/i.test(color) ? `${color}4d` : color);
 
 function config(chart, query, theme, picked) {
-  const { labels, series, rows } = chartSeries(chart, query);
-  const colors = seriesColors(chart, SERIES[theme]); // the chart's own colours, else the theme's palette
+  const { labels, series, rows, periods, by } = chartSeries(chart, query);
+  // The chart's own colours, else the theme's palette.
+  const colors = (by.length > 0 ? lineColors : seriesColors)(chart, SERIES[theme]);
   const bars = pointColors(chart, rows); // one colour per bar: by value, highlight, positive/negative
   const line = chart.type === 'line' && labels.length > 1; // a filter can leave one month: a single point is easier to read as a bar
   const text = cssVar('--mu') || '#56615b';
   const grid = cssVar('--bd') || '#e1e6e3';
-  const at = picked == null ? -1 : rows.findIndex((row) => String(row[chart.x]) === picked);
+  const at = picked == null ? -1 : periods.findIndex((period) => String(period) === picked);
   const points = (size, large) => (at < 0 ? size : labels.map((_, n) => (n === at ? large : size)));
   const barColors = (color) => (at < 0 ? color : labels.map((_, n) => {
     const own = Array.isArray(color) ? color[n] : color;
     return n === at ? own : faded(own);
   }));
   const horizontal = chart.type === 'hbar';
-  const benchmark = line && series.length > 1 ? chart.benchmark : null; // drawn dashed, as in the PDF
+  const dashes = line && series.some((s) => s.dashed); // a benchmark, drawn dashed as in the PDF
   const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-  const datasets = series.map((s, i) =>
+  const datasets = series.map((s) =>
     line
       ? {
-        label: humanizeColumn(s.column),
+        label: s.name,
         data: s.values,
-        borderColor: colors[i],
-        backgroundColor: colors[i],
+        borderColor: colors[s.color],
+        backgroundColor: colors[s.color],
         borderWidth: 2,
-        borderDash: s.column === benchmark ? [6, 4] : [],
-        pointRadius: points(labels.length <= MARKER_ROWS && s.column !== benchmark ? 3 : 0, 7),
+        borderDash: s.dashed ? [6, 4] : [],
+        pointRadius: points(labels.length <= MARKER_ROWS && !s.dashed ? 3 : 0, 7),
         pointHoverRadius: 5,
         pointBorderColor: cssVar('--sf') || '#fff',
         pointBorderWidth: 1,
         tension: 0,
       }
       : {
-        label: humanizeColumn(s.column),
+        label: s.name,
         data: s.values,
-        backgroundColor: barColors(bars ?? colors[i]),
+        backgroundColor: barColors(bars ?? colors[s.color]),
         borderRadius: 4,
         borderSkipped: 'start', // round only the data end, anchored to the baseline
         maxBarThickness: 36,
@@ -97,7 +98,7 @@ function config(chart, query, theme, picked) {
           labels: {
             color: text, usePointStyle: true, boxWidth: 8, boxHeight: 8,
             // With a benchmark the legend shows the lines themselves, one of them dashed.
-            ...(benchmark ? { pointStyle: 'line', pointStyleWidth: 24, generateLabels: lineLabels } : {}),
+            ...(dashes ? { pointStyle: 'line', pointStyleWidth: 24, generateLabels: lineLabels } : {}),
           },
         },
         tooltip: {
@@ -132,8 +133,8 @@ const ChartView = forwardRef(function ChartView({ chart, query, label, picked = 
   useEffect(() => {
     const made = config(chart, query, theme, picked);
     if (canPick) {
-      const { rows } = chartSeries(chart, query);
-      made.options.onClick = (_, items) => items.length > 0 && pick.current?.(rows[items[0].index]?.[chart.x]);
+      const { periods } = chartSeries(chart, query);
+      made.options.onClick = (_, items) => items.length > 0 && pick.current?.(periods[items[0].index]);
       made.options.onHover = (event, items) => {
         event.native.target.style.cursor = items.length > 0 ? 'pointer' : '';
       };

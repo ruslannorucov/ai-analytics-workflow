@@ -3,10 +3,11 @@
 import pytest
 from reportlab.graphics.shapes import Drawing
 
+from app.agents.chart_colors import hue
 from app.agents.charts import MAX_CHARTS, charts_for, check_charts, suggest_charts
 from app.datasource.base import QueryResult
 from app.models.agent_outputs import CHART_ROWS, ChartSpec, QueryOutput
-from app.reports.charts import _scale, chart_caption, draw_chart
+from app.reports.charts import _scale, chart_caption, draw_chart, plot, split_columns
 
 
 def _query(purpose, columns, rows, row_count=None):
@@ -118,3 +119,66 @@ def test_chart_caption_says_when_rows_are_left_out():
 )
 def test_value_axis_uses_round_steps(low, high, expected):
     assert _scale(low, high) == pytest.approx(expected)
+
+
+# -- a line per category (the same cases as in frontend/src/state/charts.test.js) -----------------
+
+
+def _result(rows: list[dict]) -> QueryOutput:
+    return _query("By branch", list(rows[0]), rows)
+
+
+def _line(**changes) -> ChartSpec:
+    return _spec(**{"query": "By branch", "type": "line", "x": "month", "y": ["sales"]} | changes)
+
+
+BRANCHES = _result([
+    {"month": "2026-10-01", "branch": "Nizami", "sales": 5, "last_year": 4},
+    {"month": "2026-10-01", "branch": "Khatai", "sales": 3, "last_year": 2},
+    {"month": "2026-09-01", "branch": "Nizami", "sales": 6, "last_year": None},
+])
+
+
+def test_a_line_per_category_in_order_of_the_dates():
+    drawn = plot(_line(), BRANCHES)
+    assert drawn.labels == ["2026-09", "2026-10"]
+    assert [tuple(s) for s in drawn.series] == [("Khatai", [None, 3], "#0f7a50", False),
+                                                ("Nizami", [6, 5], "#f47230", False)]
+    assert chart_caption(_line(), BRANCHES) == "Source: By branch (3 rows). Values: Sales, one line per branch."
+    assert draw_chart(_line(), BRANCHES, width=480).getContents()
+
+
+def test_a_benchmark_has_the_colour_of_its_category():
+    spec = _line(y=["sales", "last_year"], benchmark="last_year")
+    assert [(s.name, s.color, s.dashed) for s in plot(spec, BRANCHES).series] == [
+        ("Khatai", "#0f7a50", False), ("Khatai, last year", "#0f7a50", True),
+        ("Nizami", "#f47230", False), ("Nizami, last year", "#f47230", True)]
+    assert "one line per branch. Dashed: Last year." in chart_caption(spec, BRANCHES)
+    assert "Not drawn: Last year." in chart_caption(_line(y=["sales", "last_year"]), BRANCHES)
+    assert draw_chart(spec, BRANCHES, width=480).getContents()
+
+
+def test_only_the_largest_categories_get_a_line():
+    many = _result([{"month": month, "branch": branch, "sales": i}
+                    for i, branch in enumerate("abcdefg") for month in ("2026-09-01", "2026-10-01")])
+    assert [s.name for s in plot(_line(), many).series] == list("cdefg")
+    assert "one line per branch, the 5 largest of 7." in chart_caption(_line(), many)
+    assert draw_chart(_line(), many, width=480).getContents()
+
+
+def test_a_chosen_colour_is_the_first_line():
+    spec = _line(colors={"mode": "series", "hues": ["blue"]})
+    first, second = (s.color for s in plot(spec, BRANCHES).series)
+    assert (first, second) == (hue("blue"), "#0f7a50")
+
+
+def test_two_categories_are_joined_when_one_does_not_explain_the_repeats():
+    two = _result([{"month": "2026-09-01", "branch": b, "channel": c, "sales": 1} for b in "AB" for c in ("in", None)])
+    assert split_columns(_line(), two) == ["branch", "channel"]
+    assert [s.name for s in plot(_line(), two).series] == ["A, (empty)", "A, in", "B, (empty)", "B, in"]
+
+
+def test_other_charts_are_not_split():
+    unexplained = _result([{"month": "2026-09-01", "sales": 1}, {"month": "2026-09-01", "sales": 2}])
+    assert split_columns(_line(type="bar"), BRANCHES) == split_columns(_line(), unexplained) == []
+    assert [s.values for s in plot(_line(), unexplained).series] == [[1, 2]]
