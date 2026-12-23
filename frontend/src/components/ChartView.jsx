@@ -18,6 +18,12 @@ const background = {
   },
 };
 
+/** Legend entries in the colour and dashes of each line, not of its dots. */
+const lineLabels = (chart) => Chart.defaults.plugins.legend.labels.generateLabels(chart).map((label) => {
+  const { borderColor, borderDash } = chart.data.datasets[label.datasetIndex];
+  return { ...label, strokeStyle: borderColor, lineDash: borderDash, lineWidth: 2 };
+});
+
 /** The colour of a bar that is not the selected one. */
 const faded = (color) => (/^#[0-9a-f]{6}$/i.test(color) ? `${color}4d` : color);
 
@@ -35,6 +41,7 @@ function config(chart, query, theme, picked) {
     return n === at ? own : faded(own);
   }));
   const horizontal = chart.type === 'hbar';
+  const benchmark = line && series.length > 1 ? chart.benchmark : null; // drawn dashed, as in the PDF
   const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   const datasets = series.map((s, i) =>
     line
@@ -44,7 +51,8 @@ function config(chart, query, theme, picked) {
         borderColor: colors[i],
         backgroundColor: colors[i],
         borderWidth: 2,
-        pointRadius: points(labels.length <= MARKER_ROWS ? 3 : 0, 7),
+        borderDash: s.column === benchmark ? [6, 4] : [],
+        pointRadius: points(labels.length <= MARKER_ROWS && s.column !== benchmark ? 3 : 0, 7),
         pointHoverRadius: 5,
         pointBorderColor: cssVar('--sf') || '#fff',
         pointBorderWidth: 1,
@@ -86,7 +94,11 @@ function config(chart, query, theme, picked) {
           display: series.length > 1,
           position: 'top',
           align: 'end',
-          labels: { color: text, usePointStyle: true, boxWidth: 8, boxHeight: 8 },
+          labels: {
+            color: text, usePointStyle: true, boxWidth: 8, boxHeight: 8,
+            // With a benchmark the legend shows the lines themselves, one of them dashed.
+            ...(benchmark ? { pointStyle: 'line', pointStyleWidth: 24, generateLabels: lineLabels } : {}),
+          },
         },
         tooltip: {
           callbacks: {

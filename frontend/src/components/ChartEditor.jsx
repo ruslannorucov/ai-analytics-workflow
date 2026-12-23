@@ -1,5 +1,5 @@
 import { fitColours, HUES } from '../state/chartColors';
-import { CHART_TYPES, humanizeColumn, newChart, numberColumns } from '../state/charts';
+import { CHART_TYPES, fitBenchmark, humanizeColumn, newChart, numberColumns } from '../state/charts';
 
 // The editor sets one colour; gradients, highlights and positive/negative colours are asked for in the chat.
 const CHAT_COLOURS = { by_value: 'Shaded by value', highlight: 'Highlight', diverging: 'Positive and negative' };
@@ -22,7 +22,7 @@ export default function ChartEditor({ chart, queries, onChange, children }) {
   const query = queries.find((q) => q.purpose === chart.query) ?? queries[0];
   const numbers = numberColumns(query);
   // Colours the chart can no longer show after an edit go back to the default, so the save is accepted.
-  const set = (patch) => onChange(fitColours({ ...chart, ...patch }, chart));
+  const set = (patch) => onChange(fitBenchmark(fitColours({ ...chart, ...patch }, chart)));
   const pickQuery = (purpose) => {
     const next = queries.find((q) => q.purpose === purpose);
     const fresh = next && newChart(next);
@@ -80,6 +80,17 @@ export default function ChartEditor({ chart, queries, onChange, children }) {
             ))}
           </select>
         </label>
+        {chart.type === 'line' && chart.y.length > 1 && (
+          <label>
+            <span className="label">Dashed line (benchmark)</span>
+            <select value={chart.benchmark ?? ''} onChange={(e) => set({ benchmark: e.target.value || null })}>
+              <option value="">None</option>
+              {chart.y.map((c) => (
+                <option key={c} value={c}>{humanizeColumn(c)}</option>
+              ))}
+            </select>
+          </label>
+        )}
         <fieldset>
           <legend className="label">Values (up to 3, same scale)</legend>
           <div className="chips">

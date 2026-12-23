@@ -51,6 +51,18 @@ def test_check_charts_keeps_only_number_columns_and_not_x():
     assert chart.y == ["orders", "revenue"]
 
 
+def test_a_benchmark_is_a_dashed_line_beside_another():
+    both = ["orders", "revenue"]
+    [chart] = check_charts([_spec(y=both, benchmark="Revenue")], [MONTHLY])
+    assert chart.benchmark == "revenue"
+    lines = [d for d in draw_chart(chart, MONTHLY, width=480).contents if hasattr(d, "lines")][0].lines
+    assert [getattr(lines[i], "strokeDashArray", None) for i in (0, 1)] == [None, [5, 3]]
+    # Nothing to compare it with, not on the chart, or bars: no benchmark, but still the chart.
+    for update in ({"y": ["revenue"]}, {"y": ["orders"]}, {"y": both, "type": "bar"}, {"y": both, "benchmark": "?"}):
+        [chart] = check_charts([_spec(**{"benchmark": "revenue"} | update)], [MONTHLY])
+        assert chart.benchmark is None
+
+
 def test_one_value_is_no_chart():
     assert check_charts([_spec(query="Single month")], [ONE_VALUE]) == []
     assert suggest_charts([ONE_VALUE]) == []

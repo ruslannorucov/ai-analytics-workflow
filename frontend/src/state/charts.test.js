@@ -57,6 +57,7 @@ describe('charts', () => {
     const chart = { query: 'q', type: 'bar', x: 'a', y: ['b'], title: 't', caption: '' };
     expect(isEdited(chart, [chart])).toBe(false);
     expect(isEdited({ ...chart, title: 'new' }, [chart])).toBe(true);
+    expect(isEdited({ ...chart, benchmark: 'orders' }, [chart])).toBe(true);
     expect(move([1, 2, 3], 0, 1)).toEqual([2, 1, 3]);
     expect(move([1, 2, 3], 0, -1)).toEqual([1, 2, 3]);
   });

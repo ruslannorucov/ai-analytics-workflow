@@ -91,9 +91,14 @@ export function newChart(query) {
   };
 }
 
+/** The chart after an edit: a benchmark needs a line chart, and another line to compare with. */
+export const fitBenchmark = (chart) => (
+  chart.benchmark && (chart.type !== 'line' || chart.y.length < 2 || !chart.y.includes(chart.benchmark))
+    ? { ...chart, benchmark: null } : chart);
+
 /** Whether a chart differs from every chart the agents made (shown as "Edited"). */
 export function isEdited(chart, original) {
-  const key = (c) => JSON.stringify([c.query, c.type, c.x, c.y, c.title, c.caption ?? '', c.colors ?? null]);
+  const key = (c) => JSON.stringify([c.query, c.type, c.x, c.y, c.title, c.caption ?? '', c.colors ?? null, c.benchmark ?? null]);
   return !original.some((o) => key(o) === key(chart));
 }
 

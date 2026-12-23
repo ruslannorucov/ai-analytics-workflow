@@ -185,7 +185,9 @@ and a click on that shows the reason. The usual reasons:
 
 **Comparing with an earlier period.** The analysis makes the comparison; there are two kinds of it:
 
-- *Each month next to the same month a year before* (a line and its benchmark). The dates of the refresh move
+- *Each month next to the same month a year before* (a line and its dashed benchmark). Ask for it in the
+  analysis, such as "late delivery rate by month, with the same month of the year before as the benchmark, as
+  a line chart", and add that chart to the dashboard. The dates of the refresh move
   both, so a new month comes with its benchmark. A date filter must not take the year before out of the
   data, so for such SQL (`lag()`, or a join with `month - INTERVAL '1 year'`) it reads all days and chooses
   among the finished rows. They are whole months, so the card shows whole months, also when the slicer

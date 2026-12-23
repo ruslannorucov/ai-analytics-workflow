@@ -61,7 +61,10 @@ def resolve_chart(spec: ChartSpec, queries: list[QueryOutput], min_rows: int = M
         return f'None of {", ".join(spec.y)} is a number column of "{query.purpose}" other than the x column.'
     if not _enough_values(query, y, min_rows):
         return f'{", ".join(y)} has values in fewer than {min_rows} rows.'
-    resolved = spec.model_copy(update={"query": query.purpose, "x": x, "y": y})
+    benchmark = columns.get((spec.benchmark or "").strip().lower())
+    if spec.type != "line" or benchmark not in y or len(y) < 2:  # a dashed line needs one to compare it with
+        benchmark = None
+    resolved = spec.model_copy(update={"query": query.purpose, "x": x, "y": y, "benchmark": benchmark})
     return check_colors(resolved, query.rows_for_charts) or resolved
 
 

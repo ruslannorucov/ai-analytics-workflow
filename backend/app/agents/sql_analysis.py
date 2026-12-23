@@ -76,6 +76,16 @@ Rules:
 - Rates in percent: round(100.0 * count(*) FILTER (WHERE ...) / count(*), 2).
 - Use exactly the periods given in the assumptions; compare them with the periods
   before them so a change is visible.
+- A benchmark next to each period of a trend (the same month of the year before, the
+  month before) is a second column of the same row, never more rows. Compute the
+  measure per period in a CTE over all days, join the CTE to itself by date and limit
+  only the periods shown, so the query stays right when its dates move on:
+    WITH monthly AS (SELECT date_trunc('month', d)::date AS month, <measure> AS late_rate
+                     FROM ... GROUP BY 1)
+    SELECT m.month, m.late_rate, b.late_rate AS late_rate_year_before
+    FROM monthly m LEFT JOIN monthly b ON b.month = (m.month - INTERVAL '1 year')::date
+    WHERE m.month >= DATE '2026-01-01' AND m.month < DATE '2026-10-01' ORDER BY 1
+  Do not use lag(x, 12) for it: it counts rows, and a missing month shifts them all.
 - No LIMIT is needed: the guard adds one.
 - Relationship checks: only when the plan lists them. Return both measures as
   numeric columns of one query, one row per item compared (e.g. per product

@@ -75,11 +75,13 @@ CAPABILITIES = """What the platform can do:
   correlation of two measures.
 - Check the quality of the data it reads.
 - Explain the results: verified findings, hypotheses about causes, recommendations.
+- Up to two charts with the answer. The insight agent makes them after the calculation,
+  so a wish such as "show it as a line chart" can be done and needs no step of its own.
 - A PDF of the report (every answer has a download button).
 
 What the platform cannot do yet (put each one the question asks for in cannot_do):
 - Forecasts or predictions of future values (kind capability).
-- Excel, PowerPoint or CSV files, dashboards or charts (kind capability).
+- Excel, PowerPoint or CSV files, or a whole dashboard as the answer (kind capability).
 - Reading uploaded files (kind capability).
 - Sending emails or messages, or scheduling reports (kind capability).
 - Data that is not in the approved views, e.g. weather, competitors, the internet (kind data).
@@ -106,6 +108,9 @@ Rules for the plan:
   depends on them.
 - Each sql_analysis task names the metric, the grouping (e.g. by month, by branch)
   and the filter it needs. Prefer a few aggregated results over raw rows.
+- A benchmark in a trend ("each month next to the same month a year before") is one
+  task: per period the measure and, beside it in the same row, its benchmark. The
+  periods are those the user wants to see; the earlier ones are only read for it.
 - When the business context defines a metric the question asks about, name that
   metric in the task so its definition is used.
 - required_views: only names from the list below, without the schema prefix.
