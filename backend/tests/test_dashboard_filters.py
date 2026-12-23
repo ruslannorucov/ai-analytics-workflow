@@ -103,6 +103,24 @@ def test_a_period_replaces_that_of_every_card(filters, board, datasets):
     assert branch.chart.title == BRANCHES.title and month.insight is None
 
 
+@pytest.mark.parametrize("date, period, where", [
+    ({"last": 4, "unit": "week"}, ("2026-11-03", "2026-11-30"), "order_date >= '2026-11-03'"),
+    ({"preset": "all_dates"}, ("2025-12-01", "2026-11-30"), "true"),
+])
+def test_the_last_weeks_and_all_dates(filters, board, datasets, date, period, where):
+    branch = filters.view(board, active(date=date)).cards[1]
+    assert (str(branch.period.start), str(branch.period.end)) == period
+    [[sales]] = truth(datasets, f"status = 'completed' AND {where}")
+    assert sum(row["net_sales"] for row in rows(branch)) == pytest.approx(float(sales))
+
+
+def test_the_steps_of_the_slicer_are_saved_and_filter_nothing(filters, dashboards, board):
+    dashboards.save_filters(board, Filters(slicer="year"), {})
+    view = dashboards.view(board)
+    assert view.filters.slicer == "year" and view.cards[0].filtered.start is None
+    assert filters.view(board, ActiveFilters(filters=Filters(slicer="day"))).cards == view.cards
+
+
 def test_a_card_that_should_stay_keeps_its_period(filters, dashboards, analysed):
     past = analysed(question="[test] Sales August to October 2026")
     created = dashboards.create("Past", past.id, chart=CHART, period="fixed")
@@ -185,6 +203,7 @@ def test_what_can_be_filtered(filters, board):
     assert set(fields["branch"].cards) == {month, branch, source} == set(options.date_cards)
     assert set(fields["channel"].cards) == {month, branch} and fields["reservation_source"].cards == [source]
     assert fields["branch"].values == ["Sabail", "Yasamal", "Khatai"] and fields["branch"].sources == ["Restaurant demo"]
+    assert (str(options.first_day), str(options.last_day)) == ("2025-12-01", "2026-11-30")  # the ends of the slicer
     assert "item_name" not in fields and "order_date" not in fields  # no card reads items; a date is no list of values
 
 
@@ -248,7 +267,7 @@ def client(repository):
 
 def test_the_endpoints(client, dashboards, board):
     options = client.get(f"/dashboards/{board}/filters").json()
-    assert {"fields", "date_cards", "clicks"} == set(options)
+    assert {"fields", "date_cards", "clicks", "first_day", "last_day"} == set(options)
     body = {"filters": {"fields": [KHATAI]}}
     looked = client.post(f"/dashboards/{board}/filtered", json=body)  # a visitor may look
     assert looked.status_code == 200 and looked.json()["cards"][0]["filtered"]["fields"][0]["values"] == ["Khatai"]

@@ -15,6 +15,7 @@ stored, without a query. The others run their approved SQL with the filters in i
 Results are kept for some minutes: going back to an earlier choice costs no query.
 """
 
+import datetime as dt
 import logging
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
@@ -86,7 +87,10 @@ class DashboardFilters:
             if target := self._target(card, source):
                 clicks[card.id] = target[0]
         fields = [self._field(name, ids, sources) for name, ids in fits.items() if ids]
-        return FilterOptions(fields=[field for field in fields if field.values], date_cards=dated, clicks=clicks)
+        days = self._days({card.row.dataset for card in cards if card.id in dated})
+        return FilterOptions(fields=[field for field in fields if field.values], date_cards=dated, clicks=clicks,
+                             first_day=min((first for first, _ in days), default=None),
+                             last_day=max((last for _, last in days), default=None))
 
     def view(self, dashboard_id: UUID, active: ActiveFilters) -> DashboardView:
         cards = self._dashboards.cards(dashboard_id)
@@ -139,11 +143,11 @@ class DashboardFilters:
     def _apply(self, card: Card, filters: CardFilters, source: SourceFields) -> FilterOutcome:
         """What these filters would do; no query runs, except for the newest day of the data."""
         dataset = card.row.dataset
-        newest = None
-        if filters.date is not None and filters.date.preset:
-            _, newest = self._sources.open(dataset)
+        days = None
+        if filters.date is not None and filters.date.is_relative:
+            _, days = self._sources.open(dataset)
         dialect = self._datasets.data_source(dataset).sql_dialect
-        return apply_filters(card.content.query.sql, dialect, card, filters, source, newest)[1]
+        return apply_filters(card.content.query.sql, dialect, card, filters, source, days)[1]
 
     # -- clicks ------------------------------------------------------------------------------------------
 
@@ -178,6 +182,19 @@ class DashboardFilters:
             return Filters(fields=(FieldFilter(field=field.name, values=(click.value,)),))
         days = unit_of(click.value, unit)
         return Filters(date=DateFilter(start=days[0], end=days[1])) if days else Filters()
+
+    def _days(self, datasets: Iterable[str]) -> list[tuple[dt.date, dt.date]]:
+        """The first and the last day of each data source that says it."""
+        found = []
+        for dataset in datasets:
+            try:
+                _, days = self._sources.open(dataset)
+            except CannotCalculateError as exc:
+                logger.warning("No days for data source %s: %s", dataset, exc)
+                continue
+            if days:
+                found.append(days)
+        return found
 
     # -- the values of a field -----------------------------------------------------------------------------
 

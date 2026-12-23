@@ -1,19 +1,23 @@
 import { useCallback, useState } from 'react';
 
-import { clickText, filterChips, menuEntries, without } from '../state/filters';
+import { clickText, filterChips, menuEntries, withDate, without } from '../state/filters';
+import DateSlicer from './DateSlicer';
 import FilterMenu from './FilterMenu';
 import { CloseIcon, FilterIcon } from './icons';
 
 /**
- * The filters of the whole dashboard, and the click on a chart that filters the others.
+ * The filters of the whole dashboard, with the slicer for its period, and the click on a chart that filters the others.
  * They act for the person who looks; "Save for everyone" keeps them (onSave, needs the access code).
  */
 export default function FilterBar({ filters: state, view, saving, onSave }) {
   const { options, active, changed, click, busy, error } = state;
   const [open, setOpen] = useState(null);
   const onOpen = useCallback((next) => setOpen(next), []);
-  const chips = filterChips(active.filters, options);
-  if (!options || (menuEntries(options, view.cards).length === 0 && !changed && chips.length === 0)) return null;
+  const entries = menuEntries(options, view.cards);
+  const sliced = Boolean(options?.first_day) && entries.some((entry) => entry.name === 'date');
+  const all = filterChips(active.filters, options);
+  if (!options || (entries.length === 0 && !changed && all.length === 0)) return null;
+  const chips = sliced ? all.filter((chip) => chip.name !== 'date') : all; // the slicer shows the date itself
   const change = (filters) => state.change({ ...active, filters });
   const source = click && view.cards.find((card) => card.id === click.card_id);
   const clicked = click && clickText(click, options, source);
@@ -41,6 +45,12 @@ export default function FilterBar({ filters: state, view, saving, onSave }) {
             {saving ? 'Saving…' : 'Save for everyone'}
           </button>
         </span>
+      )}
+      {sliced && (
+        <DateSlicer first={options.first_day} last={options.last_day} date={active.filters.date} unit={active.filters.slicer}
+          onChange={(date) => change(withDate(active.filters, date))}
+          onUnit={(slicer) => change({ ...active.filters, slicer })}
+          onMenu={() => setOpen('date')} />
       )}
       {error && (
         <p className="error-text small" role="alert">

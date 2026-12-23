@@ -197,14 +197,26 @@ def test_the_days_behind_a_point(value, unit, days):
 # -- the filters themselves --------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("preset, days", [
-    ("last_7_days", ("2026-03-04", "2026-03-10")), ("last_30_days", ("2026-02-09", "2026-03-10")),
-    ("this_month", ("2026-03-01", "2026-03-10")), ("last_month", ("2026-02-01", "2026-02-28")),
-    ("this_year", ("2026-01-01", "2026-03-10")),
+# The same cases as in frontend/src/state/slicer.test.js: the slicer shows these days.
+@pytest.mark.parametrize("date, days", [
+    ({"preset": "last_7_days"}, ("2026-03-04", "2026-03-10")), ({"preset": "last_30_days"}, ("2026-02-09", "2026-03-10")),
+    ({"preset": "last_90_days"}, ("2025-12-11", "2026-03-10")), ({"preset": "this_month"}, ("2026-03-01", "2026-03-10")),
+    ({"preset": "last_month"}, ("2026-02-01", "2026-02-28")), ({"preset": "this_year"}, ("2026-01-01", "2026-03-10")),
+    ({"last": 4, "unit": "day"}, ("2026-03-07", "2026-03-10")), ({"last": 1, "unit": "week"}, ("2026-03-04", "2026-03-10")),
+    ({"last": 4, "unit": "month"}, ("2025-11-11", "2026-03-10")), ({"last": 1, "unit": "year"}, ("2025-03-11", "2026-03-10")),
 ])
-def test_presets_count_from_the_newest_day_of_the_data(preset, days):
-    assert tuple(map(str, days_of(DateFilter(preset=preset), dt.date(2026, 3, 10)))) == days
-    assert days_of(DateFilter(preset=preset), None) is None
+def test_relative_periods_count_from_the_newest_day_of_the_data(date, days):
+    assert tuple(map(str, days_of(DateFilter(**date), dt.date(2026, 3, 10)))) == days
+    assert days_of(DateFilter(**date), None) is None
+
+
+@pytest.mark.parametrize("count, unit, newest, start", [
+    (3, "month", "2026-11-30", "2026-09-01"),  # whole months when the data ends with one
+    (1, "month", "2026-03-30", "2026-02-28"), (1, "year", "2028-02-28", "2027-02-28"),
+    (999, "year", "2026-11-30", "1027-12-01"),
+])
+def test_the_last_months_have_the_length_of_months(count, unit, newest, start):
+    assert str(days_of(DateFilter(last=count, unit=unit), dt.date.fromisoformat(newest))[0]) == start
 
 
 def test_what_a_card_sets_itself_wins():
@@ -223,6 +235,8 @@ def test_equal_filters_are_equal():
 
 @pytest.mark.parametrize("wrong", [
     {"date": {}}, {"date": {"start": "2026-11-02", "end": "2026-11-01"}}, {"date": {"preset": "last_7_days", "end": "2026-11-01"}},
+    {"date": {"last": 4}}, {"date": {"unit": "week"}}, {"date": {"last": 0, "unit": "week"}},
+    {"date": {"last": 4, "unit": "week", "start": "2026-11-01", "end": "2026-11-02"}}, {"slicer": "week"},
     {"fields": [{"field": "a", "values": []}]}, {"fields": [{"field": "a", "values": ["x"]}, {"field": "a", "values": ["y"]}]},
 ])
 def test_filters_that_make_no_sense_are_refused(wrong):

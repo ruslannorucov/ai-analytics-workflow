@@ -145,9 +145,25 @@ There are three levels, and each narrows the one before it:
 
 | Level | Where | It counts for |
 |---|---|---|
-| Dashboard | "Filter" above the cards: date, branch, channel, ... | every card it fits |
+| Dashboard | the date slicer, and "Filter": branch, channel, ... | every card it fits |
 | Click | a bar or a point of a chart; a second click clears it | the other cards |
 | Card | the filter button of a card | this card; its date and its fields win over the dashboard |
+
+**The date slicer** is a line with two handles above the cards. Its steps are days, months or years; a
+click on a month or year takes only that one. Its steps are saved with the filters
+(`filters.slicer`), so a dashboard can open with years only. The whole line means "All dates" and grows with
+the data. Without a date filter it is grey: every card shows its own period. A click on the date opens
+the menu:
+
+| Choice | Days |
+|---|---|
+| Last [4] [days, weeks, months, years] | counted back from the newest day of the data; the last 3 months of data up to 15 March start on 16 December |
+| Last 7, 30, 90 days, this month, last month, this year | the usual ones, one click |
+| All dates | everything the data source has |
+| Custom dates | from and to, both included |
+
+`daysOf` in `slicer.js` repeats the rules of `days_of` in `fields.py`, only to draw the handles; the tests of both
+have the same cases.
 
 **The filter goes into the SQL, before it aggregates.** Filtering the stored rows would be wrong:
 the average check of one branch cannot be read from the averages of all. So code changes a copy of
@@ -167,10 +183,13 @@ and a click on that shows the reason. The usual reasons:
 - the SQL compares periods ("October against September"), so a new date has no clear meaning;
 - the view has no date in the dataset's `[[dates]]` ([datasets.md](datasets.md#what-a-template-holds)).
 
+A chart that compares periods, such as August 2017 with August 2018, comes from an analysis that asks for
+it. On the dashboard it keeps its periods, whatever the slicer says.
+
 A card set to "Keep as it is" ignores the date of the dashboard, but can have a date of its own.
 
 **Several data sources.** A field has one name everywhere, so "Branch" filters the restaurant and an
-Excel file with a branch column. Presets such as "Last 30 days" count from the newest day of each
+Excel file with a branch column. Relative periods such as "Last 30 days" count from the newest day of each
 source. Masked columns of an uploaded file are never offered.
 
 **Whose filters.** A filter is a way of looking: it lives in the browser tab and changes nothing for
@@ -270,6 +289,7 @@ but are not shown.
 - `tests/test_dashboard_filter_sql.py`: which SQL a filter fits, and what it becomes; no database.
 - `tests/test_dashboard_filters.py`: the three levels against the database, compared with direct
   queries; what is skipped, saving, two data sources, the chat, the endpoints.
+- `frontend/src/state/slicer.test.js`: the line, its handles, relative periods.
 - `frontend/src/state/filters.test.js`: chips, menus, clicks, what is sent.
 - `frontend/src/state/dashboard.test.js`: what the browser sends, groups, long lists, the draft
   of the Edit mode, the search of "Add chart".

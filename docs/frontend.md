@@ -146,6 +146,9 @@ data" and "Open analysis", which opens the calculation it came from. The charts 
   insights are due, it asks for them in the background and replaces the cards. The arrow next to
   "Updated ..." does it now. "Add to dashboard" and "Edit" show the choice "Keep up to date" or
   "Keep as it is" (`PeriodChoice.jsx`) for a result whose period can move.
+- **Date slicer** (`DateSlicer.jsx`). A line with two handles for the period of all cards, in days, months or
+  years. The handles are two native range inputs, so the keyboard works too. While a handle moves
+  only the slicer follows; the charts are calculated when it rests.
 - **Filters** (`FilterBar.jsx`, `FilterMenu.jsx`, `CardFilter.jsx`). "Filter" above the cards counts
   for all, the button on a card for that card, a click on a bar or point for the other cards
   (dashed chip; the chosen one stays strong, the rest go pale). A choice acts at once and stays in the
@@ -223,6 +226,7 @@ frontend/
       useAnalysisChat.js the chat of the open analysis
       useDashboardChat.js the chat of the open dashboard
       filters.js        filters without React: chips, menus, clicks, what is sent, tested
+      slicer.js         the date slicer without React: cells, edges, relative periods, tested
       useDashboardFilters.js the filters of the open dashboard and the cards they give
       useStoredFlag.js  a yes/no choice, remembered in localStorage
       useTheme.js       light/dark, remembered in localStorage
@@ -240,6 +244,7 @@ frontend/
       NewDashboard.jsx  asks for the name of a new dashboard
       DashboardPage.jsx an open dashboard: its cards, the Edit mode and its chat
       FilterBar.jsx     the filters of the whole dashboard and of a click
+      DateSlicer.jsx    the line with two handles for the period of the dashboard
       FilterMenu.jsx    the menu: what to filter by, then its values or dates
       CardFilter.jsx    the filter button of a card, and what a card says about filters
       AddToDashboard.jsx the buttons on a report and the dialog with the dashboards

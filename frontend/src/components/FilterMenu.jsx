@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
-import { dateText, fitsText, menuEntries, PRESETS, valuesOf, valuesText, valueText, withDate, withValues } from '../state/filters';
+import { dateText, fitsText, MAX_LAST, menuEntries, PRESETS, UNITS, valuesOf, valuesText, valueText, withDate, withValues } from '../state/filters';
 import { ChevronIcon } from './icons';
 
 const SEARCH_FROM = 9; // a longer list of values gets a search field
@@ -80,7 +80,8 @@ export default function FilterMenu({ open, onOpen, options, cards, cardId = null
 
 function DateChoice({ date, none, onChange }) {
   const [days, setDays] = useState({ start: date?.start ?? '', end: date?.end ?? '' });
-  const [custom, setCustom] = useState(Boolean(date && !date.preset));
+  const [way, setWay] = useState(date ? date.preset ?? (date.last ? 'last' : 'custom') : 'none');
+  const [last, setLast] = useState({ count: String(date?.last ?? 4), unit: date?.unit ?? 'week' });
   const wrong = days.start && days.end && days.start > days.end;
   const setDay = (name, value) => {
     const next = { ...days, [name]: value };
@@ -88,24 +89,42 @@ function DateChoice({ date, none, onChange }) {
     // A year that is still being typed ("0202-11-01") is not a choice yet.
     if (next.start >= '1900' && next.end >= '1900' && next.start <= next.end) onChange(next);
   };
+  const chooseLast = (next) => {
+    setLast(next);
+    setWay('last');
+    const count = Number(next.count);
+    if (Number.isInteger(count) && count >= 1 && count <= MAX_LAST) onChange({ last: count, unit: next.unit });
+  };
   return (
     <div className="filter-values">
       <label>
-        <input type="radio" name="period" checked={!date && !custom} onChange={() => { setCustom(false); onChange(null); }} />
+        <input type="radio" name="period" checked={way === 'none'} onChange={() => { setWay('none'); onChange(null); }} />
         {none}
       </label>
+      <div className="filter-last">
+        <label>
+          <input type="radio" name="period" checked={way === 'last'} onChange={() => chooseLast(last)} />
+          Last
+        </label>
+        <input type="number" min={1} max={MAX_LAST} step={1} aria-label="How many" value={last.count}
+          onChange={(event) => chooseLast({ ...last, count: event.target.value })} />
+        <select aria-label="Days, weeks, months or years" value={last.unit}
+          onChange={(event) => chooseLast({ ...last, unit: event.target.value })}>
+          {UNITS.map((unit) => <option key={unit} value={unit}>{last.count === '1' ? unit : `${unit}s`}</option>)}
+        </select>
+      </div>
       {PRESETS.map((preset) => (
         <label key={preset.id}>
-          <input type="radio" name="period" checked={!custom && date?.preset === preset.id}
-            onChange={() => { setCustom(false); onChange({ preset: preset.id }); }} />
+          <input type="radio" name="period" checked={way === preset.id}
+            onChange={() => { setWay(preset.id); onChange({ preset: preset.id }); }} />
           {preset.label}
         </label>
       ))}
       <label>
-        <input type="radio" name="period" checked={custom} onChange={() => setCustom(true)} />
+        <input type="radio" name="period" checked={way === 'custom'} onChange={() => setWay('custom')} />
         Custom dates
       </label>
-      {custom && (
+      {way === 'custom' && (
         <div className="filter-days">
           <label>
             <span className="label">From</span>
@@ -117,8 +136,8 @@ function DateChoice({ date, none, onChange }) {
           </label>
         </div>
       )}
-      {custom && wrong && <p className="error-text small">The first day is after the last one.</p>}
-      {!custom && <p className="muted small">Counted from the newest day of each data source.</p>}
+      {way === 'custom' && wrong && <p className="error-text small">The first day is after the last one.</p>}
+      {way !== 'custom' && <p className="muted small">Counted from the newest day of each data source.</p>}
     </div>
   );
 }

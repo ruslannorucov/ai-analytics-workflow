@@ -1,6 +1,7 @@
 // The filters of a dashboard without React. Filters = { date, fields }, as the server has them:
-//   date    null | { preset } | { start, end }
+//   date    null | { preset } | { last: 4, unit: 'week' } | { start, end }
 //   fields  [{ field, values }]
+//   slicer  the steps of the date slicer: 'day' | 'month' | 'year', or null; it filters nothing
 // The page filters by { filters (of the whole dashboard), cards: { cardId: Filters } } and a click
 // on a chart. The server does the filtering; nothing here touches a number.
 
@@ -15,16 +16,20 @@ export const PRESETS = [
   { id: 'this_month', label: 'This month' },
   { id: 'last_month', label: 'Last month' },
   { id: 'this_year', label: 'This year' },
+  { id: 'all_dates', label: 'All dates' },
 ];
+export const UNITS = ['day', 'week', 'month', 'year'];
+export const MAX_LAST = 999;
 
 export const isEmpty = (filters) => !filters?.date && !filters?.fields?.length;
 
 /** Written in one way, so that the same filters compare as equal. */
 const plain = ({ date, fields }) => JSON.stringify([
-  date?.preset ?? (date ? [date.start, date.end] : null),
+  date?.preset ?? (date ? (date.last ? [date.last, date.unit] : [date.start, date.end]) : null),
   fields.map(({ field, values }) => [field, [...values].sort()]).sort((a, b) => (a[0] < b[0] ? -1 : 1)),
 ]);
 export const sameFilters = (a, b) => plain(a) === plain(b);
+const sameSlicer = (a, b) => (a.slicer ?? null) === (b.slicer ?? null);
 
 /** The filters that are saved with a dashboard. */
 export const savedFilters = (view) => ({
@@ -32,11 +37,15 @@ export const savedFilters = (view) => ({
   cards: Object.fromEntries(view.cards.filter((card) => !isEmpty(card.filters)).map((card) => [card.id, card.filters])),
 });
 
-export function sameActive(a, b) {
+/** Whether both give the same numbers. */
+export function sameNumbers(a, b) {
   const ids = new Set([...Object.keys(a.cards), ...Object.keys(b.cards)]);
   return sameFilters(a.filters, b.filters)
     && [...ids].every((id) => sameFilters(a.cards[id] ?? NO_FILTERS, b.cards[id] ?? NO_FILTERS));
 }
+
+/** Whether there is nothing to save: also the steps of the slicer are the same. */
+export const sameActive = (a, b) => sameNumbers(a, b) && sameSlicer(a.filters, b.filters);
 
 export const withCard = (active, cardId, filters) => {
   const { [cardId]: _, ...others } = active.cards;
@@ -63,6 +72,7 @@ export const valuesOf = (filters, field) => filters.fields.find((f) => f.field =
 
 export function dateText(date) {
   if (date.preset) return PRESETS.find((preset) => preset.id === date.preset)?.label ?? date.preset;
+  if (date.last) return date.last === 1 ? `Last ${date.unit}` : `Last ${date.last} ${date.unit}s`;
   return date.start === date.end ? formatDate(date.start) : `${formatDate(date.start)} – ${formatDate(date.end)}`;
 }
 

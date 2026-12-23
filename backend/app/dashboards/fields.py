@@ -17,6 +17,8 @@ from app.datasource import DataSource, SchemaInfo
 from .filter_sql import DateColumn, View, Views
 from .models import DateFilter
 
+# "All dates" is no cut at the first and last day of the data: those are of one view, another may go beyond them.
+ALL_DAYS = dt.date(1900, 1, 1), dt.date(2999, 12, 31)
 MAX_VALUES = 200  # values listed for a field; a list that is longer is no help to choose from
 _TEXT_TYPES = ("text", "character", "varchar", "char", "bpchar", "nvarchar", "string")
 
@@ -69,11 +71,15 @@ def read_fields(template: DatasetTemplate, source: DataSource) -> SourceFields:
 
 
 def days_of(date: DateFilter, newest: dt.date | None) -> tuple[dt.date, dt.date] | None:
-    """The first and the last day. None: a preset, and it is not known how new the data is."""
-    if date.preset is None:
+    """The first and the last day. None: a relative period, and it is not known how new the data is."""
+    if not date.is_relative:
         return date.start, date.end
     if newest is None:
         return None
+    if date.preset == "all_dates":
+        return ALL_DAYS
+    if date.last is not None:
+        return _back(newest + dt.timedelta(days=1), date.last, date.unit), newest
     month = newest.replace(day=1)
     if date.preset == "this_month":
         return month, newest
@@ -84,6 +90,15 @@ def days_of(date: DateFilter, newest: dt.date | None) -> tuple[dt.date, dt.date]
         return end.replace(day=1), end
     days = {"last_7_days": 7, "last_30_days": 30, "last_90_days": 90}[date.preset]
     return newest - dt.timedelta(days=days - 1), newest
+
+
+def _back(day: dt.date, count: int, unit: str) -> dt.date:
+    """The same day so many units earlier: one month before 31 March is 28 February."""
+    if unit in ("day", "week"):
+        return day - dt.timedelta(days=count * (7 if unit == "week" else 1))
+    months = day.year * 12 + day.month - 1 - count * (12 if unit == "year" else 1)
+    year, month = max(months // 12, 1), months % 12 + 1
+    return dt.date(year, month, min(day.day, calendar.monthrange(year, month)[1]))
 
 
 def unit_of(value: str, unit: str) -> tuple[dt.date, dt.date] | None:

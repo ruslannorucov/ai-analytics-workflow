@@ -191,7 +191,8 @@ class DashboardService:
         The numbers follow with DashboardRefresher.refresh(new_filters=True).
         """
         with self._repository.together():
-            self._repository.set_dashboard_filters(dashboard_id, filters.model_dump(mode="json") if filters else None)
+            self._repository.set_dashboard_filters(dashboard_id, (
+                filters.model_dump(mode="json") if filters or filters.slicer else None))
             for card in self.cards(dashboard_id):
                 own = cards.get(card.id, Filters())
                 if own != card.edit.filters:
