@@ -106,3 +106,17 @@ Results: `evals/results/chat-<time>.json` and `.md` (also `chat-latest.*`, not
 committed); each case records the model that answered, since a busy model hands
 the call to its fallback. On GitHub: Actions > Evaluate answers > Run workflow,
 suite "chat".
+
+## Baseline
+
+2026-12-23, `gemini-flash-lite-latest`: **31 of 31 passed (100 %)**, 125,232
+tokens (about 4,000 per case). Every decision was right on the first answer the
+model gave; 8 cases had to be sent again because Gemini answered "high demand"
+(503), which the command line does with `--skip-done`.
+
+What the model did well, beyond the action: it turned the monthly line into bars
+before shading or highlighting it and said so; "navy" became blue with a note
+that navy is not available; "highlight February and March on the monthly chart"
+changed calculation 1 although calculation 2 was open; the replies were in the
+language of the message (Azerbaijani, Russian, Portuguese). The cases with
+`gemini-flash-latest` are still to run (its free tier allows 20 requests a day).
