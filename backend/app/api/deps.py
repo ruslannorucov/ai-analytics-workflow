@@ -5,11 +5,11 @@ app.state. Endpoints ask for them with Depends(...) instead of creating their ow
 and tests can swap them with app.dependency_overrides.
 """
 
-import hmac
 from typing import Annotated
 
-from fastapi import Depends, Header, HTTPException, Request, status
+from fastapi import Depends, HTTPException, Request, status
 
+from app.auth import AuthService, Role, User
 from app.chat import AnalystChat
 from app.config import Settings
 from app.dashboards import DashboardBuilder, DashboardChat, DashboardFilters, DashboardRefresher, DashboardService
@@ -83,22 +83,82 @@ def get_dashboard_refresher(settings: SettingsDep, runs: RunRepositoryDep, datas
 DashboardRefresherDep = Annotated[DashboardRefresher, Depends(get_dashboard_refresher)]
 
 
-ACCESS_CODE_HEADER = "X-Access-Code"
-AccessCode = Annotated[str | None, Header(include_in_schema=False)]
+# -- who is asking, and may they? (M2, app/auth) ---------------------------------------
+#
+# Every permission is decided here. main.py puts require_viewer in front of every router
+# except /health and /auth; a route that changes something or spends LLM tokens adds
+# require_member. tests/test_auth_api.py walks through all routes and fails for one that
+# is open by mistake.
+
+SESSION_COOKIE = "session"
+SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
 
-def require_access_code(settings: SettingsDep, x_access_code: AccessCode = None) -> None:
-    """Guard for the actions that spend LLM tokens, when DEMO_ACCESS_CODE is set.
+def get_auth(request: Request) -> AuthService:
+    return request.app.state.auth
 
-    Compared in constant time (hmac.compare_digest), so the answer time does not
-    reveal how much of a guess was right.
-    """
-    expected = settings.demo_access_code
-    if expected is None:
+
+AuthServiceDep = Annotated[AuthService, Depends(get_auth)]
+
+
+def get_current_user(request: Request, auth: AuthServiceDep) -> User | None:
+    """The user of the session cookie; asked once per request, however many dependencies need it."""
+    return auth.user_of(request.cookies.get(SESSION_COOKIE))
+
+
+CurrentUser = Annotated[User | None, Depends(get_current_user)]
+
+
+def granted_role(settings: Settings, user: User | None) -> Role | None:
+    """What this request may do. None: nothing before a login."""
+    if settings.access_mode == "open":
+        return Role.OWNER
+    if user is not None:
+        return user.role
+    return Role.VIEWER if settings.access_mode == "public_view" else None
+
+
+def check_role(settings: Settings, user: User | None, needed: Role) -> None:
+    role = granted_role(settings, user)
+    if role is not None and role.includes(needed):
         return
-    given = (x_access_code or "").encode("utf-8")
-    if not hmac.compare_digest(given, expected.get_secret_value().encode("utf-8")):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="This demo needs an access code to ask questions.",
-        )
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Log in to do this.")
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Only an owner can do this." if needed is Role.OWNER
+        else "Your role is Viewer: you can look and export. Ask an owner for the role Member.",
+    )
+
+
+def require_viewer(settings: SettingsDep, user: CurrentUser) -> None:
+    check_role(settings, user, Role.VIEWER)
+
+
+def require_member(settings: SettingsDep, user: CurrentUser) -> None:
+    check_role(settings, user, Role.MEMBER)
+
+
+def require_member_to_force(settings: SettingsDep, user: CurrentUser, force: bool = False) -> None:
+    """For routes that a viewer's page calls too, where only ?force=true is work."""
+    if force:
+        check_role(settings, user, Role.MEMBER)
+
+
+def require_owner(settings: SettingsDep, user: CurrentUser) -> None:
+    check_role(settings, user, Role.OWNER)
+
+
+NEEDS_MEMBER = {
+    401: {"description": "Not logged in."},
+    403: {"description": "The role Viewer cannot do this."},
+}
+
+
+def forbid_cross_site(request: Request) -> None:
+    """Another website must not make the browser of a logged-in person change something here.
+
+    Browsers say where a request comes from in Sec-Fetch-Site; scripts and tests send no such header.
+    """
+    if request.method not in SAFE_METHODS and request.headers.get("sec-fetch-site") in ("cross-site", "same-site"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This request came from another website.")

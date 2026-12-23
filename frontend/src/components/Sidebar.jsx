@@ -1,10 +1,11 @@
 import { useState } from 'react';
 
 import { NEW_DASHBOARD, shortList, usedOn } from '../state/dashboard';
+import { useCanWork } from '../state/session';
 import { UPLOAD_ACCEPT } from '../state/uploads';
 import { useStoredFlag } from '../state/useStoredFlag';
 import { isFileDataset } from '../state/workflow';
-import { formatNumber, NEEDS_CODE, relativeDay, statusInfo } from './format';
+import { formatNumber, relativeDay, statusInfo } from './format';
 import { CheckIcon, ChevronIcon, CloseIcon, DatabaseIcon, LogoIcon, PlusIcon, SheetIcon, TrashIcon, UploadIcon } from './icons';
 import StatusPill from './StatusPill';
 
@@ -23,12 +24,14 @@ const SHOWN_ANALYSES = 8;
 /**
  * Left column, three sections: the dashboards, the analyses (each opens with its runs) and,
  * folded at the bottom, the data sources (databases and uploaded files). Picking a data
- * source chooses the dataset of the next analysis; the folded line names it.
+ * source chooses the dataset of the next analysis; the folded line names it. A viewer has the
+ * two lists, without the ways to add and delete.
  */
 export default function Sidebar({
   analyses, activeId, health, datasets, dataset, onPickDataset, open, onClose, onSelect, onNew, onDelete, onUsedOn,
   uploading, onUpload, dashboards, activeDashboard, onOpenDashboard, onDeleteDashboard,
 }) {
+  const canWork = useCanWork();
   const [allDashboards, setAllDashboards] = useState(false);
   const [allAnalyses, setAllAnalyses] = useState(false);
 
@@ -58,11 +61,11 @@ export default function Sidebar({
       <nav className="side-list">
         <section aria-labelledby="side-dashboards">
           <SectionHead id="side-dashboards" title="Dashboards" what="dashboard"
-            onNew={() => onOpenDashboard(NEW_DASHBOARD)} />
-          {dashboards.length === 0 && <p className="side-empty">Put results of your analyses side by side.</p>}
+            onNew={canWork ? () => onOpenDashboard(NEW_DASHBOARD) : null} />
+          {dashboards.length === 0 && <p className="side-empty">{canWork ? 'Put results of your analyses side by side.' : 'No dashboards yet.'}</p>}
           {shownDashboards.map((item) => (
             <Row key={item.id} active={item.id === activeDashboard} what="dashboard"
-              onOpen={() => onOpenDashboard(item.id)} onDelete={() => onDeleteDashboard(item.id)}>
+              onOpen={() => onOpenDashboard(item.id)} onDelete={canWork ? () => onDeleteDashboard(item.id) : null}>
               <span className="hist-q">{item.title}</span>
               <span className="hist-ds">
                 {item.card_count === 0 ? 'Empty' : `${item.card_count} ${item.card_count === 1 ? 'result' : 'results'}`}
@@ -74,14 +77,14 @@ export default function Sidebar({
         </section>
 
         <section className="side-analyses" aria-labelledby="side-analyses">
-          <SectionHead id="side-analyses" title="Analyses" what="analysis" onNew={onNew} />
-          {analyses.length === 0 && <p className="side-empty">Your analyses appear here.</p>}
+          <SectionHead id="side-analyses" title="Analyses" what="analysis" onNew={canWork ? onNew : null} />
+          {analyses.length === 0 && <p className="side-empty">{canWork ? 'Your analyses appear here.' : 'No analyses yet.'}</p>}
           {groups.map((group) => (
             <div key={group.day}>
               <div className="side-day">{group.day}</div>
               {group.items.map((item) => (
                 <Row key={item.id} active={item.id === activeId} what="analysis" hint={item.brief}
-                  onOpen={() => onSelect(item.id)} onDelete={WORKING.has(item.status) ? null : () => onDelete(item.id)}
+                  onOpen={() => onSelect(item.id)} onDelete={!canWork || WORKING.has(item.status) ? null : () => onDelete(item.id)}
                   warning={async () => usedOn(await onUsedOn(item.id))}>
                   <span className="hist-q">{item.title}</span>
                   <span className="hist-meta">
@@ -102,8 +105,10 @@ export default function Sidebar({
         </section>
       </nav>
 
-      <DataSources datasets={datasets} dataset={dataset} health={health} onPick={onPickDataset}
-        uploading={uploading} onUpload={onUpload} />
+      {canWork && (
+        <DataSources datasets={datasets} dataset={dataset} health={health} onPick={onPickDataset}
+          uploading={uploading} onUpload={onUpload} />
+      )}
     </aside>
   );
 }
@@ -112,9 +117,11 @@ function SectionHead({ id, title, what, onNew }) {
   return (
     <div className="side-head">
       <h2 className="label" id={id}>{title}</h2>
-      <button type="button" className="link-btn side-new" onClick={onNew} aria-label={`New ${what}`}>
-        <PlusIcon size={15} /> New
-      </button>
+      {onNew && (
+        <button type="button" className="link-btn side-new" onClick={onNew} aria-label={`New ${what}`}>
+          <PlusIcon size={15} /> New
+        </button>
+      )}
     </div>
   );
 }
@@ -150,7 +157,7 @@ function Row({ active, what, hint, onOpen, onDelete, warning, children }) {
     try {
       await onDelete(); // the row leaves with the list
     } catch (err) {
-      setError(err.status === 401 ? NEEDS_CODE : err.message);
+      setError(err.message);
       setDeleting(false);
     }
   };

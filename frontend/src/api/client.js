@@ -10,38 +10,19 @@ export class ApiError extends Error {
   }
 }
 
-// Public demo: the owner's access code, kept in this browser only (see DEMO_ACCESS_CODE).
-const ACCESS_CODE_KEY = 'accessCode';
-
-export function getAccessCode() {
-  try {
-    return window.localStorage.getItem(ACCESS_CODE_KEY) ?? '';
-  } catch {
-    return ''; // no storage (private mode, tests)
-  }
-}
-
-/** Browsers send only plain ASCII in a header: a letter like ə or ş would fail as "not reachable". */
-export const isValidAccessCode = (code) => /^[\x21-\x7E]+$/.test(code);
-
-export function setAccessCode(code) {
-  try {
-    if (code) window.localStorage.setItem(ACCESS_CODE_KEY, code);
-    else window.localStorage.removeItem(ACCESS_CODE_KEY);
-  } catch {
-    // no storage: the code works for this page only
-  }
+let accessChanged = () => {};
+/** listener(): the server refused a request because of who asks (logged out, another role): ask it again who that is. */
+export function onAccessChanged(listener) {
+  accessChanged = listener;
 }
 
 async function request(path, options = {}) {
-  const code = getAccessCode();
   let response;
   try {
     response = await fetch(`${BASE}${path}`, {
       ...options,
       headers: {
         'Content-Type': 'application/json',
-        ...(code ? { 'X-Access-Code': code } : {}),
         ...options.headers,
       },
     });
@@ -50,6 +31,7 @@ async function request(path, options = {}) {
   }
   const body = await response.json().catch(() => null);
   if (!response.ok) {
+    if ([401, 403].includes(response.status) && !path.startsWith('/auth/')) accessChanged();
     // FastAPI errors always have the shape {"detail": "..."} (a list for validation errors).
     const detail = body?.detail;
     const message = Array.isArray(detail) ? detail.map((d) => d.msg).join('; ') : detail;
@@ -57,6 +39,27 @@ async function request(path, options = {}) {
   }
   return body;
 }
+
+/** Who is logged in and what they may do: { user, can_view, can_work, can_manage, login, setup }. The cookie is not readable here. */
+export const getSession = () => request('/auth/session');
+export const logIn = (email, password) => request('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) });
+export const logOut = () => request('/auth/logout', { method: 'POST' });
+/** The first owner of a new installation: { code, name, email, password }. */
+export const setUp = (owner) => request('/auth/setup', { method: 'POST', body: JSON.stringify(owner) });
+export const changePassword = (current, password) =>
+  request('/auth/password', { method: 'POST', body: JSON.stringify({ current, password }) });
+/** Whose one-time link this is: { name, email, invited }; 404: it does not work any more. */
+export const checkLink = (token) => request('/auth/link', { method: 'POST', body: JSON.stringify({ token }) });
+export const acceptLink = (token, password) =>
+  request('/auth/link/accept', { method: 'POST', body: JSON.stringify({ token, password }) });
+
+/** For owners: everybody who has access. */
+export const listUsers = () => request('/users');
+/** { email, name, role }: returns { user, token }; the token is in the link to send (state/session.js). */
+export const inviteUser = (person) => request('/users', { method: 'POST', body: JSON.stringify(person) });
+export const updateUser = (id, changes) => request(`/users/${id}`, { method: 'PATCH', body: JSON.stringify(changes) });
+/** A new link for a lost invitation or a forgotten password: { user, token }. */
+export const newUserLink = (id) => request(`/users/${id}/link`, { method: 'POST' });
 
 export const getWorkflow = () => request('/workflow');
 export const getRun = (runId) => request(`/runs/${runId}`);

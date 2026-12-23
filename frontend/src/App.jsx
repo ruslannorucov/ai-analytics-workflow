@@ -7,19 +7,16 @@ import {
   deleteAnalysis,
   deleteDashboard,
   deleteUpload,
-  getAccessCode,
   getAnalysis,
   getHealth,
   getRun,
   getWorkflow,
-  isValidAccessCode,
   listAnalyses,
   listDashboards,
   listDatasets,
   listUploads,
   renameAnalysis,
   retryRun,
-  setAccessCode,
   uploadFile,
 } from './api/client';
 import { useRunStream } from './api/useRunStream';
@@ -34,10 +31,12 @@ import NewAnalysis from './components/NewAnalysis';
 import NewDashboard from './components/NewDashboard';
 import { Notice } from './components/Notice';
 import Sidebar from './components/Sidebar';
+import ViewerHome from './components/ViewerHome';
 import { FINAL_TAB, invitationSeen, invitationText, isAnalysisBusy, markInvitationSeen } from './state/chat';
 import { NEW_DASHBOARD } from './state/dashboard';
 import { analysisHash, dashboardHash, parseHash } from './state/location';
 import { buildRunState, FINAL_RUN_STATUSES, insightReport } from './state/runState';
+import { useCanWork } from './state/session';
 import { useAnalysisChat } from './state/useAnalysisChat';
 import { useDataset } from './state/useDataset';
 import { useTheme } from './state/useTheme';
@@ -51,6 +50,7 @@ import { isFileDataset, workflowFor } from './state/workflow';
  * Data sources are the server's datasets and the Excel/CSV files uploaded here.
  */
 export default function App() {
+  const canWork = useCanWork();
   const [theme, setTheme] = useTheme();
   const [workflow, setWorkflow] = useState(null);
   const [health, setHealth] = useState(null);
@@ -58,7 +58,6 @@ export default function App() {
   const [uploads, setUploads] = useState([]); // GET /uploads: uploaded files, newest first
   const [uploading, setUploading] = useState(null); // the name of the file being uploaded
   const [uploadError, setUploadError] = useState(null);
-  const pendingUpload = useRef(null); // a file that waits for the access code
   // Databases first, then uploaded files: both are datasets of an analysis.
   const datasets = useMemo(
     () => serverDatasets && { ...serverDatasets, items: [...serverDatasets.items, ...uploads.map(uploadAsDataset)] },
@@ -77,7 +76,6 @@ export default function App() {
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState(null);
-  const [needsCode, setNeedsCode] = useState(false); // public demo: the server asked for an access code
   const [loadError, setLoadError] = useState(null);
   const [sideOpen, setSideOpen] = useState(false); // phone/tablet only: the sidebar as a drawer
   const [chatOpen, setChatOpen] = useState(false);
@@ -151,14 +149,14 @@ export default function App() {
   const liveFinish =
     Boolean(report) && stream.run?.id === runId && !FINAL_RUN_STATUSES.has(stream.run.status);
   useEffect(() => {
-    if (!liveFinish || greeted.current.has(runId)) return;
+    if (!canWork || !liveFinish || greeted.current.has(runId)) return;
     greeted.current.add(runId);
     setWiggle((n) => n + 1);
     if (!invitationSeen(analysisId)) {
       markInvitationSeen(analysisId);
       setInvite({ analysisId, text: invitationText(report) });
     }
-  }, [liveFinish, runId, analysisId, report]);
+  }, [canWork, liveFinish, runId, analysisId, report]);
 
   // When a calculation from the chat ends, its result is in the chat: read it again.
   const { reload: reloadChat } = chat;
@@ -176,7 +174,7 @@ export default function App() {
   // A calculation from the chat is the newest run: show it in the middle, where its SQL waits
   // for approval (on a phone the chat covers the screen, so it steps aside).
   // A chart the chat changed: show that report, where the change is. A final report: show it.
-  const { send: sendToChat, accept: acceptInChat, combine: combineInChat, retry: retryInChat, resend: resendInChat, unlock: unlockChatCode } = chat;
+  const { send: sendToChat, accept: acceptInChat, combine: combineInChat, retry: retryInChat, resend: resendInChat } = chat;
   const afterAnswer = useCallback(
     (answer) => {
       if (answer?.kind === 'final_report') {
@@ -204,15 +202,13 @@ export default function App() {
     [openChat, sendToChat, afterAnswer, runId, finalOpen],
   );
 
-  // The button answers in the chat too (and asks for the access code there).
+  // The button answers in the chat too.
   const combineResults = useCallback(async () => {
     openChat();
     afterAnswer(await combineInChat());
   }, [openChat, combineInChat, afterAnswer]);
 
   const acceptOffer = useCallback(async (offer) => afterAnswer(await acceptInChat(offer)), [acceptInChat, afterAnswer]);
-
-  const unlockChat = useCallback(async (code) => afterAnswer(await unlockChatCode(code)), [unlockChatCode, afterAnswer]);
 
   const retryMessage = useCallback(
     async (message) => afterAnswer(await retryInChat(message, finalOpen ? null : runId)),
@@ -336,25 +332,13 @@ export default function App() {
       openAnalysis(created.id);
       refreshAnalyses();
     } catch (err) {
-      if (err.status === 401) {
-        const hadCode = Boolean(getAccessCode());
-        setAccessCode('');
-        setNeedsCode(true);
-        setSendError(
-          hadCode
-            ? 'That access code is not right.'
-            : 'Starting an analysis on this demo needs an access code. You can still open the analyses in the list.',
-        );
-      } else {
-        setSendError(err.message);
-        if (err.status === 404) setForDashboard(null); // its dashboard was deleted: start again without it
-      }
+      setSendError(err.message);
+      if (err.status === 404) setForDashboard(null); // its dashboard was deleted: start again without it
     } finally {
       setSending(false);
     }
   }, [draft, sending, dataset, forDashboard, openAnalysis, refreshAnalyses]);
 
-  // The access code is saved in this browser, then the analysis is started again.
   // -- uploaded files ---------------------------------------------------------------------
   // The file is read, masked and stored by the server; then it is the data of the next analysis.
   const upload = useCallback(
@@ -370,21 +354,10 @@ export default function App() {
       setUploading(file.name);
       try {
         const created = await uploadFile(file);
-        pendingUpload.current = null;
         setUploads((items) => [created, ...items.filter((u) => u.id !== created.id)]);
         selectDataset(created.id);
       } catch (err) {
-        if (err.status === 401) {
-          const hadCode = Boolean(getAccessCode());
-          setAccessCode('');
-          pendingUpload.current = file;
-          setNeedsCode(true);
-          setUploadError(
-            hadCode ? 'That access code is not right.' : 'Uploading a file on this demo needs an access code. Enter it below.',
-          );
-        } else {
-          setUploadError(err.message);
-        }
+        setUploadError(err.message);
       } finally {
         setUploading(null);
       }
@@ -399,22 +372,6 @@ export default function App() {
       if (dataset?.id === id) selectDataset(serverDatasets?.default ?? '');
     },
     [dataset, selectDataset, serverDatasets],
-  );
-
-  // The access code is saved in this browser, then the upload or the analysis is tried again.
-  const unlock = useCallback(
-    (code) => {
-      if (!isValidAccessCode(code)) {
-        setSendError('Access codes use only Latin letters, digits and symbols, without spaces.');
-        return;
-      }
-      setAccessCode(code);
-      setNeedsCode(false);
-      setSendError(null);
-      if (pendingUpload.current) upload(pendingUpload.current);
-      else start();
-    },
-    [start, upload],
   );
 
   // Errors are shown by the sidebar, next to the analysis.
@@ -440,7 +397,7 @@ export default function App() {
   );
 
   // Started with "Add chart" of a dashboard: its results are offered to that dashboard.
-  const target = analysis?.id === analysisId ? dashboards.find((d) => d.id === analysis?.for_dashboard_id) : null;
+  const target = canWork && analysis?.id === analysisId ? dashboards.find((d) => d.id === analysis?.for_dashboard_id) : null;
   const loading = analysisId && !runId;
   // The open analysis sees its own data: a database run shows no Excel Agent, a file run starts with it.
   const runWorkflow = useMemo(() => workflowFor(workflow, analysis?.dataset), [workflow, analysis?.dataset]);
@@ -471,7 +428,7 @@ export default function App() {
       />
       {sideOpen && <button type="button" className="scrim" aria-label="Close menu" onClick={() => setSideOpen(false)} />}
 
-      {dashboard === NEW_DASHBOARD && (
+      {canWork && dashboard === NEW_DASHBOARD && (
         <main className="main">
           <Header title="New dashboard" section="Dashboards" theme={theme} onTheme={setTheme} onMenu={() => setSideOpen(true)} />
           <NewDashboard onCreated={createdDashboard} />
@@ -494,13 +451,16 @@ export default function App() {
       {!dashboard && (
         <main className="main">
           <Header
-            title={analysisId ? analysis?.title || 'Loading…' : 'New analysis'}
+            title={analysisId ? analysis?.title || 'Loading…' : canWork ? 'New analysis' : 'Welcome'}
             theme={theme}
             onTheme={setTheme}
             onMenu={() => setSideOpen(true)}
             onRename={analysis?.id === analysisId && analysisId ? rename : null}
           />
-          {!analysisId && (
+          {!analysisId && !canWork && (
+            <ViewerHome dashboards={dashboards} onOpenDashboard={openDashboard} onMenu={() => setSideOpen(true)} loadError={loadError} />
+          )}
+          {!analysisId && canWork && (
             <NewAnalysis
               forDashboard={forDashboard}
               onNoDashboard={() => setForDashboard(null)}
@@ -509,8 +469,6 @@ export default function App() {
               onSubmit={start}
               sending={sending}
               error={sendError}
-              needsCode={needsCode}
-              onUnlock={unlock}
               datasets={datasets?.items ?? []}
               dataset={dataset}
               onPickDataset={pickDataset}
@@ -529,13 +487,13 @@ export default function App() {
             </div>
           )}
           {analysisId && runId && (
-            <AddToDashboardContext.Provider value={askDashboard}>
+            <AddToDashboardContext.Provider value={canWork ? askDashboard : null}>
               <AnalysisView
                 analysis={analysis}
                 runId={runId}
                 onPickRun={setPickedRunId}
                 finalOpen={finalOpen}
-                onCombine={busy ? null : combineResults}
+                onCombine={canWork && !busy ? combineResults : null}
                 state={state}
                 workflow={runWorkflow}
                 stream={stream}
@@ -547,8 +505,8 @@ export default function App() {
                 messages={chat.messages}
                 onOpenChat={chatOpen ? null : openChat}
                 onStop={stopRun}
-                onRunAgain={busy ? null : runAgain}
-                onChangeBrief={busy ? null : planAgain}
+                onRunAgain={canWork && !busy ? runAgain : null}
+                onChangeBrief={canWork && !busy ? planAgain : null}
               />
             </AddToDashboardContext.Provider>
           )}
@@ -572,7 +530,6 @@ export default function App() {
           invitation={invitationText(report)}
           suggestions={report?.follow_up_questions ?? []}
           onSend={askAnalyst}
-          onUnlock={unlockChat}
           onAccept={acceptOffer}
           onRetry={retryMessage}
           onResend={resend}

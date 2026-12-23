@@ -176,7 +176,7 @@ says why ("Not updated: ..."); the others go on. The next try is after an hour. 
 busy or out of quota, the numbers are new and the insights follow at a later opening.
 
 **Limits.** The daily job reads all dashboards one after another. The insights count toward
-`LLM_DAILY_TOKEN_LIMIT` (`app.dashboard_insight_calls`). A visitor without the access code can
+`LLM_DAILY_TOKEN_LIMIT` (`app.dashboard_insight_calls`). A viewer can
 cause a refresh that is due anyway, but not force one.
 
 ## Filters
@@ -242,14 +242,14 @@ Excel file with a branch column. Relative periods such as "Last 30 days" count f
 source. Masked columns of an uploaded file are never offered.
 
 **Whose filters.** A filter is a way of looking: it lives in the browser tab and changes nothing for
-others. "Save for everyone" (access code) stores it (`dashboards.filters`, and `edit.filters` of a
+others. "Save for everyone" (role Member) stores it (`dashboards.filters`, and `edit.filters` of a
 card; migration 024). From then on the stored numbers, the daily refresh and the insights are about
 the filtered data. With other filters than the saved ones a card shows no insight, because its text
 describes other numbers. The chat gets the filtered numbers and is told which filters are on.
 
 **Limits.**
 
-- A visitor without the access code can filter. Three worker threads serve all of them, and a
+- A viewer can filter. Three worker threads serve everybody, and a
   result is reused for five minutes.
 - The menu lists at most 200 values of a field.
 - A title that names a period ("last three months") is replaced under a date filter. A title that

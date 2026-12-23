@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { isValidAccessCode, setAccessCode } from '../api/client';
 import { mergeMessages } from './chat';
 
 /**
@@ -15,7 +14,6 @@ export function useChat(chatId, calls) {
   const [messages, setMessages] = useState([]);
   const [pending, setPending] = useState(null);
   const [error, setError] = useState(null);
-  const [needsCode, setNeedsCode] = useState(false);
   const current = useRef(chatId);
   const unsent = useRef(null); // the request that failed, to send it again
 
@@ -60,19 +58,12 @@ export function useChat(chatId, calls) {
         const page = await calls.send(id, text, options);
         if (current.current !== id) return null;
         setMessages((now) => mergeMessages(now, page.items));
-        setNeedsCode(false);
         unsent.current = null;
         return page.items.at(-1) ?? null;
       } catch (err) {
         if (current.current !== id) return null;
         unsent.current = [text, options];
-        if (err.status === 401) {
-          setAccessCode('');
-          setNeedsCode(true);
-          setError('Asking the analyst on this demo needs an access code.');
-        } else {
-          setError(err.message);
-        }
+        setError(err.message);
         return null;
       } finally {
         if (current.current === id) setPending(null);
@@ -84,23 +75,8 @@ export function useChat(chatId, calls) {
   /** Send the request that failed again (e.g. the connection was lost). */
   const resend = useCallback(() => (unsent.current ? send(...unsent.current) : null), [send]);
 
-  /** Save the access code in this browser and ask the refused question again. */
-  const unlock = useCallback(
-    (code) => {
-      if (!isValidAccessCode(code)) {
-        setError('Access codes use only Latin letters, digits and symbols, without spaces.');
-        return;
-      }
-      setAccessCode(code);
-      setNeedsCode(false);
-      setError(null);
-      return resend();
-    },
-    [resend],
-  );
-
   /** "Try again" under an error of the analyst; returns the new answer. */
   const retry = useCallback((message, shown) => send(null, { retryId: message.id, shown }), [send]);
 
-  return { messages, pending, error, needsCode, send, retry, resend, unlock, reload };
+  return { messages, pending, error, send, retry, resend, reload };
 }

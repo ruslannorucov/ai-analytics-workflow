@@ -6,7 +6,7 @@
 |---|---|---|---|
 | `olist` | Raw tables, one per source CSV, same column names as the files | admin only | admin (loader) |
 | `analytics` | Approved, documented views over `olist` | `analytics_reader` (AI agents) | nobody |
-| `app` | Workflow history: `analyses` (M1), `analysis_messages` (the chat of an analysis or a dashboard, M1), `runs`, `run_steps`, `run_events`, `capability_gaps`, `uploads` (uploaded files as compressed DuckDB databases, M1 PR 6), `dashboards`, `dashboard_cards` ([dashboards.md](dashboards.md)) | `app_writer` (backend) | `app_writer` (insert/update only) |
+| `app` | Workflow history: `analyses` (M1), `analysis_messages` (the chat of an analysis or a dashboard, M1), `runs`, `run_steps`, `run_events`, `capability_gaps`, `uploads` (uploaded files as compressed DuckDB databases, M1 PR 6), `dashboards`, `dashboard_cards` ([dashboards.md](dashboards.md)), `users`, `sessions`, `user_links` ([logins.md](logins.md)) | `app_writer` (backend) | `app_writer` (insert/update; delete only where rows are meant to go, such as sessions) |
 | `restaurant` | Raw restaurant demo tables (M1, synthetic POS data) | admin only | admin (loader) |
 | `restaurant_analytics` | Approved, documented views over `restaurant` | `analytics_reader` (AI agents) | nobody |
 
@@ -62,7 +62,7 @@ passwords, or URL-encode special characters.
 python scripts/download_olist.py     # 9 CSV files into data/raw, SHA-256 verified (~126 MB)
 python scripts/setup_database.py     # roles + migrations (safe to re-run)
 python scripts/load_olist.py         # COPY all files in one transaction (~15 s locally)
-python scripts/verify_database.py    # 35 checks: row counts, FKs, permissions
+python scripts/verify_database.py    # row counts, FKs, permissions
 ```
 
 `python scripts/check_database_urls.py` checks the shape of the three URLs first
@@ -82,7 +82,7 @@ names, project refs, weak or reused role passwords) without connecting.
    - `APP_DATABASE_URL`: the same URI with the user `app_writer.<project-ref>`
      and another new password.
 3. **Actions > Set up database > Run workflow** (mode `full`). The last step must
-   print `35/35 checks passed`. Mode `verify` runs only the checks.
+   say that all checks passed. Mode `verify` runs only the checks.
 
 The role passwords are set by the workflow itself: the database roles get the
 passwords written in the URLs. A password that already works is not set again: Supabase's

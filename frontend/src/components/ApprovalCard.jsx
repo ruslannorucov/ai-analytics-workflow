@@ -1,6 +1,7 @@
 import { useState } from 'react';
 
 import { sendApproval } from '../api/client';
+import { useCanWork } from '../state/session';
 import { ReviewIcon } from './icons';
 import QueryBlock from './QueryBlock';
 
@@ -12,9 +13,11 @@ const AGENT_NAMES = { sql_analysis: 'SQL Agent', insight: 'Insight Agent' };
  *
  * Sending a decision does not change the screen by itself: the card stays until
  * the approval_received event comes back over SSE. So what you see is always
- * what the backend recorded, even if the POST and the stream race.
+ * what the backend recorded, even if the POST and the stream race. A viewer reads it without
+ * the buttons.
  */
 export default function ApprovalCard({ runId, approval }) {
+  const canWork = useCanWork();
   const [feedback, setFeedback] = useState('');
   const [sending, setSending] = useState(null); // 'approve' | 'reject' while the POST runs
   const [error, setError] = useState(null);
@@ -61,33 +64,38 @@ export default function ApprovalCard({ runId, approval }) {
           </>
         )}
 
-        <label htmlFor={`feedback-${approval.seq}`} className="field-label">
-          {isPlan ? 'Changes' : 'Feedback'}{' '}
-          <span className="muted">
-            {isPlan ? '(the Orchestrator plans again with them)' : '(if you reject, the agent rewrites the SQL with it)'}
-          </span>
-        </label>
-        <textarea
-          id={`feedback-${approval.seq}`}
-          className="field"
-          rows={2}
-          value={feedback}
-          onChange={(event) => setFeedback(event.target.value)}
-          placeholder={isPlan ? 'e.g. Compare with the same month last year too' : 'e.g. Only include categories with at least 100 reviews'}
-          disabled={disabled}
-        />
-        <div className="actions">
-          <button type="button" className="btn btn-primary" onClick={() => decide(true)} disabled={disabled}>
-            {sending === 'approve' ? 'Sending…' : isPlan ? 'Start analysis' : 'Approve and run'}
-          </button>
-          <button type="button" className="btn" onClick={() => decide(false)} disabled={disabled}>
-            {sending === 'reject'
-              ? 'Sending…'
-              : hasFeedback
-                ? isPlan ? 'Change the plan' : 'Reject with feedback'
-                : 'Reject and stop'}
-          </button>
-        </div>
+        {!canWork && <p className="muted small">A member or an owner answers this.</p>}
+        {canWork && (
+          <>
+            <label htmlFor={`feedback-${approval.seq}`} className="field-label">
+              {isPlan ? 'Changes' : 'Feedback'}{' '}
+              <span className="muted">
+                {isPlan ? '(the Orchestrator plans again with them)' : '(if you reject, the agent rewrites the SQL with it)'}
+              </span>
+            </label>
+            <textarea
+              id={`feedback-${approval.seq}`}
+              className="field"
+              rows={2}
+              value={feedback}
+              onChange={(event) => setFeedback(event.target.value)}
+              placeholder={isPlan ? 'e.g. Compare with the same month last year too' : 'e.g. Only include categories with at least 100 reviews'}
+              disabled={disabled}
+            />
+            <div className="actions">
+              <button type="button" className="btn btn-primary" onClick={() => decide(true)} disabled={disabled}>
+                {sending === 'approve' ? 'Sending…' : isPlan ? 'Start analysis' : 'Approve and run'}
+              </button>
+              <button type="button" className="btn" onClick={() => decide(false)} disabled={disabled}>
+                {sending === 'reject'
+                  ? 'Sending…'
+                  : hasFeedback
+                    ? isPlan ? 'Change the plan' : 'Reject with feedback'
+                    : 'Reject and stop'}
+              </button>
+            </div>
+          </>
+        )}
         {error && (
           <p className="error-text" role="alert">
             {error}

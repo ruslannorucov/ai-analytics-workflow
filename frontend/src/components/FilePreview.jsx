@@ -22,7 +22,7 @@ export default function FilePreview({ dataset, onRemove }) {
     try {
       await onRemove(dataset.id);
     } catch (err) {
-      setError(err.status === 401 ? 'Removing a file needs the access code.' : err.message);
+      setError(err.message);
       setRemoving(false);
     }
   };

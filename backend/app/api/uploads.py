@@ -24,7 +24,7 @@ from starlette.concurrency import run_in_threadpool
 from app.history import RunNotFoundError, Upload
 from app.uploads import FileReadError, prepare_upload
 
-from .deps import DatasetsDep, RunRepositoryDep, SettingsDep, require_access_code
+from .deps import NEEDS_MEMBER, DatasetsDep, RunRepositoryDep, SettingsDep, require_member
 from .schemas import UploadList
 
 logger = logging.getLogger(__name__)
@@ -36,9 +36,9 @@ router = APIRouter(prefix="/uploads", tags=["uploads"])
     "",
     response_model=Upload,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_access_code)],
+    dependencies=[Depends(require_member)],
     responses={
-        401: {"description": "This demo needs an access code (DEMO_ACCESS_CODE is set)."},
+        **NEEDS_MEMBER,
         413: {"description": "The file is larger than UPLOAD_MAX_BYTES."},
         422: {"description": "The file cannot be read as tables (the reason is in detail)."},
     },
@@ -95,7 +95,7 @@ def get_upload(upload_id: str, runs: RunRepositoryDep) -> Upload:
     return upload
 
 
-@router.delete("/{upload_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(require_access_code)])
+@router.delete("/{upload_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(require_member)])
 def delete_upload(upload_id: str, runs: RunRepositoryDep, datasets: DatasetsDep) -> Response:
     """Remove the file from the list. Analyses about it keep their results but cannot calculate again."""
     try:

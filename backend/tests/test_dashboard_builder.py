@@ -20,6 +20,7 @@ from app.models.enums import RunStatus
 from app.workflow.executor import RunExecutor
 from app.workflow.runner import WorkflowRunner
 from fakes import FakeLlm
+from logins import cookie
 from test_chat import _finish, add_result, finished_analysis
 from test_dashboards import BARS, LINE, NUMBER
 from test_workflow import PLAN as RUN_PLAN
@@ -385,8 +386,8 @@ def test_a_changed_brief_asks_for_its_plan_again(repository, builder):
 
 
 def test_plan_api(run, name, monkeypatch):
-    code = {"X-Access-Code": "open-sesame"}
-    with TestClient(create_app(load_settings(demo_access_code="open-sesame"))) as client:
+    with TestClient(create_app(load_settings(access_mode="public_view"))) as client:
+        code = cookie(client)
         service = client.app.state.dashboard_builder
         llm = FakeLlm({"PlanDraft": [lambda prompt: PlanDraft(
             title="Deliveries", items=[existing(prompt, name, "line chart"), new("Sales")])]})
@@ -408,7 +409,7 @@ def test_plan_api(run, name, monkeypatch):
         assert client.post(f"{url}/plan/build", json={"items": [77]}, headers=code).status_code == 409
         built = client.post(f"{url}/plan/build", json={"items": [1, 2]}, headers=code).json()
         assert [i["status"] for i in built["items"]] == ["added", "running"] and len(started) == 1
-        assert client.get(f"{url}/plan").json()["items"][1]["run_status"] == "pending"  # reading needs no code
+        assert client.get(f"{url}/plan").json()["items"][1]["run_status"] == "pending"  # reading needs no login
         assert client.post(f"{url}/plan", json=body, headers=code).status_code == 409
         assert client.post(f"{url}/plan/items/1/retry", headers=code).status_code == 409
         assert client.delete(f"{url}/plan").status_code == 401

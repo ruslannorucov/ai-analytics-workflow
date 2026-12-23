@@ -5,6 +5,7 @@ import { leftOutNote, sourceLine } from '../state/charts';
 import { cardGroups, changeCard, draftCard, draftChanges, draftProblem, newDraft, periodText, summary } from '../state/dashboard';
 import { nextClick } from '../state/filters';
 import { analysesOf, isPlanShown } from '../state/plan';
+import { useCanWork } from '../state/session';
 import { useDashboardChat } from '../state/useDashboardChat';
 import { useDashboardFilters } from '../state/useDashboardFilters';
 import { useDashboardPlan } from '../state/useDashboardPlan';
@@ -17,7 +18,7 @@ import ChatLauncher from './ChatLauncher';
 import ChatPanel from './ChatPanel';
 import DataTable from './DataTable';
 import FilterBar from './FilterBar';
-import { formatDay, formatMetric, formatMoment, humanize, localTimes, NEEDS_CODE } from './format';
+import { formatDay, formatMetric, formatMoment, humanize, localTimes } from './format';
 import Header from './Header';
 import { AlertIcon, ChartIcon, EditIcon, PlusIcon, RefreshIcon, SparkIcon, TrashIcon } from './icons';
 import { Notice } from './Notice';
@@ -44,6 +45,8 @@ import PlanPanel from './PlanPanel';
  * A dashboard can be built from a written brief: PlanPanel above the cards shows what the Dashboard
  * Agent proposes and, after the yes, how far it is. The results land here one by one.
  *
+ * A viewer (state/session.js) looks and filters: no Edit, no plan, no saved filters, and the chat to read.
+ *
  * The chat behind the robot button answers from the cards and the analyses behind them. A new
  * analysis starts only after a yes, and then opens on its own page.
  */
@@ -53,6 +56,7 @@ const WAITS = 10; // ... at most this often
 const MARK_MS = 2500; // how long a card stays marked after "show it on the dashboard"
 
 export default function DashboardPage({ id, title, theme, onTheme, onMenu, onAnalysis, onNewAnalysis, onChanged, onAnalysesChanged }) {
+  const canWork = useCanWork();
   const [view, setView] = useState(null);
   const [error, setError] = useState(null);
   const [attempt, setAttempt] = useState(0); // counts reloads
@@ -103,7 +107,7 @@ export default function DashboardPage({ id, title, theme, onTheme, onMenu, onAna
           if (problem) setUpdateError(`No new insights: ${problem}`);
         }
       } catch (err) {
-        if (active()) setUpdateError(err.status === 401 ? NEEDS_CODE : `The update did not work: ${err.message}`);
+        if (active()) setUpdateError(`The update did not work: ${err.message}`);
       } finally {
         if (active()) setUpdating(null);
       }
@@ -128,13 +132,9 @@ export default function DashboardPage({ id, title, theme, onTheme, onMenu, onAna
 
   const change = useCallback(
     async (changes) => {
-      try {
-        const saved = await editDashboard(id, changes);
-        setView(saved);
-        bringUpToDate(saved); // a card that is kept up to date from now on
-      } catch (err) {
-        throw err.status === 401 ? new Error(NEEDS_CODE) : err;
-      }
+      const saved = await editDashboard(id, changes);
+      setView(saved);
+      bringUpToDate(saved); // a card that is kept up to date from now on
       onChanged();
     },
     [id, onChanged, bringUpToDate],
@@ -152,7 +152,7 @@ export default function DashboardPage({ id, title, theme, onTheme, onMenu, onAna
       bringUpToDate(saved); // the insights about the filtered numbers
       onChanged();
     } catch (err) {
-      setUpdateError(err.status === 401 ? NEEDS_CODE : `The filters were not saved: ${err.message}`);
+      setUpdateError(`The filters were not saved: ${err.message}`);
     } finally {
       setSavingFilters(false);
     }
@@ -231,7 +231,7 @@ export default function DashboardPage({ id, title, theme, onTheme, onMenu, onAna
               </Notice>
             )}
             {!view && !error && <p className="muted" role="status">Loading the dashboard…</p>}
-            {isPlanShown(planning.plan) && !draft && <PlanPanel plan={planning} onAnalysis={onAnalysis} />}
+            {canWork && isPlanShown(planning.plan) && !draft && <PlanPanel plan={planning} onAnalysis={onAnalysis} />}
             {describing && !isPlanShown(planning.plan) && !draft && (
               <section className="plan" aria-label="Build from a brief">
                 <BriefForm label="What do you want to add?" busy={planning.busy === 'plan'} error={planning.error}
@@ -242,9 +242,10 @@ export default function DashboardPage({ id, title, theme, onTheme, onMenu, onAna
                 </BriefForm>
               </section>
             )}
-            {view?.cards.length === 0 && !draft && !isPlanShown(planning.plan) && (
+            {canWork && view?.cards.length === 0 && !draft && !isPlanShown(planning.plan) && (
               <Empty planning={planning} onAdd={() => setAdding(true)} />
             )}
+            {!canWork && view?.cards.length === 0 && <p className="muted">This dashboard is empty.</p>}
             {view?.cards.length > 0 && !draft && (
               <div className="dash-bar">
                 <span className="dash-state muted small">
@@ -254,24 +255,28 @@ export default function DashboardPage({ id, title, theme, onTheme, onMenu, onAna
                     {updating === 'insights' && 'Writing the insights…'}
                     {!updating && view.refreshed_at && `Updated ${formatMoment(view.refreshed_at)}`}
                   </span>
-                  <button type="button" className="icon-btn icon-btn-small" title="Update now" aria-label="Update now"
-                    disabled={Boolean(updating)} onClick={() => bringUpToDate(view, true)}>
-                    <RefreshIcon size={15} className={updating ? 'is-turning' : undefined} />
-                  </button>
+                  {canWork && (
+                    <button type="button" className="icon-btn icon-btn-small" title="Update now" aria-label="Update now"
+                      disabled={Boolean(updating)} onClick={() => bringUpToDate(view, true)}>
+                      <RefreshIcon size={15} className={updating ? 'is-turning' : undefined} />
+                    </button>
+                  )}
                 </span>
-                <span className="actions">
-                  <button type="button" className="btn btn-small" onClick={() => setAdding(true)}>
-                    <PlusIcon size={15} /> Add chart
-                  </button>
-                  <button type="button" className="btn btn-small" disabled={Boolean(updating)} onClick={() => edit(newDraft(view))}>
-                    <EditIcon size={15} /> Edit
-                  </button>
-                </span>
+                {canWork && (
+                  <span className="actions">
+                    <button type="button" className="btn btn-small" onClick={() => setAdding(true)}>
+                      <PlusIcon size={15} /> Add chart
+                    </button>
+                    <button type="button" className="btn btn-small" disabled={Boolean(updating)} onClick={() => edit(newDraft(view))}>
+                      <EditIcon size={15} /> Edit
+                    </button>
+                  </span>
+                )}
                 {updateError && <p className="error-text small" role="alert">{localTimes(updateError)}</p>}
               </div>
             )}
             {view?.cards.length > 0 && !draft && (
-              <FilterBar filters={filters} view={view} saving={savingFilters} onSave={keepFilters} />
+              <FilterBar filters={filters} view={view} saving={savingFilters} onSave={canWork ? keepFilters : null} />
             )}
             {draft && (
               <form className="dash-bar is-editing" aria-label="Edit the dashboard" onSubmit={(event) => {
@@ -333,7 +338,6 @@ export default function DashboardPage({ id, title, theme, onTheme, onMenu, onAna
           onAccept={(offer) => follow(chat.accept(offer))}
           onRetry={(message) => follow(chat.retry(message))}
           onResend={() => follow(chat.resend())}
-          onUnlock={(code) => follow(chat.unlock(code))}
           onOpenAnalysis={onAnalysis}
           onShowSource={showSource}
           onClose={() => setChatOpen(false)}

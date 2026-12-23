@@ -1,5 +1,3 @@
-import { useState } from 'react';
-
 import { UPLOAD_ACCEPT } from '../state/uploads';
 import FilePreview from './FilePreview';
 import { CloseIcon, DatabaseIcon, SheetIcon, SparkIcon, UploadIcon } from './icons';
@@ -12,11 +10,9 @@ import { Notice } from './Notice';
  * data is read. forDashboard: the dashboard it is started for ("Add chart"), if any.
  */
 export default function NewAnalysis({
-  forDashboard, onNoDashboard, value, onChange, onSubmit, sending, error, needsCode, onUnlock, datasets, dataset, onPickDataset, loadError,
+  forDashboard, onNoDashboard, value, onChange, onSubmit, sending, error, datasets, dataset, onPickDataset, loadError,
   uploading, uploadError, onUpload, onRemoveUpload,
 }) {
-  const [code, setCode] = useState('');
-
   const submit = (event) => {
     event.preventDefault();
     onSubmit();
@@ -130,27 +126,6 @@ export default function NewAnalysis({
         {error && (
           <div className="composer-error" role="alert">
             {error}
-          </div>
-        )}
-        {needsCode && (
-          <div className="access-code">
-            <label htmlFor="access-code">Access code</label>
-            <input
-              id="access-code"
-              type="password"
-              autoComplete="current-password"
-              value={code}
-              onChange={(event) => setCode(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') {
-                  event.preventDefault(); // not the brief form's submit
-                  if (code.trim()) onUnlock(code.trim());
-                }
-              }}
-            />
-            <button type="button" className="btn btn-primary" disabled={!code.trim()} onClick={() => onUnlock(code.trim())}>
-              Unlock
-            </button>
           </div>
         )}
 

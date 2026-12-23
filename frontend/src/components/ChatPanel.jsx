@@ -4,6 +4,7 @@ import {
   chatItems, continueNode, editableQuestion, FINAL_TAB, retryKind, runLabel, takenOffers, unanswerableRuns, unmatchedNumbers,
 } from '../state/chat';
 import { FINAL_RUN_STATUSES } from '../state/runState';
+import { useCanWork } from '../state/session';
 import CopyButton from './CopyButton';
 import { formatDay, localTimes } from './format';
 import { CloseIcon, EditIcon, RobotIcon, SendIcon } from './icons';
@@ -23,17 +24,17 @@ const NO_RUNS = [];
  * under an answer it lists what the answer rests on (onShowSource).
  */
 export default function ChatPanel({
-  chat, runs = NO_RUNS, shownRunId = null, busy = false, invitation, suggestions, onSend, onUnlock, onAccept, onRetry,
+  chat, runs = NO_RUNS, shownRunId = null, busy = false, invitation, suggestions, onSend, onAccept, onRetry,
   onResend, onStop, onRunAgain, onShowRun, onNewAnalysis, onOpenAnalysis, onShowSource, onClose,
   title = 'Your analyst', subtitle = 'Answers from the results of this analysis',
   placeholder = 'Ask about this analysis…', basis = 'in the results',
 }) {
+  const canWork = useCanWork(); // a viewer reads the chat
   const [draft, setDraft] = useState('');
-  const [code, setCode] = useState('');
   const [declined, setDeclined] = useState(() => new Set()); // suggestions and offers answered "no"
   const listRef = useRef(null);
   const inputRef = useRef(null);
-  const { messages, pending, error, needsCode } = chat;
+  const { messages, pending, error } = chat;
   const notPossible = unanswerableRuns(messages);
   const taken = takenOffers(messages);
   // While an edited question is on its way, the old one is folded already.
@@ -60,7 +61,7 @@ export default function ChatPanel({
     setDraft('');
   };
   const ask = (text) => {
-    if (!busy && !pending) onSend(text);
+    if (canWork && !busy && !pending) onSend(text);
   };
 
   return (
@@ -81,8 +82,8 @@ export default function ChatPanel({
       <div className="chat-list" ref={listRef} aria-live="polite">
         {messages.length === 0 && !pending && (
           <div className="chat-empty">
-            <p>{invitation}</p>
-            {suggestions.length > 0 && (
+            <p>{canWork ? invitation : 'Nobody has asked anything here yet.'}</p>
+            {canWork && suggestions.length > 0 && (
               <div className="chips">
                 {suggestions.map((text) => (
                   <button type="button" key={text} className="chip" disabled={busy} onClick={() => ask(text)}>
@@ -104,7 +105,7 @@ export default function ChatPanel({
               ))}
             </details>
           ) : item.role === 'user' ? (
-            <Question key={item.id} text={item.content} editable={item.id === editable?.id && !busy && !pending}
+            <Question key={item.id} text={item.content} editable={canWork && item.id === editable?.id && !busy && !pending}
               onEdit={(text) => onSend(text, item.id)} />
           ) : (
             <AnalystMessage
@@ -116,7 +117,7 @@ export default function ChatPanel({
               declined={declined.has(item.id)}
               messages={messages}
               taken={taken.has(item.id)}
-              locked={busy || Boolean(pending)}
+              locked={!canWork || busy || Boolean(pending)}
               onDecline={() => setDeclined((now) => new Set(now).add(item.id))}
               onAccept={() => onAccept(item)}
               onRetry={() => onRetry(item)}
@@ -143,30 +144,16 @@ export default function ChatPanel({
         )}
       </div>
 
-      <form className="chat-form" onSubmit={submit}>
+      {!canWork && <p className="muted small chat-form">Your role is Viewer: you can read this chat. A member or an owner can ask.</p>}
+      {canWork && <form className="chat-form" onSubmit={submit}>
         {error && (
           <div className="composer-error" role="alert">
             {error}
-            {!needsCode && !busy && !pending && (
+            {!busy && !pending && (
               <button type="button" className="link-btn" onClick={onResend}>
                 Try again
               </button>
             )}
-          </div>
-        )}
-        {needsCode && (
-          <div className="access-code">
-            <label htmlFor="chat-access-code">Access code</label>
-            <input
-              id="chat-access-code"
-              type="password"
-              autoComplete="current-password"
-              value={code}
-              onChange={(event) => setCode(event.target.value)}
-            />
-            <button type="button" className="btn btn-primary" disabled={!code.trim()} onClick={() => onUnlock(code.trim())}>
-              Unlock
-            </button>
           </div>
         )}
         {busy && <p className="muted small chat-hint">The analysis is working. You can ask when it has finished.</p>}
@@ -187,7 +174,7 @@ export default function ChatPanel({
             <SendIcon size={18} />
           </button>
         </div>
-      </form>
+      </form>}
     </aside>
   );
 }
@@ -244,6 +231,7 @@ function AnalystMessage({
   message, runs, messages, notPossible, shownRunId, declined, taken, locked, onDecline, onAccept, onRetry, onStop,
   onRunAgain, onShowRun, onNewAnalysis, onOpenAnalysis, onShowSource, basis,
 }) {
+  const canWork = useCanWork();
   const unmatched = ['answer', 'offer'].includes(message.kind) ? unmatchedNumbers(message) : [];
   const unanswerable = Boolean(message.details?.unanswerable);
   const hasResult = !['failed', 'cancelled', 'rejected'].includes(message.details?.status);
@@ -323,9 +311,8 @@ function AnalystMessage({
         <div className="chat-card">
           <div className="label">Suggested new analysis</div>
           <p className="chat-text">{message.details?.brief}</p>
-          {declined ? (
-            <p className="muted small">You continued here.</p>
-          ) : (
+          {declined && <p className="muted small">You continued here.</p>}
+          {canWork && !declined && (
             <div className="actions">
               <button type="button" className="btn btn-primary btn-small" onClick={() => onNewAnalysis(message.details?.brief ?? '')}>
                 Start a new analysis
@@ -401,6 +388,7 @@ const OFFER_WORDS = {
 
 function OfferCard({ message, taken, declined, locked, onAccept, onDecline }) {
   const { title, task, brief, dataset_name: dataset } = message.details ?? {};
+  const canWork = useCanWork();
   const words = brief ? OFFER_WORDS.analysis : OFFER_WORDS.calculation;
   return (
     <div className="chat-card">
@@ -409,7 +397,7 @@ function OfferCard({ message, taken, declined, locked, onAccept, onDecline }) {
       {dataset && <p className="muted small">Data source: {dataset}</p>}
       {taken && <p className="muted small">{words.taken}</p>}
       {!taken && declined && <p className="muted small">{words.declined}</p>}
-      {!taken && !declined && (
+      {canWork && !taken && !declined && (
         <div className="actions">
           <button type="button" className="btn btn-primary btn-small" disabled={locked} onClick={onAccept}>
             {words.accept}

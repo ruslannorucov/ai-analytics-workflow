@@ -30,6 +30,7 @@ from app.models.agent_outputs import (
 )
 from app.models.enums import RunStatus, StepStatus
 from fakes import FakeLlm
+from logins import cookie
 from test_reports import PLAN, REPORT
 
 OCT_31 = dt.date(2026, 10, 31)
@@ -330,13 +331,13 @@ def test_the_chat_knows_the_insight(dashboards, repository, datasets, refresher,
 
 def test_a_visitor_gets_the_due_refresh_but_cannot_force_one(db_settings, repository, datasets, analysed):
     run = analysed()
-    app = create_app(load_settings(demo_access_code="let-me-in"))
+    app = create_app(load_settings(access_mode="public_view"))
     llm = FakeLlm({"DashboardInsights": [insights({"insight": "Stable."})]})
     app.dependency_overrides[get_dashboard_refresher] = lambda: DashboardRefresher(
         db_settings, repository, datasets, llm_factory=lambda model, budget: llm)
-    code = {"X-Access-Code": "let-me-in"}
     card = {"run_id": str(run.id), "chart": CHART.model_dump(mode="json")}
     with TestClient(app) as client:
+        code = cookie(client)
         period = client.post("/dashboards/period", json=card)
         assert period.status_code == 200 and period.json()["mode"] == "rolling"
         assert client.post("/dashboards/period", json={"run_id": str(run.id), "metric": "q9_x"}).status_code == 422

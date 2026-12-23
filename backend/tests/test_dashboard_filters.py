@@ -17,6 +17,7 @@ from app.main import create_app
 from app.models.agent_outputs import ChartSpec, QueryOutput
 from app.models.enums import RunStatus
 from app.uploads.store import prepare_upload
+from logins import cookie
 from test_dashboard_refresh import (  # noqa: F401  (fixtures)
     CHART,
     MONTHLY,
@@ -282,7 +283,7 @@ def test_a_fixed_card_keeps_its_days_when_a_filter_is_saved_and_removed(dashboar
 
 @pytest.fixture
 def client(repository):
-    with TestClient(create_app(load_settings(demo_access_code="let-me-in"))) as made:
+    with TestClient(create_app(load_settings(access_mode="public_view"))) as made:
         yield made
 
 
@@ -293,7 +294,7 @@ def test_the_endpoints(client, dashboards, board):
     looked = client.post(f"/dashboards/{board}/filtered", json=body)  # a visitor may look
     assert looked.status_code == 200 and looked.json()["cards"][0]["filtered"]["fields"][0]["values"] == ["Khatai"]
     assert client.put(f"/dashboards/{board}/filters", json=body).status_code == 401  # but not save
-    saved = client.put(f"/dashboards/{board}/filters", json=body, headers={"X-Access-Code": "let-me-in"})
+    saved = client.put(f"/dashboards/{board}/filters", json=body, headers=cookie(client))
     assert saved.status_code == 200 and saved.json()["filters"]["fields"] == [KHATAI]
     assert saved.json()["cards"] == client.get(f"/dashboards/{board}").json()["cards"]
     assert client.post(f"/dashboards/{board}/filtered", json={"filters": {"date": {"start": "2026-01-01"}}}).status_code == 422

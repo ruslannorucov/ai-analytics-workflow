@@ -13,6 +13,7 @@ Checks, as analytics_reader (the role AI agents will use):
 Checks, as app_writer:
 - run history (analyses and their chats, runs, steps, events, the capability gaps log) and workflow checkpoints can be written
   (inside a transaction that is rolled back); the capability gaps log cannot be deleted
+- users, sessions and one-time links can be written, users cannot be deleted
 - company data is NOT readable
 
 Prints one line per check. Exit code 0 only if every check passes.
@@ -116,6 +117,9 @@ def check_reader() -> None:
         expect_denied(conn, "read report edits app.report_edits", "SELECT * FROM app.report_edits LIMIT 1")
         expect_denied(conn, "read final reports app.final_reports", "SELECT * FROM app.final_reports LIMIT 1")
         expect_denied(conn, "read dashboards app.dashboard_cards", "SELECT * FROM app.dashboard_cards LIMIT 1")
+        expect_denied(conn, "read users app.users", "SELECT * FROM app.users LIMIT 1")
+        expect_denied(conn, "read sessions app.sessions", "SELECT * FROM app.sessions LIMIT 1")
+        expect_denied(conn, "read one-time links app.user_links", "SELECT * FROM app.user_links LIMIT 1")
         expect_denied(conn, "create table", "CREATE TABLE analytics.hack (id int)")
         expect_denied(conn, "create temp table", "CREATE TEMP TABLE hack (id int)")
         expect_denied(conn, "delete through a view", "DELETE FROM analytics.orders")
@@ -178,7 +182,21 @@ def check_writer() -> None:
             report(False, "write workflow checkpoints", str(exc).splitlines()[0])
         finally:
             conn.rollback()
+        try:
+            user_id = conn.execute("INSERT INTO app.users (email, name, role) "
+                                   "VALUES ('verify@example.invalid', 'verify', 'viewer') RETURNING id").fetchone()[0]
+            conn.execute("INSERT INTO app.sessions (token_hash, user_id, expires_at) VALUES ('verify', %s, now())", [user_id])
+            conn.execute("DELETE FROM app.sessions WHERE user_id = %s", [user_id])
+            conn.execute("INSERT INTO app.user_links (user_id, token_hash, expires_at) VALUES (%s, 'verify', now())", [user_id])
+            conn.execute("DELETE FROM app.user_links WHERE user_id = %s", [user_id])
+            conn.execute("UPDATE app.users SET active = false WHERE id = %s", [user_id])
+            report(True, "write user, session and one-time link (rolled back)")
+        except psycopg.Error as exc:
+            report(False, "write users", str(exc).splitlines()[0])
+        finally:
+            conn.rollback()
         conn.autocommit = True
+        expect_denied(conn, "delete users", "DELETE FROM app.users")
         expect_denied(conn, "delete run history", "DELETE FROM app.runs")
         expect_denied(conn, "delete analyses", "DELETE FROM app.analyses")
         expect_denied(conn, "change chat messages", "UPDATE app.analysis_messages SET content = ''")

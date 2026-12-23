@@ -24,12 +24,12 @@ POST   /dashboards/{id}/messages         ask (also .../{message_id}/accept and .
 
 Every card is a stored result: opening the page runs no query and calls no AI. Filters run the
 approved SQL of the cards with one more condition, read-only as always; anybody who can see
-the dashboard can filter it, saving the filters for everybody needs the access code. The daily job refreshes
+the dashboard can filter it, saving the filters for everybody needs the role Member. The daily job refreshes
 the numbers; when it has not run yet, the page asks for the refresh after it has opened. The chat
 answers from the cards and the analyses behind them; when a question needs other numbers it
-offers a new analysis, which starts only when the user accepts. Reading stays open to demo
-visitors, and so does the refresh that is due (once a day, whoever opens the page first);
-every change, every question and a refresh on demand needs the access code.
+offers a new analysis, which starts only when the user accepts. Every role can read, and the
+refresh that is due runs for whoever opens the page first (once a day); every change, every
+question and a refresh on demand needs the role Member.
 """
 
 from collections.abc import Iterator
@@ -55,14 +55,15 @@ from app.reports import ReportEditError, ReportNotAvailableError
 
 from .analyses import check_message, check_text_length
 from .deps import (
-    AccessCode,
+    NEEDS_MEMBER,
     DashboardBuilderDep,
     DashboardChatDep,
     DashboardFiltersDep,
     DashboardRefresherDep,
     DashboardsDep,
     SettingsDep,
-    require_access_code,
+    require_member,
+    require_member_to_force,
 )
 from .schemas import (
     DashboardCardAdded,
@@ -84,9 +85,10 @@ router = APIRouter(prefix="/dashboards", tags=["dashboards"])
 
 NOT_FOUND = {404: {"description": "No such dashboard, card or run."}}
 CHANGE = {
-    "dependencies": [Depends(require_access_code)],
-    "responses": {**NOT_FOUND, 401: {"description": "This demo needs an access code (DEMO_ACCESS_CODE is set)."}},
+    "dependencies": [Depends(require_member)],
+    "responses": {**NOT_FOUND, **NEEDS_MEMBER},
 }
+FORCE = {**CHANGE, "dependencies": [Depends(require_member_to_force)]}
 ADD = {
     "dependencies": CHANGE["dependencies"],
     "responses": {
@@ -171,17 +173,14 @@ def remove_card(dashboard_id: UUID, card_id: UUID, dashboards: DashboardsDep) ->
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.post("/{dashboard_id}/refresh", response_model=DashboardView, responses=CHANGE["responses"])
+@router.post("/{dashboard_id}/refresh", response_model=DashboardView, **FORCE)
 def refresh_dashboard(dashboard_id: UUID, dashboards: DashboardsDep, refresher: DashboardRefresherDep,
-                      filters: DashboardFiltersDep, settings: SettingsDep, x_access_code: AccessCode = None,
-                      force: bool = False) -> DashboardView:
+                      filters: DashboardFiltersDep, force: bool = False) -> DashboardView:
     """Run the stored queries again for the newest data, with their dates moved. No AI.
 
     Only cards that are due, at most once in 12 hours. force=true: all of them now; needs the
-    access code. A card that cannot be refreshed keeps its numbers and says why (refresh_error).
+    role Member. A card that cannot be refreshed keeps its numbers and says why (refresh_error).
     """
-    if force:
-        require_access_code(settings, x_access_code)
     with _http_errors():
         refresher.refresh(dashboard_id, force=force)
         if force:
@@ -189,15 +188,13 @@ def refresh_dashboard(dashboard_id: UUID, dashboards: DashboardsDep, refresher: 
         return dashboards.view(dashboard_id)
 
 
-@router.post("/{dashboard_id}/insights", response_model=DashboardInsights, responses=CHANGE["responses"])
+@router.post("/{dashboard_id}/insights", response_model=DashboardInsights, **FORCE)
 def write_insights(dashboard_id: UUID, dashboards: DashboardsDep, refresher: DashboardRefresherDep,
-                   settings: SettingsDep, x_access_code: AccessCode = None, force: bool = False) -> DashboardInsights:
+                   force: bool = False) -> DashboardInsights:
     """Write about the cards whose numbers or brief changed: one LLM call, at most once in 12 hours.
 
-    force=true: now; needs the access code. When nothing changed, there is no call.
+    force=true: now; needs the role Member. When nothing changed, there is no call.
     """
-    if force:
-        require_access_code(settings, x_access_code)
     with _http_errors():
         error = refresher.write_insights(dashboard_id, force=force)
         return DashboardInsights(dashboard=dashboards.view(dashboard_id), error=error)

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   calculationSource, chartEditMark, continueNode, FINAL_TAB, finalReportMark, mainRun, resultRuns, runLabel, runNote,
 } from '../state/chat';
+import { useCanWork } from '../state/session';
 import { useFinalReport } from '../state/useFinalReport';
 import { endedWithoutResult, FINAL_RUN_STATUSES, insightReport, isFinished, isUnanswerable, openApproval } from '../state/runState';
 import ApprovalCard from './ApprovalCard';
@@ -285,6 +286,7 @@ function DecisionBubble({ decision, plan }) {
 
 /** The end of the run: the full report and the SQL behind it, or why there is no answer. */
 function Result({ state, dataset, chartRevision, continueFrom, onRunAgain, onFollowUp }) {
+  const canWork = useCanWork();
   const report = insightReport(state);
 
   if (!report) {
@@ -320,7 +322,7 @@ function Result({ state, dataset, chartRevision, continueFrom, onRunAgain, onFol
           <SqlDetails state={state} />
         </details>
       </Report>
-      {report.follow_up_questions?.length > 0 && (
+      {canWork && report.follow_up_questions?.length > 0 && (
         <div className="ask-next">
           <div className="muted small">Ask your analyst next</div>
           <div className="chips">

@@ -7,7 +7,7 @@ import { CloseIcon, FilterIcon } from './icons';
 
 /**
  * The filters of the whole dashboard, with the slicer for its period, and the click on a chart that filters the others.
- * They act for the person who looks; "Save for everyone" keeps them (onSave, needs the access code).
+ * They act for the person who looks; "Save for everyone" keeps them (onSave; null for a viewer).
  */
 export default function FilterBar({ filters: state, view, saving, onSave }) {
   const { options, active, changed, click, busy, error } = state;
@@ -40,10 +40,12 @@ export default function FilterBar({ filters: state, view, saving, onSave }) {
       {changed && (
         <span className="filter-save">
           <button type="button" className="link-btn small" onClick={state.reset}>Reset</button>
-          <button type="button" className="link-btn small" disabled={saving} onClick={onSave}
-            title="The dashboard opens with these filters for everybody, and its daily insights are about them">
-            {saving ? 'Saving…' : 'Save for everyone'}
-          </button>
+          {onSave && (
+            <button type="button" className="link-btn small" disabled={saving} onClick={onSave}
+              title="The dashboard opens with these filters for everybody, and its daily insights are about them">
+              {saving ? 'Saving…' : 'Save for everyone'}
+            </button>
+          )}
         </span>
       )}
       {sliced && (

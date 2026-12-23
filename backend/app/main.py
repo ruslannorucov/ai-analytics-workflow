@@ -12,9 +12,10 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 
 from app import __version__
+from app.auth import AuthService, UserRepository
 from app.config import Settings, get_settings
 from app.dashboards import DashboardBuilder, DashboardFilters, DashboardService
 from app.datasets import DatasetCatalog
@@ -24,7 +25,21 @@ from app.workflow.checkpoints import close_checkpointer, create_postgres_checkpo
 from app.workflow.executor import RunExecutor
 from app.workflow.runner import WorkflowRunner
 
-from .api import analyses, capability_gaps, dashboards, datasets, events, health, reports, runs, uploads, workflow
+from .api import (
+    analyses,
+    auth,
+    capability_gaps,
+    dashboards,
+    datasets,
+    events,
+    health,
+    reports,
+    runs,
+    uploads,
+    users,
+    workflow,
+)
+from .api.deps import forbid_cross_site, require_owner, require_viewer
 from .api.errors import register_error_handlers
 from .web import ApiPrefixMiddleware, mount_frontend
 
@@ -45,6 +60,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # One Data Source per dataset template, all read-only (M1: restaurant and e-commerce).
         app.state.datasets = DatasetCatalog.from_settings(app_settings)
         app.state.run_repository = RunRepository(app_settings.app_database_url.get_secret_value())
+        code = app_settings.setup_code
+        app.state.auth = AuthService(UserRepository(app.state.run_repository.transaction),
+                                     setup_code=code.get_secret_value() if code else None)
+        if app_settings.access_mode == "open":
+            logger.warning("ACCESS_MODE=open: everybody who reaches this server may do everything")
         # Uploaded Excel/CSV files are datasets too, read with DuckDB (M1 Excel Agent).
         app.state.datasets.attach_uploads(app.state.run_repository, max_rows=app_settings.sql_max_rows,
                                           timeout_seconds=app_settings.sql_timeout_seconds)
@@ -79,18 +99,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         version=__version__,
         description="Submit an analytical question and follow the AI agents that answer it.",
         lifespan=lifespan,
+        dependencies=[Depends(forbid_cross_site)],
     )
     register_error_handlers(app)
-    app.include_router(health.router)
-    app.include_router(workflow.router)
-    app.include_router(datasets.router)
-    app.include_router(dashboards.router)
-    app.include_router(analyses.router)
-    app.include_router(runs.router)
-    app.include_router(reports.router)
-    app.include_router(events.router)
-    app.include_router(capability_gaps.router)
-    app.include_router(uploads.router)
+    app.include_router(health.router)  # open: the hosting and the monitor ask it
+    app.include_router(auth.router)  # open: the login itself
+    for module in (workflow, datasets, dashboards, analyses, runs, reports, events, capability_gaps, uploads):
+        app.include_router(module.router, dependencies=[Depends(require_viewer)])
+    app.include_router(users.router, dependencies=[Depends(require_owner)])
     # One address for everything (Phase 7): /api/... reaches the routes above,
     # every other path is the built web interface, when there is one.
     app.add_middleware(ApiPrefixMiddleware)

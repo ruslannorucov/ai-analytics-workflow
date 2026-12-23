@@ -120,8 +120,15 @@ workflow: your question, its task, "Back to the main analysis" and "Open the cha
 While a run of the analysis works, the input waits ("The analysis is working");
 the server answers 409 then too. The "Ask your analyst next" buttons under the
 result, and the same suggestions in an empty chat, send the question to the chat.
-On the public demo the chat asks for the access code like a new analysis does,
-then sends the question again.
+A viewer can read the chat but not write in it.
+
+## Logins (M2)
+
+`Root.jsx` asks `GET /auth/session` first and shows the login page or the app. Any request that is
+answered with 401 or 403 makes it ask again, so an ended login or a changed role shows at once.
+Components call `useCanWork()` to leave out the buttons a viewer cannot use. The token of a one-time
+link stands behind the `#` of the address, which browsers do not send to the server. See
+[logins.md](logins.md).
 
 ## Dashboards (M1)
 
@@ -222,13 +229,14 @@ frontend/
       client.js         fetch wrappers for every endpoint
       useRunStream.js   one run: record + SSE events (EventSource)
     state/
+      session.js        who is logged in and what they may do, one-time links, tested
       runState.js       events -> screen state (+ selectors), tested
       runState.test.js  tests with the events of a real recorded run
       location.js       #analysis=<id> or #dashboard=<id> in the URL (older #run=<id> links still open), tested
       dashboard.js      a dashboard without React: what is added, groups of cards, long lists,
                         the draft of the Edit mode, the search of "Add chart", tested
       chat.js           chat rules without React: busy, invitation, message order, tested
-      useChat.js        any recorded chat: messages, send, try again, access code
+      useChat.js        any recorded chat: messages, send, try again
       useAnalysisChat.js the chat of the open analysis
       useDashboardChat.js the chat of the open dashboard
       filters.js        filters without React: chips, menus, clicks, what is sent, tested
@@ -244,9 +252,13 @@ frontend/
       charts.js         chart data from query rows, as in the PDF; edit helpers, tested
       chartColors.js    a chart's colour rule -> series and bar colours, as in the PDF; tested
     components/
+      AccessPages.jsx   the pages before a login: log in, first owner, one-time link
+      AccountMenu.jsx   the person at the top right: password, log out, Users
+      UsersDialog.jsx   who has access: invite, role, new link, switch off (owners)
+      ViewerHome.jsx    the first page of a viewer
       Sidebar.jsx       dashboards, analyses, data sources (folded)
       Header.jsx        title with rename, theme switch
-      NewAnalysis.jsx   brief, dataset cards, file upload, sample briefs, access code
+      NewAnalysis.jsx   brief, dataset cards, file upload, sample briefs
       FilePreview.jsx   an uploaded file: sheets, period, masked columns, remove
       AnalysisView.jsx  one analysis: brief, canvas, reviews, result
       NewDashboard.jsx  a new dashboard: from a brief, or empty
@@ -371,9 +383,8 @@ With a file selected, the new analysis screen shows what the server found
 columns were masked, by their original headers ("Names (Müştəri adı); E-mail
 addresses (Email)"). "Remove file" calls `DELETE /uploads/{id}`; analyses about
 the file keep their results and show it as "Removed file". A file has no sample
-questions of its own, so two briefs that fit any file are offered. On the public
-demo, uploading and removing need the access code; the upload is tried again
-after it is entered.
+questions of its own, so two briefs that fit any file are offered. Uploading and
+removing need the role Member.
 
 The workflow picture of a run depends on its data (`workflowFor` in
 `state/workflow.js`): nodes marked `only_for` in `GET /workflow` are left out of

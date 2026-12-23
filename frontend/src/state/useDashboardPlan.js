@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { buildPlan, discardPlan, getPlan, planDashboard, retryPlanItem } from '../api/client';
-import { NEEDS_CODE } from '../components/format';
 import { landed } from './plan';
 
 const POLL_MS = 3000;
@@ -50,7 +49,7 @@ export function useDashboardPlan(id, view, onLanded) {
       take(await call());
       return true;
     } catch (err) {
-      setError(err.status === 401 ? NEEDS_CODE : err.message);
+      setError(err.message);
       return false;
     } finally {
       setBusy(null);

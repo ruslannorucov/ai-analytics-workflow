@@ -18,6 +18,7 @@ from app.main import create_app
 from app.models.agent_outputs import ChartColors, ChartSpec, InsightOutput, Metric, OrchestratorOutput, SqlAnalysisOutput
 from app.models.enums import RunStatus, StepStatus
 from app.reports import ReportEditError, ReportNotAvailableError
+from logins import cookie
 from test_chat import add_result, finished_analysis
 from test_reports import ANALYSIS, PLAN, QUERY, REPORT
 
@@ -273,10 +274,10 @@ def test_which_dashboards_use_an_analysis(dashboards, repository, run):
 
 
 def test_dashboard_api(db_settings, run):
-    code = {"X-Access-Code": "open-sesame"}
     chart = {"run_id": str(run.id), "chart": LINE.model_dump(mode="json")}
     number = {"run_id": str(run.id), "metric": NUMBER}
-    with TestClient(create_app(load_settings(demo_access_code="open-sesame"))) as client:
+    with TestClient(create_app(load_settings(access_mode="public_view"))) as client:
+        code = cookie(client)
         assert client.post("/dashboards", json={"title": "Sales"}).status_code == 401
         assert client.post("/dashboards", json={"title": "  "}, headers=code).status_code == 422
         created = client.post("/dashboards", json={"title": " Branch   sales ", "card": chart}, headers=code)
@@ -293,7 +294,7 @@ def test_dashboard_api(db_settings, run):
         missing = {**number, "run_id": str(uuid.uuid4())}
         assert client.post(f"{url}/cards", json=missing, headers=code).status_code == 404
 
-        page = client.get(url).json()  # reading needs no code
+        page = client.get(url).json()  # reading needs no login
         assert [c["size"] for c in page["cards"]] == ["number", "wide"]
         assert page["cards"][1]["query"]["sample_rows"] == QUERY.sample_rows
         assert client.get("/dashboards").json()["items"][0] == {
@@ -328,7 +329,7 @@ def test_dashboard_api(db_settings, run):
 def test_an_analysis_remembers_the_dashboard_it_was_started_for(db_settings, dashboards, repository, monkeypatch):
     started = []
     dashboard = dashboards.create("Deliveries")
-    with TestClient(create_app(load_settings(demo_access_code=""))) as client:
+    with TestClient(create_app(load_settings())) as client:
         monkeypatch.setattr(client.app.state.run_executor, "start", started.append)
         body = {"brief": "[test] For a dashboard", "dataset": "ecommerce", "dashboard_id": str(dashboard.id)}
         created = client.post("/analyses", json=body)

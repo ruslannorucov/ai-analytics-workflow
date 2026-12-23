@@ -1,7 +1,9 @@
 import { useState } from 'react';
 
+import { useCanWork } from '../state/session';
 import { shortName, statusInfo } from './format';
 import { RunAgainIcon, StopIcon } from './icons';
+import StatusPill from './StatusPill';
 
 /** Sends an action once at a time and keeps its error. */
 function useAction(action) {
@@ -30,10 +32,12 @@ const ActionError = ({ error }) =>
 /**
  * The status of a run that has not ended, and the way to stop it, in one button: a turning
  * ring (a still dot while the run waits for you), what the run is doing, and a stop square.
- * Pressing it stops the run.
+ * Pressing it stops the run. For a viewer it is only the status.
  */
 export function RunStatusButton({ status, stopping, onStop }) {
+  const canWork = useCanWork();
   const { sent, error, press } = useAction(onStop);
+  if (!canWork) return <StatusPill status={status} />;
   const ending = stopping || sent;
   const info = statusInfo(status);
   const label = ending ? 'Stopping…' : status === 'pending' ? 'Queued' : info.label;
