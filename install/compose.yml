@@ -1,0 +1,133 @@
+# The platform on one server: its own database, the application and two nightly jobs.
+# Run it through ./analytics.sh, which passes settings.env and package.env to it.
+#
+#   db       PostgreSQL with the platform's own data (users, analyses, dashboards)
+#   setup    creates the roles and updates the tables, then ends; the application waits for it
+#   app      the interface and the API, the only service with an open port
+#   refresh  every night: today's numbers on every dashboard
+#   backup   every night, after the refresh: one file in backups/
+name: analytics
+
+x-service: &service
+  pull_policy: never          # the images come with the package; nothing is downloaded
+  restart: unless-stopped
+  init: true
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: {max-size: 10m, max-file: "5"}
+
+x-app: &app
+  <<: *service
+  image: ${APP_IMAGE:?use ./analytics.sh}
+  cap_drop: [ALL]
+  read_only: true
+  tmpfs: ["/tmp:size=1g,mode=1777"]   # uploaded files are opened here while they are analysed
+
+x-app-environment: &app-environment
+  ANALYTICS_DATABASE_URL: postgresql://analytics_reader:${ANALYTICS_DB_PASSWORD:?missing in settings.env}@db:5432/analytics
+  APP_DATABASE_URL: postgresql://app_writer:${APP_DB_PASSWORD:?missing in settings.env}@db:5432/analytics
+  TZ: ${TIME_ZONE:-UTC}
+  # Everything below is optional: a value that is missing in settings.env keeps the default.
+  SETUP_CODE: ${SETUP_CODE:-}
+  GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+  LLM_MODEL: ${LLM_MODEL:-}
+  LLM_ALLOWED_MODELS: ${LLM_ALLOWED_MODELS:-}
+  LLM_FALLBACK_MODELS: ${LLM_FALLBACK_MODELS:-}
+  LLM_MAX_TOKENS_PER_RUN: ${LLM_MAX_TOKENS_PER_RUN:-}
+  LLM_DAILY_TOKEN_LIMIT: ${LLM_DAILY_TOKEN_LIMIT:-}
+  MAX_CONCURRENT_RUNS: ${MAX_CONCURRENT_RUNS:-}
+  SQL_MAX_ROWS: ${SQL_MAX_ROWS:-}
+  SQL_TIMEOUT_SECONDS: ${SQL_TIMEOUT_SECONDS:-}
+  UPLOAD_MAX_BYTES: ${UPLOAD_MAX_BYTES:-}
+  SESSION_IDLE_HOURS: ${SESSION_IDLE_HOURS:-}
+  SESSION_MAX_HOURS: ${SESSION_MAX_HOURS:-}
+  CLIENT_IP_HEADER: ${CLIENT_IP_HEADER:-}
+  HTTPS_PROXY: ${HTTPS_PROXY:-}
+  LOG_LEVEL: ${LOG_LEVEL:-}
+  LOG_FORMAT: ${LOG_FORMAT:-}
+
+services:
+  db:
+    <<: *service
+    image: ${DB_IMAGE:?use ./analytics.sh}
+    environment:
+      POSTGRES_DB: analytics
+      POSTGRES_PASSWORD: ${DB_ADMIN_PASSWORD:?missing in settings.env}
+    volumes: ["data:/var/lib/postgresql/data"]
+    networks: [private]
+    shm_size: 256m
+    healthcheck:
+      # Over TCP: while the image creates the database, it answers only on its own socket.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "analytics"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
+  setup:
+    <<: *app
+    restart: "no"
+    command: ["sh", "-c", "python scripts/check_database_urls.py && python scripts/setup_database.py && python scripts/verify_database.py"]
+    environment:
+      <<: *app-environment
+      # Only this service gets the owner of the database. The application never does.
+      DATABASE_ADMIN_URL: postgresql://postgres:${DB_ADMIN_PASSWORD:?missing in settings.env}@db:5432/analytics
+    networks: [private]
+    depends_on:
+      db: {condition: service_healthy}
+
+  app:
+    <<: *app
+    environment:
+      <<: *app-environment
+    ports: ["${BIND_ADDRESS:-127.0.0.1}:${PORT:-8080}:8000"]
+    networks: [private, outside]
+    depends_on:
+      setup: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:8000/api/health', timeout=10)"]
+      interval: 30s
+      timeout: 15s
+      retries: 3
+      start_period: 60s
+      start_interval: 2s
+
+  refresh:
+    <<: *app
+    command: ["python", "scripts/run_daily.py", "${REFRESH_TIME:-03:00}", "python", "scripts/refresh_dashboards.py"]
+    environment:
+      <<: *app-environment
+    networks: [private, outside]
+    depends_on:
+      setup: {condition: service_completed_successfully}
+
+  backup:
+    <<: *service
+    image: ${DB_IMAGE:?use ./analytics.sh}
+    cap_drop: [ALL]
+    read_only: true
+    user: "${HOST_USER:-999:999}"     # the files belong to whoever runs ./analytics.sh
+    entrypoint: ["bash", "/backup.sh"]
+    command: ["daily"]
+    environment:
+      PGHOST: db
+      PGUSER: postgres
+      PGDATABASE: analytics
+      PGOPTIONS: --client-min-messages=warning
+      PGPASSWORD: ${DB_ADMIN_PASSWORD:?missing in settings.env}
+      TZ: ${TIME_ZONE:-UTC}
+      BACKUP_TIME: ${BACKUP_TIME:-04:00}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+    volumes:
+      - ./backup.sh:/backup.sh:ro
+      - ./backups:/backups
+    networks: [private]
+    depends_on:
+      db: {condition: service_healthy}
+
+volumes:
+  data:
+
+networks:
+  private: {internal: true}   # the database cannot be reached from outside and reaches nothing itself
+  outside:                    # the application's way to the AI model, and its open port

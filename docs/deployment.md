@@ -53,6 +53,11 @@ Idle memory use is about 130 MB.
 backend tests against a throwaway PostgreSQL 16 set up with the Phase 1 scripts,
 the frontend tests and build, and a build of the Docker image of each package.
 
+## On a customer's own server
+
+The install package has its own guide: [install/README.md](../install/README.md). How it is made:
+[packages.md](packages.md#hand-it-over-the-install-package).
+
 ## Hosting: Render (free plan)
 
 `render.yaml` is a Render Blueprint: it describes the service so it can be

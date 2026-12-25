@@ -28,6 +28,7 @@ CORE = (
     "scripts/check_database_urls.py",
     "scripts/db_common.py",
     "scripts/refresh_dashboards.py",
+    "scripts/run_daily.py",
     "scripts/setup_database.py",
     "scripts/verify_database.py",
 )
