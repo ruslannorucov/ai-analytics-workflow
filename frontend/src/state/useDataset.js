@@ -12,7 +12,8 @@ function stored() {
 
 /**
  * The dataset new questions are asked about, remembered in the browser.
- * Returns [selected dataset or null while the list loads, select(id)].
+ * Returns [selected dataset, select(id)]; null while the list loads, and on a server without a
+ * dataset of its own until a file is uploaded or picked.
  * An id the server no longer offers falls back to the server's default.
  */
 export function useDataset(datasets) {

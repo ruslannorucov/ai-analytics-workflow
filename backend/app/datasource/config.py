@@ -1,7 +1,7 @@
 """Settings of one analytical data source.
 
 A plain value object: the Data Source Layer does not read environment variables
-itself. The application builds it from its settings (app/config.py, Settings.data_source),
+itself. The application builds it from its settings (app/config.py, Settings.data_source_settings),
 and a future multi-company version can build it from a stored connection instead.
 """
 

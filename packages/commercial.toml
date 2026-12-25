@@ -1,0 +1,3 @@
+# The package of our own service, the live site included: the core with the demo data.
+# Its own modules (customer panel, limits, billing) join this list when they are built.
+modules = ["demos"]

@@ -257,7 +257,7 @@ def test_unanswerable_question_needs_no_plan_approval(make_runner):
 
 
 def test_chat_runs_skip_plan_approval(make_runner, repository):
-    analysis, _ = repository.create_analysis(QUESTION, "test-model")
+    analysis, _ = repository.create_analysis(QUESTION, "test-model", "ecommerce")
     run = repository.create_run("[test] Only the last month?", "test-model", analysis_id=analysis.id, trigger="chat")
     runner, _ = make_runner(_answers(), plan_approval=True)
     outcome = runner.start(run.id)
@@ -265,7 +265,7 @@ def test_chat_runs_skip_plan_approval(make_runner, repository):
 
 
 def test_chat_calculation_posts_its_result_in_the_chat(make_runner, repository):
-    analysis, first = repository.create_analysis(QUESTION, "test-model")
+    analysis, first = repository.create_analysis(QUESTION, "test-model", "ecommerce")
     repository.finish_run(first.id, RunStatus.FAILED, error="stopped in test")
     runner, _ = make_runner({"OrchestratorDecision": [PLAN, PLAN], "SqlProposal": [SQL, SQL], "InsightReport": [REPORT]})
 
@@ -287,7 +287,7 @@ def test_chat_calculation_posts_its_result_in_the_chat(make_runner, repository):
 
 
 def test_a_calculation_the_data_cannot_answer_is_answered_in_the_chat(make_runner, repository):
-    analysis, first = repository.create_analysis(QUESTION, "test-model")
+    analysis, first = repository.create_analysis(QUESTION, "test-model", "ecommerce")
     repository.finish_run(first.id, RunStatus.FAILED, error="stopped in test")
     reason = "Customer names are masked, so one customer cannot be found by name."
     runner, _ = make_runner({"OrchestratorDecision": [OrchestratorDecision(answerable=False, reason=reason)]})

@@ -39,7 +39,7 @@ def repository(db_settings):
 @pytest.fixture(scope="session")
 def data_source(db_settings):
     """The read-only Data Source of the e-commerce (Olist) dataset."""
-    source = create_data_source(db_settings.data_source)
+    source = create_data_source(db_settings.data_source_settings("ecommerce"))
     try:
         source.get_schema()
     except DataSourceConnectionError as exc:

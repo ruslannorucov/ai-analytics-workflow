@@ -1,9 +1,12 @@
 """Load the dataset templates and give each dataset its own Data Source.
 
     catalog = DatasetCatalog.from_settings(settings)
-    catalog.ids                       # ["restaurant", "ecommerce"]
-    template = catalog.get("restaurant")
-    source = catalog.data_source("restaurant")   # read-only, schema restaurant_analytics
+    catalog.ids                       # ["sales", "support"]
+    template = catalog.get("sales")
+    source = catalog.data_source("sales")   # read-only, the schema of its template
+
+The templates come with the installed modules (app/modules.py). A package without any
+starts with no dataset: people then analyse the files they upload.
 
 Every dataset uses the same read-only connection (ANALYTICS_DATABASE_URL) with
 its own schema, so the SQL guard of a run lets the agents read only that
@@ -24,12 +27,11 @@ from typing import Protocol
 from pydantic import ValidationError
 
 from app.datasource import DataSource, DataSourceSettings, create_data_source
+from app.modules import installed_modules
 
 from .model import DatasetTemplate
 
 logger = logging.getLogger(__name__)
-
-TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
 
 #: Creates the Data Source of one dataset (tests pass their own).
 SourceFactory = Callable[[DatasetTemplate], DataSource]
@@ -69,9 +71,20 @@ def load_template(path: Path) -> DatasetTemplate:
     return template
 
 
-def load_templates(directory: Path = TEMPLATES_DIR, enabled: Iterable[str] | None = None) -> list[DatasetTemplate]:
-    """The templates in `directory`, in the order of `enabled` (all files, by name, when None)."""
-    available = {path.stem: path for path in sorted(directory.glob("*.toml"))}
+def template_files() -> dict[str, Path]:
+    """The template file of every dataset that the installed modules bring, by dataset id."""
+    files: dict[str, Path] = {}
+    for module in installed_modules():
+        for path in module.datasets_dir.glob("*.toml"):
+            if path.stem in files:
+                raise DatasetError(f"Two modules have a dataset template {path.name}.")
+            files[path.stem] = path
+    return dict(sorted(files.items()))
+
+
+def load_templates(enabled: Iterable[str] | None = None) -> list[DatasetTemplate]:
+    """The installed templates, in the order of `enabled` (all of them, by name, when None or empty)."""
+    available = template_files()
     wanted = list(enabled) if enabled else sorted(available)
     unknown = [name for name in wanted if name not in available]
     if unknown:
@@ -81,19 +94,26 @@ def load_templates(directory: Path = TEMPLATES_DIR, enabled: Iterable[str] | Non
     return [load_template(available[name]) for name in wanted]
 
 
+def default_dataset(settings) -> str | None:
+    """DEFAULT_DATASET, or else the first default of an installed module that this server offers."""
+    if settings.default_dataset:
+        return settings.default_dataset
+    offered = settings.datasets or list(template_files())
+    return next((m.default_dataset for m in installed_modules() if m.default_dataset in offered), None)
+
+
 class DatasetCatalog:
     """The datasets this server offers, with one lazily created Data Source each."""
 
     def __init__(self, templates: list[DatasetTemplate], source_factory: SourceFactory, default: str | None = None):
-        if not templates:
-            raise DatasetError("No datasets are configured.")
         self._templates = {template.id: template for template in templates}
         if len(self._templates) != len(templates):
             raise DatasetError("Two dataset templates have the same id.")
-        self.default_id = default or templates[0].id
-        if self.default_id not in self._templates:
+        # None: this server has no dataset of its own, only the files people upload.
+        self.default_id = default or next(iter(self._templates), None)
+        if self.default_id is not None and self.default_id not in self._templates:
             raise UnknownDatasetError(
-                f"DEFAULT_DATASET {self.default_id!r} is not one of the datasets: {', '.join(self._templates)}."
+                f"DEFAULT_DATASET {self.default_id!r} is not one of the datasets: {self._names()}."
             )
         self._factory = source_factory
         self._sources: dict[str, DataSource] = {}
@@ -112,13 +132,13 @@ class DatasetCatalog:
     def from_settings(cls, settings) -> "DatasetCatalog":
         """The datasets of DATASETS, on ANALYTICS_DATABASE_URL.
 
-        DATASETS empty: every bundled template, the default dataset first.
+        DATASETS empty: every installed template, the default dataset first.
         """
+        default = default_dataset(settings)
         templates = load_templates(enabled=settings.datasets or None)
         if not settings.datasets:
-            templates.sort(key=lambda t: t.id != settings.default_dataset)  # stable: the rest by name
-        return cls(templates, lambda t: create_data_source(settings.data_source_settings(t)),
-                   default=settings.default_dataset)
+            templates.sort(key=lambda t: t.id != default)  # stable: the rest by name
+        return cls(templates, lambda t: create_data_source(settings.data_source_settings(t)), default=default)
 
     @property
     def ids(self) -> list[str]:
@@ -128,12 +148,21 @@ class DatasetCatalog:
     def templates(self) -> list[DatasetTemplate]:
         return list(self._templates.values())
 
+    def choose(self, dataset_id: str | None) -> DatasetTemplate:
+        """The dataset of a new run: the one it names, or else the default."""
+        if chosen := dataset_id or self.default_id:
+            return self.get(chosen)
+        raise UnknownDatasetError("No data source was chosen. Upload an Excel or CSV file, or pick a data source.")
+
+    def _names(self) -> str:
+        return ", ".join(self._templates) or "none"
+
     def get(self, dataset_id: str) -> DatasetTemplate:
         if dataset_id in self._templates:
             return self._templates[dataset_id]
         if dataset_id.startswith(FILE_PREFIX) and self._uploads is not None:
             return self._file_template(dataset_id)
-        raise UnknownDatasetError(f"Unknown dataset {dataset_id!r}. Available: {', '.join(self._templates)}.")
+        raise UnknownDatasetError(f"Unknown dataset {dataset_id!r}. Available: {self._names()}.")
 
     def name_of(self, dataset_id: str) -> str:
         """The name to show for a dataset that a stored result came from, also when it is gone."""

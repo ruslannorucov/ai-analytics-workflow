@@ -1,12 +1,13 @@
 """Verify the restaurant demo (M1): data, planted issues and access rules.
 
 Usage (from the backend/ folder, after load_restaurant.py):
-    python scripts/verify_restaurant.py
+    python modules/demos/scripts/verify_restaurant.py
 
 Checks, as the admin role:
 - every table has exactly the rows the generator makes for the loaded days
   (the generator is deterministic, so the expected counts are recomputed here)
 - the planted data quality issues are there, so the Data Quality Agent has something to find
+- only the expected roles have privileges on its schemas
 - the size of the demo, against Supabase's 500 MB free quota
 Checks, as analytics_reader (the role AI agents use):
 - every restaurant_analytics view can be read; a sample sales query works
@@ -16,12 +17,15 @@ Prints one line per check. Exit code 0 only if every check passes.
 """
 
 import sys
+from pathlib import Path
 
 import psycopg
 
-import restaurant_demo as demo
-from db_common import connect, describe, load_env
-from verify_database import expect_denied, report, results
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+
+import restaurant_demo as demo  # noqa: E402
+from db_common import connect, describe  # noqa: E402
+from verify_database import check_grantees, expect_denied, report, run_checks  # noqa: E402
 
 VIEWS = ["branches", "customers", "daily_branch_sales", "labor_daily", "menu_items", "menu_price_history",
          "order_lines", "orders", "payments", "reservations", "staff"]
@@ -32,7 +36,7 @@ def check_admin() -> None:
     with connect("DATABASE_ADMIN_URL", autocommit=True) as conn:
         first, last = conn.execute("SELECT min(shift_date), max(shift_date) FROM restaurant.shifts").fetchone()
         if first is None:
-            report(False, "restaurant data loaded", "no data; run scripts/load_restaurant.py")
+            report(False, "restaurant data loaded", "no data; run modules/demos/scripts/load_restaurant.py")
             return
         report(first == demo.START, "loaded days", f"{first} to {last}")
         expected = demo.generate(demo.START, last)
@@ -66,6 +70,7 @@ def check_admin() -> None:
             "WHERE n.nspname = 'restaurant'"
         ).fetchone()[0]
         report(size < 150 * 1024**2, "size of the restaurant demo", f"{size / 1024**2:.0f} MB (limit 150 MB)")
+        check_grantees(conn, "restaurant", "restaurant_analytics")
 
 
 def check_reader() -> None:
@@ -101,17 +106,5 @@ def check_reader() -> None:
                       "SET LOCAL transaction_read_only = off; DELETE FROM restaurant_analytics.customers")
 
 
-def main() -> int:
-    load_env()
-    for check in (check_admin, check_reader):
-        try:
-            check()
-        except psycopg.Error as exc:  # no connection, or migrations 007/008 not applied
-            report(False, f"{check.__name__}", f"{type(exc).__name__}: {str(exc).splitlines()[0]}")
-    passed = sum(results)
-    print(f"\n{passed}/{len(results)} checks passed.")
-    return 0 if passed == len(results) else 1
-
-
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(run_checks(check_admin, check_reader))

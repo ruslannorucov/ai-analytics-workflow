@@ -127,7 +127,7 @@ def test_only_recorded_results_can_be_added(dashboards, repository, run):
         dashboards.add_card(dashboard.id, run.id, metric="q1_invented")
     with pytest.raises(RunNotFoundError):
         dashboards.add_card(dashboard.id, uuid.uuid4(), chart=LINE)
-    _, unfinished = repository.create_analysis("[test] Not started", "test-model")
+    _, unfinished = repository.create_analysis("[test] Not started", "test-model", "ecommerce")
     with pytest.raises(ReportNotAvailableError):
         dashboards.add_card(dashboard.id, unfinished.id, chart=LINE)
     assert dashboards.view(dashboard.id).cards == []
@@ -231,7 +231,7 @@ def test_results_that_can_be_added(dashboards, repository, run):
     repository.add_report_edit(file_run.id, [BARS.model_dump(mode="json")], "panel", 0)
     deleted = result_of(repository, "restaurant")
     repository.hide_analysis(deleted.analysis_id)
-    repository.create_analysis("[test] Not started", "test-model")
+    repository.create_analysis("[test] Not started", "test-model", "ecommerce")
     dashboard = dashboards.create("Deliveries", file_run.id, chart=BARS)
     dashboards.add_card(dashboard.id, run.id, metric=NUMBER)
     dashboards.edit(dashboard.id, cards=[

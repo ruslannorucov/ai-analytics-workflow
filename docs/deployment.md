@@ -13,7 +13,10 @@ Browser ──> https://<app address>/          built React interface (frontend/
 The `Dockerfile` at the repository root builds everything into one image:
 
 1. Stage `frontend` (Node): `npm ci` and `npm run build` make the static files.
-2. Final stage (Python 3.12 slim): the backend, its dependencies and the built
+2. Stage `package`: `packages/build.py` takes the core and the modules of one package
+   (`--build-arg PACKAGE=bank`; without it `commercial`, which is what Render builds).
+   See [packages.md](packages.md).
+3. Final stage (Python 3.12 slim): that package, its dependencies and the built
    files from stage 1. Node is not in the final image.
 
 FastAPI serves both parts (`backend/app/web.py`):
@@ -48,7 +51,7 @@ Idle memory use is about 130 MB.
 
 `.github/workflows/ci.yml` runs on every pull request and push to `main`: the
 backend tests against a throwaway PostgreSQL 16 set up with the Phase 1 scripts,
-the frontend tests and build, and a build of the Docker image.
+the frontend tests and build, and a build of the Docker image of each package.
 
 ## Hosting: Render (free plan)
 

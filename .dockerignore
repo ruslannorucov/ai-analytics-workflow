@@ -10,4 +10,5 @@ data
 **/__pycache__
 **/.pytest_cache
 backend/tests
+backend/evals
 *.md

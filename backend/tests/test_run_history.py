@@ -24,7 +24,7 @@ PLAN_OUTPUT = OrchestratorOutput(
 
 @pytest.fixture
 def run(repository):
-    return repository.create_run("[test] Why did delivery delays increase?", "test-model")
+    return repository.create_run("[test] Why did delivery delays increase?", "test-model", "ecommerce")
 
 
 def test_new_run_is_pending(repository, run):
@@ -161,7 +161,7 @@ def test_analysis_with_runs_in_order(repository):
 
 
 def test_an_analysis_is_shown_by_its_main_result(repository):
-    analysis, main = repository.create_analysis("[test] Main result", "test-model")
+    analysis, main = repository.create_analysis("[test] Main result", "test-model", "ecommerce")
 
     def shown():
         [item] = [a for a in repository.list_analyses(limit=100) if a.id == analysis.id]
@@ -202,7 +202,7 @@ def test_run_without_analysis_gets_one(repository, run):
 
 
 def test_hidden_analysis_hides_its_runs(repository):
-    analysis, first = repository.create_analysis("[test] Monthly sales", "test-model")
+    analysis, first = repository.create_analysis("[test] Monthly sales", "test-model", "ecommerce")
     with pytest.raises(RunStillActiveError):
         repository.hide_analysis(analysis.id)
     repository.finish_run(first.id, RunStatus.FAILED, error="stopped in test")

@@ -3,7 +3,7 @@
 A bundled dataset says it in its template: its dimensions (branch, channel) and its event dates. For an
 uploaded file every text column is a field, except those with masked personal data.
 
-A field has one name for all data sources: with "branch" in the restaurant data and in an Excel
+A field has one name for all data sources: with "branch" in a database and in an Excel
 file, one filter acts on the cards of both.
 """
 

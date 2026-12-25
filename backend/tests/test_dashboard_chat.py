@@ -151,7 +151,7 @@ def test_it_reads_the_other_results_of_the_analyses_behind_the_cards(repository,
     add_result(repository, analysis, "[test] Late rate by state.")
     failed = repository.create_run("[test] It failed.", "test-model", analysis_id=analysis.id, trigger="chat")
     repository.finish_run(failed.id, RunStatus.FAILED, error="stopped in test")
-    _, finished = repository.create_analysis("[test] Started from the chat", "test-model", for_dashboard_id=dashboard.id)
+    _, finished = repository.create_analysis("[test] Started from the chat", "test-model", "ecommerce", for_dashboard_id=dashboard.id)
     basis = read_dashboard(dashboards.view(dashboard.id), repository, datasets)
     assert "[test] Late rate by state." in basis.text and "[test] It failed." not in basis.text
     assert "Still working, no result yet. Its task: [test] Started from the chat" in basis.text

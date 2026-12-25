@@ -2,12 +2,13 @@
 
 A run analyses one **dataset**. A dataset is a schema of approved views in the
 analytics database plus a **template**: a TOML file with the business knowledge
-the agents need about that data. The server offers two datasets:
+the agents need about that data. The module `demos` brings two datasets
+([packages.md](packages.md)):
 
 | Id | Name | Schema | Template |
 |---|---|---|---|
-| `restaurant` (default) | Restaurant demo | `restaurant_analytics` | [restaurant.toml](../backend/app/datasets/templates/restaurant.toml) |
-| `ecommerce` | Olist e-commerce | `analytics` | [ecommerce.toml](../backend/app/datasets/templates/ecommerce.toml) |
+| `restaurant` (default) | Restaurant demo | `restaurant_analytics` | [restaurant.toml](../backend/modules/demos/datasets/restaurant.toml) |
+| `ecommerce` | Olist e-commerce | `analytics` | [ecommerce.toml](../backend/modules/demos/datasets/ecommerce.toml) |
 
 The user picks the dataset under **Data sources** in the sidebar. The run
 records it (`app.runs.dataset`, migration 009), and every agent of the run works
@@ -125,7 +126,10 @@ gives each dataset its own stored connection; the agents do not change.
 | Variable | Default | Meaning |
 |---|---|---|
 | `DATASETS` | every template | Comma-separated dataset ids this server offers, in this order. |
-| `DEFAULT_DATASET` | `restaurant` | Dataset of a run that names none (`POST /runs` without `dataset`). |
+| `DEFAULT_DATASET` | the module's (`restaurant`) | Dataset of a run that names none (`POST /runs` without `dataset`). |
+
+A package without any template starts too: `GET /datasets` is empty, its `default` is `null`, and
+people analyse the files they upload. A run that names no dataset is then refused (422).
 
 `ANALYTICS_SCHEMA` and `ANALYTICS_ALLOWED_TABLES` are gone: the schema and the
 optional allowlist are now part of each template.
@@ -134,7 +138,8 @@ optional allowlist are now part of each template.
 
 1. Create the schema with approved views and grant `SELECT` to `analytics_reader`
    (as in migrations 002 and 008).
-2. Write `backend/app/datasets/templates/<id>.toml`.
+2. Write `backend/modules/<module>/datasets/<id>.toml`, and put the migration in
+   `backend/modules/<module>/migrations/`.
 3. Run `python -m pytest tests/test_datasets.py`. The tests check that every view
    and column the template names exists, that every dimension's `values` are the
    values in the data, and that every metric, coverage and verified query passes

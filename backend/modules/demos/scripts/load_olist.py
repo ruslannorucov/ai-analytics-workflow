@@ -1,9 +1,9 @@
 """Load the Olist CSV files into the raw "olist" tables.
 
 Usage (from the backend/ folder):
-    python scripts/download_olist.py   # first, if data/raw is empty
+    python modules/demos/scripts/download_olist.py   # first, if data/raw is empty
     python scripts/setup_database.py   # first, creates the tables
-    python scripts/load_olist.py
+    python modules/demos/scripts/load_olist.py
 
 Uses PostgreSQL COPY, which streams each file to the server in one bulk
 operation (much faster than row-by-row INSERTs). The whole load runs in one
@@ -21,7 +21,10 @@ from pathlib import Path
 
 from psycopg import sql
 
-from db_common import DEFAULT_DATA_DIR, OLIST_TABLES, connect, describe, load_env
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+
+from db_common import connect, describe, load_env  # noqa: E402
+from olist_tables import DEFAULT_DATA_DIR, OLIST_TABLES  # noqa: E402
 
 
 def read_header(path: Path) -> list[str]:
@@ -68,7 +71,7 @@ def main() -> int:
     missing = [f for _, f, _ in OLIST_TABLES if not (args.data_dir / f).exists()]
     if missing:
         print(f"[FAIL] missing files in {args.data_dir}: {', '.join(missing)}")
-        print("       Run scripts/download_olist.py first.")
+        print("       Run modules/demos/scripts/download_olist.py first.")
         return 1
 
     print(f"Connecting as {describe('DATABASE_ADMIN_URL')}")

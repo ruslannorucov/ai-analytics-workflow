@@ -3,7 +3,7 @@
     from app.config import get_settings
     from app.datasource import create_data_source
 
-    with create_data_source(get_settings().data_source) as source:
+    with create_data_source(get_settings().data_source_settings("sales")) as source:
         schema = source.get_schema()              # approved views + descriptions
         result = source.execute_query("SELECT ...")  # guarded, read-only, limited
 """

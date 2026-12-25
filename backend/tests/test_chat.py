@@ -35,7 +35,7 @@ BRIEF = "[test] Why did late deliveries rise in 2018?"
 
 def finished_analysis(repository, brief=BRIEF):
     """An analysis whose first run finished with a plan, SQL results and a report."""
-    analysis, run = repository.create_analysis(brief, "test-model")
+    analysis, run = repository.create_analysis(brief, "test-model", "ecommerce")
     _finish(repository, run)
     return analysis, run
 
@@ -169,7 +169,7 @@ def test_busy_and_missing_analyses(chat, repository):
     c = chat()
     with pytest.raises(RunNotFoundError):
         c.reply(uuid.uuid4(), "Hello?")
-    analysis, run = repository.create_analysis(BRIEF, "test-model")  # its first run is still pending
+    analysis, run = repository.create_analysis(BRIEF, "test-model", "ecommerce")  # its first run is still pending
     with pytest.raises(AnalysisBusyError):
         c.reply(analysis.id, "Hello?")
     assert repository.list_messages(analysis.id) == []  # nothing was recorded
@@ -184,7 +184,7 @@ def test_chat_tokens_count_toward_the_daily_budget(chat, repository):
 
 
 def test_context_of_an_analysis_without_results(repository):
-    analysis, run = repository.create_analysis(BRIEF, "test-model")
+    analysis, run = repository.create_analysis(BRIEF, "test-model", "ecommerce")
     repository.finish_run(run.id, RunStatus.FAILED, error="SQL was rejected.")
     calculations = load_calculations(repository, repository.list_analysis_runs(analysis.id))
     text = context_text(analysis, calculations, "Olist")
@@ -404,7 +404,7 @@ def test_run_a_calculation_again(chat, repository, status):
 
 
 def test_run_the_main_analysis_again(chat, repository):
-    analysis, run = repository.create_analysis(BRIEF, "test-model")
+    analysis, run = repository.create_analysis(BRIEF, "test-model", "ecommerce")
     repository.finish_run(run.id, RunStatus.FAILED, error="lite: the daily free quota is used up (429).")
     c = chat()
     again = c.service.retry_run(run.id)

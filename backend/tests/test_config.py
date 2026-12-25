@@ -30,12 +30,10 @@ def env(monkeypatch):
 
 def test_defaults(env):
     settings = env()
-    assert settings.default_dataset == "restaurant"
+    assert settings.default_dataset is None  # the installed module chooses (test_datasets.py)
     assert settings.datasets == []  # every bundled template
     assert settings.sql_max_rows == 1000
     assert settings.available_models == ["gemini-flash-latest"]
-    assert settings.data_source.schema == "restaurant_analytics"
-    assert settings.data_source.allowed_tables is None
 
 
 def test_values_are_converted_to_types(env):
@@ -50,6 +48,7 @@ def test_each_dataset_gets_its_own_schema(env):
     source = settings.data_source_settings("ecommerce")
     assert (source.schema, source.max_rows) == ("analytics", 250)
     assert source.url == URLS["ANALYTICS_DATABASE_URL"]
+    assert settings.data_source_settings("restaurant").allowed_tables is None
 
 
 def test_empty_value_means_not_set(env):
@@ -74,7 +73,7 @@ def test_secrets_are_hidden(env):
     text = repr(settings) + str(settings.model_dump())
     for secret in ("ReaderSecret1", "WriterSecret1", "KeySecret1"):
         assert secret not in text
-    assert "ReaderSecret1" not in repr(settings.data_source)
+    assert "ReaderSecret1" not in repr(settings.data_source_settings("ecommerce"))
 
 
 def test_model_list(env):

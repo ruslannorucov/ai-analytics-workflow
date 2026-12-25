@@ -88,7 +88,7 @@ def check_request(text: str, model: str | None, dataset: str | None, settings: S
             detail=f"Model {model!r} is not available. Available: {', '.join(settings.available_models)}.",
         )
     try:
-        dataset_id = datasets.get(dataset or datasets.default_id).id
+        dataset_id = datasets.choose(dataset).id
     except UnknownDatasetError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
     return text, model, dataset_id

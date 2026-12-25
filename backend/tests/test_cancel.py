@@ -67,7 +67,7 @@ def events_of(repository, run_id):
 
 def test_a_queued_run_never_starts(make_runner, repository):
     runner = make_runner({})
-    run = repository.create_run(QUESTION, "test-model")
+    run = repository.create_run(QUESTION, "test-model", "ecommerce")
     runner.cancel(run.id)
     assert repository.get_run(run.id).status is RunStatus.CANCELLED
     assert runner.start(run.id).status is RunStatus.CANCELLED  # its worker gets to it later: nothing happens
@@ -105,7 +105,7 @@ def test_a_paused_run_from_before_a_restart_can_be_stopped(make_runner, reposito
 def test_a_stop_does_not_wait_for_the_llm(make_runner, repository):
     gate = Gate(PLAN)
     runner = make_runner(answers(plan=gate))
-    run = repository.create_run(QUESTION, "gemini-flash-lite-latest")
+    run = repository.create_run(QUESTION, "gemini-flash-lite-latest", "ecommerce")
     thread, results = in_thread(runner.start, run.id)
     assert gate.started.wait(10)
     started = time.perf_counter()
@@ -141,7 +141,7 @@ def test_a_stop_does_not_wait_for_a_slow_start(db_settings, datasets, repository
         return FakeLlm()
 
     runner = WorkflowRunner(db_settings, datasets, repository, llm_factory=slow_factory)
-    run = repository.create_run(QUESTION, "test-model")
+    run = repository.create_run(QUESTION, "test-model", "ecommerce")
     thread, results = in_thread(runner.start, run.id)
     assert loading.wait(10)
     runner.cancel(run.id)
@@ -176,7 +176,7 @@ def test_a_database_that_ignores_the_cancel_does_not_hold_the_run():
 
 def test_a_stop_just_before_the_pause_does_not_ask_for_approval(make_runner, repository):
     runner = make_runner(answers())
-    run = repository.create_run(QUESTION, "test-model")
+    run = repository.create_run(QUESTION, "test-model", "ecommerce")
     invoke = runner.graph.invoke
 
     def invoke_then_stop(*args, **kwargs):  # the stop arrives when the graph has already paused
@@ -234,7 +234,7 @@ def test_a_stop_interrupts_only_its_own_duckdb_query(tmp_path):
 
 
 def test_a_stopped_postgres_query_raises_and_a_stopped_run_starts_none(db_settings):
-    with create_data_source(db_settings.data_source) as source:
+    with create_data_source(db_settings.data_source_settings("ecommerce")) as source:
         token = CancelToken()
         token.request()
         with pytest.raises(RunCancelledError):
@@ -291,7 +291,7 @@ def test_stop_and_run_again_over_the_api(live):
 
 def test_a_stopped_chat_calculation_says_so_in_the_chat(make_runner, repository):
     runner = make_runner(answers())
-    analysis, first = repository.create_analysis(QUESTION, "test-model")
+    analysis, first = repository.create_analysis(QUESTION, "test-model", "ecommerce")
     runner.cancel(first.id)
     run = repository.create_run("[test] Late rate by state", "test-model", analysis_id=analysis.id, trigger="chat")
     runner.start(run.id)

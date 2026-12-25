@@ -379,7 +379,7 @@ def test_a_real_run_asks_only_for_its_sql_and_reports_its_end(db_settings, repos
 
 
 def test_a_changed_brief_asks_for_its_plan_again(repository, builder):
-    analysis, _ = repository.create_analysis("[test] One", "test-model", plan_approved=True)
+    analysis, _ = repository.create_analysis("[test] One", "test-model", "ecommerce", plan_approved=True)
     assert repository.rename_analysis(analysis.id, "Another name").plan_approved
     repository.change_brief(analysis.id, "[test] Two", "test-model")
     assert not repository.get_analysis(analysis.id).plan_approved

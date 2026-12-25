@@ -54,7 +54,7 @@ class DateFilter(BaseModel):
 
 
 class FieldFilter(BaseModel):
-    """Only the rows with one of these values, e.g. branch: Khatai."""
+    """Only the rows with one of these values, e.g. branch: North."""
 
     model_config = ConfigDict(frozen=True)
 

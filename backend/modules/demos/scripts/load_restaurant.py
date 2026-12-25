@@ -1,12 +1,12 @@
 """Load the restaurant demo data (M1) into the raw "restaurant" tables.
 
 Usage (from the backend/ folder, after setup_database.py):
-    python scripts/load_restaurant.py                  # full load: 2025-12-01 to 2026-11-30
-    python scripts/load_restaurant.py --end 2026-12-19 # full load up to another day
-    python scripts/load_restaurant.py --day 2026-12-20 # add or replace one day
-    python scripts/load_restaurant.py --until 2026-12-20  # add every missing day up to this one
+    python modules/demos/scripts/load_restaurant.py                  # full load: 2025-12-01 to 2026-11-30
+    python modules/demos/scripts/load_restaurant.py --end 2026-12-19 # full load up to another day
+    python modules/demos/scripts/load_restaurant.py --day 2026-12-20 # add or replace one day
+    python modules/demos/scripts/load_restaurant.py --until 2026-12-20  # add every missing day up to this one
 
-The data comes from scripts/restaurant_demo.py: synthetic, but deterministic, so
+The data comes from modules/demos/scripts/restaurant_demo.py: synthetic, but deterministic, so
 a day loaded on its own is identical to the same day in a full load. That is
 what lets the demo receive "yesterday's sales" every morning (M1, PR 6).
 
@@ -19,11 +19,14 @@ import argparse
 import datetime as dt
 import sys
 import time
+from pathlib import Path
 
 from psycopg import sql
 
-import restaurant_demo as demo
-from db_common import connect, describe, load_env
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+
+import restaurant_demo as demo  # noqa: E402
+from db_common import connect, describe, load_env  # noqa: E402
 
 # Parents before children (foreign keys).
 LOAD_ORDER = demo.MASTER_TABLES + demo.DAILY_TABLES

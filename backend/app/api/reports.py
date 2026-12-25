@@ -112,7 +112,7 @@ def download_report(run_id: UUID, export_format: ExportFormat, runs: RunReposito
     """The report as a file: pdf, pptx (native, editable charts) or xlsx (its data and native charts).
 
     Built from the recorded run history only: no LLM call, so it costs no tokens
-    and stays open to visitors of the demo, like the rest of the history.
+    and stays open to visitors, like the rest of the history.
     """
     data, filename, media_type = export_report(_content(runs, run_id, datasets), export_format)
     return file_response(data, filename, media_type)

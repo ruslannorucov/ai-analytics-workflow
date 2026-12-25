@@ -44,9 +44,9 @@ class Settings(BaseSettings):
     # -- databases --
     analytics_database_url: SecretStr = Field(description="Read-only role used by the agents.")
     app_database_url: SecretStr = Field(description="Writer role for run history (schema app).")
-    # -- datasets (app/datasets/templates/<id>.toml): each one is a schema of the analytics database --
+    # -- datasets (modules/<module>/datasets/<id>.toml): each one is a schema of the analytics database --
     datasets: CommaSeparated = []  # the datasets this server offers, in this order; empty = every template
-    default_dataset: str = "restaurant"  # the dataset of a run that does not name one
+    default_dataset: str | None = None  # the dataset of a run that does not name one; empty = the module's choice
 
     # -- SQL safety --
     sql_max_rows: PositiveInt = 1000
@@ -154,11 +154,6 @@ class Settings(BaseSettings):
             template, self.analytics_database_url.get_secret_value(),
             max_rows=self.sql_max_rows, timeout_seconds=self.sql_timeout_seconds,
         )
-
-    @property
-    def data_source(self) -> DataSourceSettings:
-        """Settings for the Data Source of the default dataset (DEFAULT_DATASET)."""
-        return self.data_source_settings(self.default_dataset)
 
 
 def load_settings(**overrides) -> Settings:

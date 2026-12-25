@@ -103,12 +103,13 @@ flowchart LR
 More detail: [architecture](docs/architecture.md), [agents](docs/agents.md),
 [live events](docs/live-events.md), [Data Source Layer](docs/data-source-layer.md),
 [database](docs/database.md), [restaurant demo](docs/restaurant-demo.md), [datasets and templates](docs/datasets.md), [API](docs/api.md), [web interface](docs/frontend.md), [logins](docs/logins.md),
-[deployment](docs/deployment.md), [quality evaluation](docs/evaluation.md).
+[packages](docs/packages.md), [deployment](docs/deployment.md), [quality evaluation](docs/evaluation.md).
 
 ## Repository layout
 
 ```
-backend/    FastAPI app, LangGraph agents, Data Source Layer
+backend/    FastAPI app, LangGraph agents, Data Source Layer; modules/ holds the optional parts (demo data)
+packages/   What the bank and the commercial package contain, and the script that builds them
 frontend/   React + React Flow workflow interface
 docs/       Architecture notes and diagrams
 .github/    CI, database setup and keep-alive workflows
@@ -128,7 +129,7 @@ docs/       Architecture notes and diagrams
 - M0, a stronger base: cost estimate per run, runs waiting for SQL approval survive restarts (PostgreSQL checkpoints), numbers in verified findings checked against the analysis, errors without internal details, JSON logs, an hourly health monitor and a 25-question quality evaluation. See [docs/evaluation.md](docs/evaluation.md) and [docs/deployment.md](docs/deployment.md#logs-and-alerts).
 - Run controls: stop a run at once from its status button (a running SQL query is interrupted in the database, an LLM call in flight is not waited for), run any ended one again, continue a failed or stopped one from the step that did not finish, edit the brief or the last chat question and send it again, try an unanswered chat question again, and Gemini limit messages that say when to come back. See [docs/live-events.md](docs/live-events.md#stopping-a-run).
 - M1, restaurant demo (in progress): a second data set, the synthetic POS data of three restaurants in Baku with stories to find and planted data quality issues. See [docs/restaurant-demo.md](docs/restaurant-demo.md). Datasets with templates: the user picks the data under Data sources, and the agents get its business rules, metric definitions, example queries and data period. See [docs/datasets.md](docs/datasets.md). The plan decides which agents run (the others show as skipped); a Data Quality Agent checks the data behind every answer (code only: gaps, duplicates, negative amounts, outliers, the template's known problems, freshness); what the platform cannot do yet is said in the answer and stored in an "I can't do this" log (`GET /capability-gaps`). See [docs/agents.md](docs/agents.md). Analyses: a brief starts an analysis, its plan is approved before any SQL (`POST /analyses`), and the screen is built around the analysis: brief, workflow canvas, reviews and result in the middle, the analysis chat on the right. See [docs/frontend.md](docs/frontend.md). Analyst Chat Agent: every analysis has one chat, opened with the round robot button at the bottom right (it shakes when a result is ready and invites you to ask); the agent answers from the stored results with a number check, asks back when a question is unclear, changes a report's charts when asked in words, colours included (one colour, shading by value, highlights, positive/negative; checked by code and saved as a new report version, like an edit in the panel), offers a new calculation of the same analysis when new numbers are needed and starts it on "Calculate" or a yes (its SQL is approved as usual), combines all results into a final report written by the Report Agent when asked in any words or with "Combine results" (its own tab: overall answer first, one section per result, a shared appendix), and suggests a separate analysis only for an unrelated subject (`/analyses/{id}/messages`). See [docs/agents.md](docs/agents.md#analyst-chat-agent-m1-pr-5). Excel Agent: upload an Excel or CSV file under Data sources (`POST /uploads`); its personal data is masked, its sheets become tables read with DuckDB, the new analysis screen shows what was found and masked, and an analysis about it starts at the Excel Agent. See [docs/agents.md](docs/agents.md#excel-agent-m1-pr-6). Chat evaluation: 31 messages (chart colours and "combine" in four languages, answers, offers) sent to the real chat agent and checked; see [docs/evaluation.md](docs/evaluation.md#chat-evaluation-m1).
-- M2, first customers (in progress): logins with the roles Owner, Member and Viewer, and invitations by link. See [docs/logins.md](docs/logins.md).
+- M2, first customers (in progress): logins with the roles Owner, Member and Viewer, and invitations by link. See [docs/logins.md](docs/logins.md). Two packages from one code base: the core alone for a bank's own server, the core with the demos for our own service. See [docs/packages.md](docs/packages.md).
 
 ## Configuration
 
@@ -146,12 +147,13 @@ Switching to Supabase only changes the connection URLs in the configuration.
 From `backend/`:
 
 ```
-python scripts/download_olist.py
+python modules/demos/scripts/download_olist.py
 python scripts/setup_database.py
-python scripts/load_olist.py
+python modules/demos/scripts/load_olist.py
 python scripts/verify_database.py
-python scripts/load_restaurant.py     # restaurant demo (M1), synthetic POS data
-python scripts/verify_restaurant.py
+python modules/demos/scripts/verify_olist.py
+python modules/demos/scripts/load_restaurant.py     # restaurant demo (M1), synthetic POS data
+python modules/demos/scripts/verify_restaurant.py
 ```
 
 Without a computer, the same steps run on GitHub Actions: add the three database
@@ -164,7 +166,7 @@ Details in [docs/database.md](docs/database.md).
 From `backend/`:
 
 ```
-python scripts/try_data_source.py   # what the agents see, a real query, refused queries
+python modules/demos/scripts/try_data_source.py   # what the agents see, a real query, refused queries
 python -m pytest                    # all tests
 ```
 
@@ -211,6 +213,8 @@ both at one address (the interface at `/`, the API at `/api`):
 docker build -t ai-analytics-workflow .
 docker run --env-file backend/.env -p 8000:8000 ai-analytics-workflow
 ```
+
+Add `--build-arg PACKAGE=bank` for the package without the demo data.
 
 Then open http://localhost:8000. Details in [docs/deployment.md](docs/deployment.md).
 

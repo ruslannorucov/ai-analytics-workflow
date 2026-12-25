@@ -1,7 +1,7 @@
 """WorkflowRunner: starts runs, pauses them for approval (plan, SQL) and resumes them.
 
     runner = WorkflowRunner(settings, catalog, repository)
-    outcome = runner.submit("Why did Khatai sales drop in October?", dataset="restaurant")
+    outcome = runner.submit("Why did sales drop in October?", dataset="sales")
     if outcome.status is RunStatus.AWAITING_APPROVAL:
         print(outcome.approval_request["queries"])
         outcome = runner.resume(outcome.run_id, ApprovalDecision(approved=True))
@@ -147,7 +147,7 @@ class WorkflowRunner:
 
     def submit(self, question: str, model: str | None = None, dataset: str | None = None) -> RunOutcome:
         """Record a new run and start it (the terminal script uses this). Raises UnknownDatasetError."""
-        dataset = self.datasets.get(dataset or self.datasets.default_id).id
+        dataset = self.datasets.choose(dataset).id
         run = self.repository.create_run(question=question, model=model or self.settings.llm_model, dataset=dataset)
         return self.start(run.id)
 

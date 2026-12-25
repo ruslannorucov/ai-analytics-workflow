@@ -1,0 +1,3 @@
+# The package a bank installs on its own server: the core, without any demo data.
+# Its own modules (Oracle, the bank's single sign-on) join this list when they are built.
+modules = []

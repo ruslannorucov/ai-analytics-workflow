@@ -65,7 +65,7 @@ Rules:
   column names exactly as listed. line for change over time (x is a date or period),
   bar for a few categories, hbar for many categories or long names. y: 1-3 numeric
   columns on the same scale (never a count next to a money amount). title states the
-  message ("Khatai evening sales fell from September"), not just the measure. caption:
+  message ("North branch evening sales fell from September"), not just the measure. caption:
   one sentence on what to see in the chart. When the results have a measure and its
   benchmark (the same month a year before, a target) as two columns, show both as y of
   one line chart and name the benchmark column in benchmark: it is drawn dashed.

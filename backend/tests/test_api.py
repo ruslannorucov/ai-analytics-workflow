@@ -107,7 +107,7 @@ def test_create_analysis_rejects_bad_input(client):
 
 
 def test_delete_analysis(client, repository):
-    analysis, run = repository.create_analysis(QUESTION, "test-model")
+    analysis, run = repository.create_analysis(QUESTION, "test-model", "ecommerce")
     assert client.delete(f"/analyses/{analysis.id}").status_code == 409  # its run is still pending
     repository.finish_run(run.id, RunStatus.FAILED, error="stopped in test")
     assert client.delete(f"/analyses/{analysis.id}").status_code == 204
@@ -213,7 +213,7 @@ def test_a_member_works_and_reading_stays_open(locked_client, executor):
 
 
 def test_delete_run(client, repository):
-    run = repository.create_run(QUESTION, "test-model")
+    run = repository.create_run(QUESTION, "test-model", "ecommerce")
     assert client.delete(f"/runs/{run.id}").status_code == 409  # still pending
     repository.finish_run(run.id, RunStatus.FAILED, error="stopped in test")
 
@@ -243,14 +243,14 @@ def test_capability_gaps_list(client, repository):
 
 
 def test_delete_needs_a_login(locked_client, repository):
-    run = repository.create_run(QUESTION, "test-model")
+    run = repository.create_run(QUESTION, "test-model", "ecommerce")
     repository.finish_run(run.id, RunStatus.FAILED, error="stopped in test")
     assert locked_client.delete(f"/runs/{run.id}").status_code == 401
     assert locked_client.delete(f"/runs/{run.id}", headers=cookie(locked_client)).status_code == 204
 
 
 def test_report_pdf(client, repository):
-    run = repository.create_run(QUESTION, "test-model")
+    run = repository.create_run(QUESTION, "test-model", "ecommerce")
     assert client.get(f"/runs/{run.id}/report.pdf").status_code == 409  # no report yet
 
     outputs = [
@@ -272,7 +272,7 @@ def test_report_pdf(client, repository):
 
 
 def _finished_report_run(repository):
-    run = repository.create_run(QUESTION, "test-model")
+    run = repository.create_run(QUESTION, "test-model", "ecommerce")
     outputs = [
         OrchestratorOutput(status="completed", summary="Plan.", next_action="continue", payload=PLAN),
         SqlAnalysisOutput(status="completed", summary="Ran.", next_action="continue", payload=ANALYSIS),
@@ -319,7 +319,7 @@ def test_report_chart_edits(client, repository):
     assert client.post(f"{url}/undo").json() == first  # nothing to undo: unchanged
 
     assert client.get(f"/runs/{uuid.uuid4()}/report/charts").status_code == 404
-    assert client.get(f"/runs/{repository.create_run(QUESTION, 'test-model').id}/report/charts").status_code == 409
+    assert client.get(f"/runs/{repository.create_run(QUESTION, 'test-model', 'ecommerce').id}/report/charts").status_code == 409
 
 
 def test_report_pdf_shows_the_edited_charts(client, repository):
