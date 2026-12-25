@@ -1,0 +1,124 @@
+# Installation
+
+For the person who runs the server. The platform is one application with its own PostgreSQL,
+both in containers. Everything it stores stays on this machine.
+
+## What you need
+
+| | |
+|---|---|
+| Machine | Linux server (or a Mac with Docker Desktop), 2 processors, 4 GB memory, 20 GB disk |
+| Software | Docker 25 or newer with Docker Compose 2.24 or newer |
+| Internet | not needed to install; the application must reach the AI model (Google Gemini) to analyse |
+| Package | `...-amd64.tar.gz` for Intel and AMD, `...-arm64.tar.gz` for a Mac with an Apple chip |
+
+## Install
+
+```
+sha256sum -c analytics-*.sha256          # on a Mac: shasum -a 256 -c analytics-*.sha256
+tar -xzf analytics-*.tar.gz
+cd analytics-bank                         # the folder it made
+./analytics.sh init                       # makes settings.env with new passwords
+```
+
+Open `settings.env` and fill in its first part (the key of the model, the time zone, the
+address). Then:
+
+```
+./analytics.sh start
+```
+
+Open the address it prints. The first page asks for the setup code (`SETUP_CODE` in
+`settings.env`) and creates the first owner, who invites the others.
+
+Keep a copy of `settings.env` in a safe place, apart from the backups. It holds the passwords.
+
+## Other people on the network
+
+As delivered, only the machine itself can open the platform. For others, put the HTTPS proxy of
+your organisation (nginx, for example) in front of `127.0.0.1:8080`:
+
+```
+location / {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_buffering off;               # the live steps of an analysis arrive one by one
+    proxy_read_timeout 1h;
+    client_max_body_size 11m;          # uploaded files, up to 10 MB
+}
+```
+
+and set `CLIENT_IP_HEADER=X-Real-IP` in `settings.env`. `BIND_ADDRESS=0.0.0.0` opens the port to
+the network without HTTPS: passwords then travel unencrypted, so use it only for a short test.
+
+After every change of `settings.env`: `./analytics.sh start`.
+
+## Every day
+
+Nothing. At night (03:00 and 04:00, in your time zone) it refreshes the dashboards and writes a
+backup to `backups/`. Backups older than 14 days are removed. The times and the days are in
+`settings.env`.
+
+**Copy `backups/` to another machine**, with your usual backup software: a backup on the same disk
+does not survive that disk. The files hold users, analyses and uploaded data, so protect them.
+
+```
+./analytics.sh status       # what runs, and the newest backup
+./analytics.sh logs app     # messages; also: setup, refresh, backup, db
+./analytics.sh stop         # the data stays
+```
+
+## Update
+
+Unpack the new package over the same folder. Your `settings.env` and `backups/` are not in it, so
+they stay.
+
+```
+tar -xzf analytics-bank-<new version>.tar.gz
+cd analytics-bank
+./analytics.sh update       # makes a backup, then changes over
+```
+
+To go back: unpack the older package again and restore the backup that the update made.
+
+## Restore, or move to another machine
+
+```
+./analytics.sh restore analytics-2026-01-31_040000.dump
+```
+
+It replaces all data with that of the backup. The current data is kept until the backup is read
+completely. Use the package version that made the backup, or a newer one.
+
+On a new machine: unpack the package, put your `settings.env` and the backup (in `backups/`) into
+its folder, and run the same command.
+
+## What runs
+
+| Service | What | Network |
+|---|---|---|
+| `app` | the interface and the API | port 8080; reaches the AI model |
+| `db` | PostgreSQL 16, in the volume `analytics_data` | only the other services |
+| `setup` | creates and updates the tables at every start, then ends | only `db` |
+| `refresh` | the dashboards, every night | reaches the AI model |
+| `backup` | the backup, every night | only `db` |
+
+The application runs without root rights and never gets the owner password of the database. Docker
+starts everything again after the machine restarts. `docker volume rm analytics_data` deletes all
+data for good.
+
+## When something is wrong
+
+| You see | Do |
+|---|---|
+| "It did not start" | read the lines above it, then `./analytics.sh logs` |
+| "address already in use" | another program uses 8080: change `PORT` |
+| "the database refused the password" | `DB_ADMIN_PASSWORD` was changed: put back the one that `init` made |
+| analyses fail, the rest works | the key or the way to the model: `./analytics.sh logs app` |
+| "This machine already has the data of an installation" | use the `settings.env` of that installation |
+| somebody forgot the password | an owner makes a new link under Users |
+| the only owner forgot the password | `./analytics.sh reset-owner <e-mail>`, then the setup code again |
+| analyses fail behind a company proxy | set `HTTPS_PROXY` |

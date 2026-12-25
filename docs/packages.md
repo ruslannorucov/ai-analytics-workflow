@@ -54,7 +54,39 @@ python packages/build.py bank /tmp/bank
 ```
 
 The image contains no settings. A bank's IT fills in its own from an empty template
-([.env.example](../backend/.env.example) for now); ours are never part of a package.
+([settings.env.example](../install/settings.env.example)); ours are never part of a package.
+
+## Hand it over: the install package
+
+A customer gets one file. It holds the images, so the server needs Docker but no internet to
+install, and nothing is published in an image registry.
+
+```
+packages/release.sh bank amd64 dist        # dist/analytics-bank-<version>-amd64.tar.gz + .sha256
+packages/test_install.sh dist/analytics-bank-*.tar.gz
+```
+
+Without a computer: **Actions > Install package > Run workflow** builds it for a usual server
+(`amd64`) and for a Mac with an Apple chip (`arm64`), installs each on an empty machine, and keeps
+the files for 14 days. The same runs, without keeping the files, on a pull request that touches
+the installation.
+
+What is in the file comes from [install/](../install/): `compose.yml` (the services),
+`analytics.sh` (the one command: install, update, back up, restore), `backup.sh`,
+`settings.env.example` and the [README](../install/README.md) for the customer's IT.
+
+Decisions behind it:
+
+- **Its own PostgreSQL**, on a network without a way out. The history and the accounts stay on the
+  customer's server.
+- **Only the setup and the backup know the database owner.** The application does not get that
+  password, as on the live site.
+- **The nightly jobs are containers that wait for their time**, so IT has no scheduler to set up:
+  [run_daily.py](../backend/scripts/run_daily.py) refreshes the dashboards, `backup.sh` makes the
+  backup. The live site keeps its GitHub workflow.
+- **A restore reads the backup into a second database first** and then lets the two change places,
+  so a broken file never costs the current data.
+- **An update starts with a backup** and does not go on without one.
 
 ## Migrations
 

@@ -1,0 +1,61 @@
+# Makes the file that a customer installs (packages/release.sh) and installs it on an empty
+# machine (packages/test_install.sh), for both kinds of processor.
+#
+# By itself on a pull request that changes the installation, as a test. By hand (Actions >
+# Install package > Run workflow) it also keeps the files for download, for 14 days.
+
+name: Install package
+
+on:
+  pull_request:
+    paths:
+      - "install/**"
+      - "packages/**"
+      - "Dockerfile"
+      - "backend/requirements.txt"
+      - "backend/scripts/**"
+      - "backend/db/migrations/**"
+      - ".github/workflows/install-package.yml"
+  workflow_dispatch:
+    inputs:
+      package:
+        description: "Which package (packages/*.toml)"
+        type: choice
+        options: [bank, commercial]
+        default: bank
+
+permissions:
+  contents: read
+
+concurrency:
+  group: install-package-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64          # a usual server
+            runner: ubuntu-latest
+          - arch: arm64          # a Mac with an Apple chip
+            runner: ubuntu-24.04-arm
+    name: package (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      PACKAGE: ${{ inputs.package || 'bank' }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build the package
+        run: packages/release.sh "$PACKAGE" ${{ matrix.arch }} dist
+      - name: Install it and use it
+        run: packages/test_install.sh dist/*.tar.gz
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: analytics-${{ env.PACKAGE }}-${{ matrix.arch }}
+          path: dist/
+          retention-days: 14
+          compression-level: 0   # compressed already
