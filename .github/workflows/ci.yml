@@ -2,7 +2,8 @@
 # that breaks the backend or the web interface is visible before it is merged.
 #
 # The backend tests use a throwaway PostgreSQL 16 on the runner, set up with the
-# same scripts as Supabase (roles, migrations, Olist data, restaurant demo). No secrets are needed:
+# same scripts as Supabase (roles, migrations, Olist data, restaurant demo). tests/test_packages.py also
+# installs the bank package on an empty database of its own. No secrets are needed:
 # the agents use a fake LLM in the tests.
 
 name: CI
@@ -57,15 +58,17 @@ jobs:
         uses: actions/cache@v5
         with:
           path: data/raw
-          key: olist-${{ hashFiles('backend/scripts/download_olist.py') }}
+          key: olist-${{ hashFiles('backend/modules/demos/scripts/download_olist.py') }}
 
       - name: Prepare the test database
         run: |
-          python scripts/download_olist.py
+          python modules/demos/scripts/download_olist.py
           python scripts/setup_database.py
-          python scripts/load_olist.py
-          python scripts/load_restaurant.py
-          python scripts/verify_restaurant.py
+          python modules/demos/scripts/load_olist.py
+          python modules/demos/scripts/load_restaurant.py
+          python scripts/verify_database.py
+          python modules/demos/scripts/verify_olist.py
+          python modules/demos/scripts/verify_restaurant.py
 
       - name: Run the tests
         run: python -m pytest
@@ -90,10 +93,29 @@ jobs:
       - run: npm run build
 
   docker:
-    # The hosting builds this same image, so a broken Dockerfile shows up here first.
+    # Both packages (docs/packages.md). The hosting builds the commercial one the same way, without
+    # a build argument, so a broken Dockerfile shows up here first.
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - package: commercial
+            build_args: ""
+            modules: demos
+          - package: bank
+            build_args: --build-arg PACKAGE=bank
+            modules: ""
+    name: docker (${{ matrix.package }})
     steps:
       - uses: actions/checkout@v6
       - name: Build the image
-        run: docker build -t ai-analytics-workflow .
+        run: docker build ${{ matrix.build_args }} -t analytics-${{ matrix.package }} .
+      - name: Check which modules are in the image
+        env:
+          EXPECTED: ${{ matrix.modules }}
+        run: |
+          found=$(docker run --rm analytics-${{ matrix.package }} sh -c 'ls modules 2>/dev/null || true')
+          echo "modules: ${found:-none}"
+          test "$found" = "$EXPECTED"

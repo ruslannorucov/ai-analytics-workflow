@@ -4,6 +4,7 @@ Connection URLs come only from environment variables (or backend/.env).
 Helpers here never print passwords.
 """
 
+import itertools
 import os
 import sys
 from pathlib import Path
@@ -13,15 +14,27 @@ from dotenv import load_dotenv
 from sqlalchemy.engine import make_url
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
-REPO_DIR = BACKEND_DIR.parent
-MIGRATIONS_DIR = BACKEND_DIR / "db" / "migrations"
-DEFAULT_DATA_DIR = REPO_DIR / "data" / "raw"
 
 # Application roles and the environment variable holding each one's URL.
 ROLE_URL_VARS = {
     "analytics_reader": "ANALYTICS_DATABASE_URL",
     "app_writer": "APP_DATABASE_URL",
 }
+
+
+def migration_files(backend: Path = BACKEND_DIR) -> list[Path]:
+    """The migrations of the core and of every installed module, in the order of their numbers.
+
+    The numbers run through all of them: a module's views may need the tables before them.
+    schema_migrations knows a file by its name, so two files may not share a number.
+    """
+    files = sorted([*backend.glob("db/migrations/*.sql"), *backend.glob("modules/*/migrations/*.sql")],
+                   key=lambda path: path.name)
+    for first, second in itertools.pairwise(files):
+        if first.name.split("_")[0] == second.name.split("_")[0]:
+            sys.exit(f"[FAIL] migrations: {first.relative_to(backend)} and {second.relative_to(backend)} "
+                     "have the same number")
+    return files
 
 
 def load_env() -> None:
@@ -77,17 +90,3 @@ def describe(env_var: str) -> str:
     """Host and user of a URL, safe to print."""
     parsed = make_url(require_env(env_var))
     return f"{parsed.username}@{parsed.host}"
-
-
-# Raw tables in foreign key order (parents first): (table, source file, expected rows).
-OLIST_TABLES = [
-    ("product_category_name_translation", "product_category_name_translation.csv", 71),
-    ("customers", "olist_customers_dataset.csv", 99_441),
-    ("sellers", "olist_sellers_dataset.csv", 3_095),
-    ("products", "olist_products_dataset.csv", 32_951),
-    ("orders", "olist_orders_dataset.csv", 99_441),
-    ("order_items", "olist_order_items_dataset.csv", 112_650),
-    ("order_payments", "olist_order_payments_dataset.csv", 103_886),
-    ("order_reviews", "olist_order_reviews_dataset.csv", 99_224),
-    ("geolocation", "olist_geolocation_dataset.csv", 1_000_163),
-]

@@ -321,11 +321,11 @@ export default function App() {
 
   const start = useCallback(async () => {
     const brief = draft.trim();
-    if (brief.length < 3 || sending) return;
+    if (brief.length < 3 || sending || !dataset) return;
     setSending(true);
     setSendError(null);
     try {
-      const created = await createAnalysis(brief, dataset?.id, forDashboard?.id);
+      const created = await createAnalysis(brief, dataset.id, forDashboard?.id);
       const { run, ...record } = created;
       setAnalysis({ ...record, runs: [run] });
       setDraft('');

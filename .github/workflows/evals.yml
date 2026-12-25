@@ -85,14 +85,14 @@ jobs:
         uses: actions/cache@v5
         with:
           path: data/raw
-          key: olist-${{ hashFiles('backend/scripts/download_olist.py') }}
+          key: olist-${{ hashFiles('backend/modules/demos/scripts/download_olist.py') }}
 
       - name: Prepare the database
         if: inputs.suite != 'chat'
         run: |
-          python scripts/download_olist.py
+          python modules/demos/scripts/download_olist.py
           python scripts/setup_database.py
-          python scripts/load_olist.py
+          python modules/demos/scripts/load_olist.py
 
       - name: Run the evaluation
         if: inputs.suite != 'chat'

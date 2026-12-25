@@ -15,13 +15,13 @@ from app.agents import ApprovalDecision
 from app.agents.orchestrator import OrchestratorDecision
 from app.agents.state import SqlProposal
 from app.datasets import (
-    TEMPLATES_DIR,
     DatasetCatalog,
     DatasetError,
     UnknownDatasetError,
     describe_coverage,
     load_template,
     load_templates,
+    template_files,
 )
 from app.datasource import QueryRejectedError
 from app.models.agent_outputs import InsightReport
@@ -37,7 +37,7 @@ IDS = [t.id for t in TEMPLATES]
 
 def test_bundled_templates():
     assert IDS == ["ecommerce", "restaurant"]  # sorted by file name when DATASETS is empty
-    restaurant = load_template(TEMPLATES_DIR / "restaurant.toml")
+    restaurant = load_template(template_files()["restaurant"])
     assert restaurant.schema_name == "restaurant_analytics" and restaurant.currency == "AZN"
     assert {"net_sales", "avg_check", "food_cost_pct"} <= {m.name for m in restaurant.metrics}
 

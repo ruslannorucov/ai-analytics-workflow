@@ -1,8 +1,8 @@
 """Download the 9 Olist CSV files and verify their integrity.
 
 Usage (from the backend/ folder):
-    python scripts/download_olist.py                 # download missing files
-    python scripts/download_olist.py --verify-only   # only check files already in data/raw
+    python modules/demos/scripts/download_olist.py                 # download missing files
+    python modules/demos/scripts/download_olist.py --verify-only   # only check files already in data/raw
 
 The official source is Kaggle ("Brazilian E-Commerce Public Dataset by Olist",
 license CC BY-NC-SA 4.0), which needs a login. You can download the zip there
@@ -20,7 +20,10 @@ import sys
 import urllib.request
 from pathlib import Path
 
-from db_common import DEFAULT_DATA_DIR, load_env
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+
+from db_common import load_env  # noqa: E402
+from olist_tables import DEFAULT_DATA_DIR  # noqa: E402
 
 DEFAULT_BASE_URL = "https://media.githubusercontent.com/media/oelghareeb/ITI-Graduation-Olist/HEAD/data"
 

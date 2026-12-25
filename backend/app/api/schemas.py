@@ -36,12 +36,12 @@ class RunCreate(BaseModel):
     question: str = Field(
         min_length=3,
         description="The analytical question in natural language.",
-        examples=["Why did Khatai branch sales drop in October 2026?"],
+        examples=["Why did North branch sales drop in October 2026?"],
     )
     model: str | None = Field(default=None, description="LLM model for this run. Empty = the default model.")
     dataset: str | None = Field(
         default=None, description="Dataset to analyse (GET /datasets). Empty = the default dataset.",
-        examples=["restaurant"],
+        examples=["sales"],
     )
 
 
@@ -49,12 +49,12 @@ class AnalysisCreate(BaseModel):
     brief: str = Field(
         min_length=3,
         description="What to analyse: a question, or a few sentences of requirements.",
-        examples=["Why did Khatai branch sales drop in October 2026? Compare with the other branches."],
+        examples=["Why did North branch sales drop in October 2026? Compare with the other branches."],
     )
     model: str | None = Field(default=None, description="LLM model for its runs. Empty = the default model.")
     dataset: str | None = Field(
         default=None, description="Dataset to analyse (GET /datasets). Empty = the default dataset.",
-        examples=["restaurant"],
+        examples=["sales"],
     )
     dashboard_id: UUID | None = Field(
         default=None, description='The dashboard it is started for ("Add chart"): its results are offered to it.')
@@ -62,7 +62,7 @@ class AnalysisCreate(BaseModel):
 
 class AnalysisUpdate(BaseModel):
     title: str = Field(min_length=1, max_length=TITLE_LENGTH, description="A new name for the analysis.",
-                       examples=["Khatai: October drop"])
+                       examples=["North branch: October drop"])
 
 
 class BriefUpdate(BaseModel):
@@ -123,7 +123,7 @@ class DatasetSummary(BaseModel):
 
 
 class DatasetList(BaseModel):
-    default: str
+    default: str | None
     items: list[DatasetSummary]
 
 
@@ -194,7 +194,7 @@ class DashboardFiltersSave(BaseModel):
 
 class DashboardMessageCreate(BaseModel):
     text: str = Field(min_length=1, description="A question about the dashboard, in any language.",
-                      examples=["Why did Khatai sell less in October?"])
+                      examples=["Why did the North branch sell less in October?"])
     edit_of: int | None = Field(
         default=None, description="The id of your newest question, when this text replaces it.")
     filters: ActiveFilters | None = Field(

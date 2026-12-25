@@ -5,7 +5,7 @@ group of three restaurants in Baku, "Demo Bistro Group". It is the first
 category template of the commercial plan: a demo to show restaurant owners.
 
 The data is synthetic. No real company, person or record is in it. It is made
-by `backend/scripts/restaurant_demo.py` with a fixed seed, so every load gives
+by `backend/modules/demos/scripts/restaurant_demo.py` with a fixed seed, so every load gives
 the same numbers, and one day generated on its own equals the same day in a full
 load. That is what lets the demo receive "yesterday's sales" every morning.
 
@@ -18,7 +18,7 @@ load. That is what lets the demo receive "yesterday's sales" every morning.
 
 The same rules as for Olist apply: the agents read only the views, every view
 and column has a `COMMENT` that the agents read as documentation, and the
-read-only role cannot write anything (`scripts/verify_restaurant.py` proves it).
+read-only role cannot write anything (`modules/demos/scripts/verify_restaurant.py` proves it).
 
 ## Raw tables
 
@@ -97,10 +97,10 @@ For the Data Quality Agent (M1, PR 3) to find:
 From `backend/`, after `setup_database.py` (which applies migrations 007 and 008):
 
 ```
-python scripts/load_restaurant.py                    # full load, 2025-12-01 to 2026-11-30 (~10 s)
-python scripts/verify_restaurant.py                  # row counts, planted issues, size, access rules
-python scripts/load_restaurant.py --until 2026-12-19 # add every missing day up to this one
-python scripts/load_restaurant.py --day 2026-12-20   # add or replace one day
+python modules/demos/scripts/load_restaurant.py                    # full load, 2025-12-01 to 2026-11-30 (~10 s)
+python modules/demos/scripts/verify_restaurant.py                  # row counts, planted issues, size, access rules
+python modules/demos/scripts/load_restaurant.py --until 2026-12-19 # add every missing day up to this one
+python modules/demos/scripts/load_restaurant.py --day 2026-12-20   # add or replace one day
 ```
 
 `.github/workflows/daily-refresh.yml` runs the `--until` command every night with yesterday's

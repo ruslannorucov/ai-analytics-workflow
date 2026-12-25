@@ -1,6 +1,6 @@
 """The dataset template: the business knowledge the agents need about one dataset.
 
-A template is a TOML file (app/datasets/templates/<id>.toml). It holds no code
+A template is a TOML file (modules/<module>/datasets/<id>.toml). It holds no code
 and no credentials, only what a data analyst would tell a new colleague:
 
 - instructions: business rules ("sales count only completed checks")
@@ -109,7 +109,7 @@ class DatasetTemplate(_Strict):
     id: str = Field(pattern=IDENTIFIER, max_length=40)
     name: str = Field(min_length=1, max_length=60)
     description: str = Field(min_length=1, max_length=300)
-    domain: str = Field(min_length=1, max_length=40)  # "restaurant", "e-commerce", ...
+    domain: str = Field(min_length=1, max_length=40)  # "retail", "banking", ...
     #: database: views in PostgreSQL (the TOML templates); file: an uploaded Excel/CSV file in DuckDB
     kind: Literal["database", "file"] = "database"
     schema_name: str = Field(alias="schema", pattern=IDENTIFIER)

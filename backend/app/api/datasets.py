@@ -14,7 +14,9 @@ router = APIRouter(prefix="/datasets", tags=["datasets"])
 
 @router.get("", response_model=DatasetList)
 def list_datasets(datasets: DatasetsDep) -> DatasetList:
-    """The datasets in the server's order; `default` is used when a run names none."""
+    """The datasets in the server's order; `default` is used when a run names none.
+
+    No items and no default: this server has only the files people upload (GET /uploads)."""
     return DatasetList(
         default=datasets.default_id,
         items=[

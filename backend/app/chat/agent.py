@@ -58,7 +58,7 @@ class ChatDecision(BaseModel):
         default=None,
         max_length=80,
         description=(
-            "calculate and offer_calculation: a short name for the calculation (2 to 6 words, e.g. 'Khatai weekly net sales'), "
+            "calculate and offer_calculation: a short name for the calculation (2 to 6 words, e.g. 'Weekly net sales, North branch'), "
             "in the language of the user's message."
         ),
     )
@@ -101,9 +101,9 @@ Actions:
   exactly). Write task and title as for calculate.
 - calculate: the user asks you to calculate something new ("calculate", "hesabla",
   "work out"), or says yes to the calculation you offered in the chat (then use the
-  task of that offer). Write the task so it stands alone, e.g. "Compare Khatai branch
+  task of that offer). Write the task so it stands alone, e.g. "Compare North branch
   net sales in October 2026 with September 2026, by week" instead of "and for
-  Khatai?". Give it a short title. In reply, say briefly what you will calculate and
+  North?". Give it a short title. In reply, say briefly what you will calculate and
   that they approve the SQL before it runs; the result comes back in this chat.
 - edit_charts: the user wants a report's charts shown differently: another chart type
   (line for change over time, bar to compare a few items, hbar to rank many), other

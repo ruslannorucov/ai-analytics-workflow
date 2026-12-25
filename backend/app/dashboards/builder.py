@@ -454,7 +454,7 @@ class DashboardBuilder:
         return plan
 
     def _dataset(self, named: str | None):
-        """The data source the agent named: by its id, or by words that fit exactly one ('Olist'). None: unclear.
+        """The data source the agent named: by its id, or by words that fit exactly one ('Sales'). None: unclear.
         With only one there is nothing to choose."""
         named = (named or "").strip()
         try:

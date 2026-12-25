@@ -131,7 +131,7 @@ class RunRepository:
 
     # -- analyses ------------------------------------------------------------------
 
-    def create_analysis(self, brief: str, model: str, dataset: str = "ecommerce", *, title: str | None = None,
+    def create_analysis(self, brief: str, model: str, dataset: str, *, title: str | None = None,
                         for_dashboard_id: UUID | None = None, plan_approved: bool = False) -> tuple[Analysis, Run]:
         """Record an analysis and its first run (seq 1, the brief as its question), in one transaction.
 
@@ -718,11 +718,14 @@ class RunRepository:
     # -- runs ----------------------------------------------------------------------
 
     def create_run(
-        self, question: str, model: str, dataset: str = "ecommerce", *,
+        self, question: str, model: str, dataset: str | None = None, *,
         analysis_id: UUID | None = None, trigger: str = "initial",
     ) -> Run:
-        """A new run: in an analysis (the next seq), or with an analysis of its own (the question as brief)."""
+        """A new run: in an analysis (the next seq, its dataset), or with an analysis of its own
+        (the question as brief), which needs a dataset."""
         if analysis_id is None:
+            if dataset is None:
+                raise ValueError("A run outside an analysis needs a dataset.")
             return self.create_analysis(question, model, dataset)[1]
         with self._transaction() as conn:
             owner = conn.execute(  # the lock makes seq unique when two runs start at once

@@ -7,8 +7,9 @@ Steps:
 1. Create the roles analytics_reader and app_writer with the user names and passwords in
    ANALYTICS_DATABASE_URL and APP_DATABASE_URL. A role that can log in with its URL is left
    alone; otherwise its password is updated.
-2. Apply every file in db/migrations/ that has not been applied yet, in name
-   order, each in its own transaction. Applied files are recorded with a
+2. Apply every migration of the core (db/migrations/) and of the installed modules
+   (modules/<name>/migrations/) that has not been applied yet, in the order of their
+   numbers, each in its own transaction. Applied files are recorded with a
    checksum in public.schema_migrations; editing an applied file is an error
    (write a new migration instead).
 
@@ -21,7 +22,16 @@ import sys
 import psycopg
 from psycopg import sql
 
-from db_common import MIGRATIONS_DIR, ROLE_URL_VARS, connect, describe, libpq_url, load_env, require_env, role_credentials
+from db_common import (
+    ROLE_URL_VARS,
+    connect,
+    describe,
+    libpq_url,
+    load_env,
+    migration_files,
+    require_env,
+    role_credentials,
+)
 
 
 def can_log_in(env_var: str) -> bool:
@@ -66,11 +76,7 @@ def apply_migrations(conn) -> None:
     )
     applied = dict(conn.execute("SELECT filename, checksum FROM public.schema_migrations").fetchall())
 
-    files = sorted(MIGRATIONS_DIR.glob("*.sql"))
-    if not files:
-        sys.exit(f"[FAIL] migrations: no .sql files in {MIGRATIONS_DIR}")
-
-    for path in files:
+    for path in migration_files():
         body = path.read_text(encoding="utf-8")
         checksum = hashlib.sha256(body.encode("utf-8")).hexdigest()
         if path.name in applied:

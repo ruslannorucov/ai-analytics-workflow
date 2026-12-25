@@ -1,4 +1,4 @@
-"""Tests for the restaurant demo generator (scripts/restaurant_demo.py). No database needed.
+"""Tests for the restaurant demo generator (modules/demos/scripts/restaurant_demo.py). No database needed.
 
 The generator must be deterministic (a day generated alone equals the same day in
 a full load), produce consistent keys and relationships, contain the stories an
@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "modules" / "demos" / "scripts"))
 
 import restaurant_demo as demo  # noqa: E402
 

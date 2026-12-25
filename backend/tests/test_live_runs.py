@@ -176,7 +176,7 @@ def test_run_that_cannot_start_fails_visibly(db_settings, datasets, repository, 
         raise problem
 
     runner = WorkflowRunner(db_settings, datasets, repository, llm_factory=broken_factory)
-    run = repository.create_run(QUESTION, "test-model")
+    run = repository.create_run(QUESTION, "test-model", "ecommerce")
     outcome = runner.start(run.id)
 
     # Our own configuration messages are shown; anything else only as a reference.
@@ -188,12 +188,12 @@ def test_run_that_cannot_start_fails_visibly(db_settings, datasets, repository, 
 
 
 def test_runs_left_by_a_stopped_server_are_marked_failed(db_settings, datasets, repository):
-    paused = repository.create_run(QUESTION, "test-model")
+    paused = repository.create_run(QUESTION, "test-model", "ecommerce")
     repository.start_run(paused.id)
     step = repository.start_step(paused.id, NodeId.SQL_ANALYSIS)
     repository.set_step_status(step.id, StepStatus.AWAITING_APPROVAL)
     repository.set_run_status(paused.id, RunStatus.AWAITING_APPROVAL)
-    queued = repository.create_run(QUESTION, "test-model")
+    queued = repository.create_run(QUESTION, "test-model", "ecommerce")
 
     # A new process starts: its runner knows nothing about these runs.
     runner = WorkflowRunner(db_settings, datasets, repository, llm_factory=lambda *args: FakeLlm())

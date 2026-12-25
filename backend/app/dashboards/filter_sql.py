@@ -1,13 +1,13 @@
 """Puts a filter into the SQL of a card. Pure functions: no database, no AI.
 
-    filter_by_values(sql, dialect, views, columns, ["Khatai"])   only the rows of these branches
+    filter_by_values(sql, dialect, views, columns, ["North"])   only the rows of these branches
     filter_by_dates(sql, dialect, views, start, end)             the same query about another period
     trace_output(sql, dialect, views, "month")                    the column of a view behind a result column
 
 A filter has to act before the query sums anything, so it goes where the query reads a view:
 
-    FROM restaurant_analytics.orders AS o
-    FROM (SELECT * FROM restaurant_analytics.orders WHERE branch IN ('Khatai')) AS o
+    FROM sales_views.orders AS o
+    FROM (SELECT * FROM sales_views.orders WHERE branch IN ('North')) AS o
 
 Everything after that is unchanged, and the result is what the query would give if the view held
 only these rows. The filtered SQL goes through the SQL guard like every other query.
@@ -385,7 +385,7 @@ class _Query:
 def _restrict(scope: Scope, name: str, condition: exp.Expression) -> None:
     """Let this SELECT read only the rows of a view that meet the condition."""
     table = scope.sources[name]
-    for column in scope.columns:  # restaurant_analytics.orders.branch: the name in front is an alias from now on
+    for column in scope.columns:  # sales_views.orders.branch: the name in front is an alias from now on
         if column.table == name:
             column.set("db", None)
             column.set("catalog", None)

@@ -10,6 +10,9 @@
 | `restaurant` | Raw restaurant demo tables (M1, synthetic POS data) | admin only | admin (loader) |
 | `restaurant_analytics` | Approved, documented views over `restaurant` | `analytics_reader` (AI agents) | nobody |
 
+Only `app` belongs to the platform. The other four are demo data: a package without the module
+`demos` does not create them ([packages.md](packages.md)).
+
 The restaurant demo has its own page: [restaurant-demo.md](restaurant-demo.md).
 
 AI agents never see the raw tables. They query the `analytics` views, which:
@@ -49,7 +52,7 @@ Data notes found while building the schema:
 3. **SQL guard** (Phase 2): only single `SELECT` statements on allowlisted views, forced `LIMIT`, per-query timeout.
 4. **Human approval** (Phase 4 to 6): generated SQL is shown to the user before it runs.
 
-`scripts/verify_database.py` proves layers 1 and 2 by actually trying forbidden operations.
+`scripts/verify_database.py` and the `verify_*.py` scripts of the demo data prove layers 1 and 2 by actually trying forbidden operations.
 
 ## Setup
 
@@ -59,10 +62,11 @@ Run from the `backend/` folder with the virtual environment active. Set
 passwords, or URL-encode special characters.
 
 ```
-python scripts/download_olist.py     # 9 CSV files into data/raw, SHA-256 verified (~126 MB)
+python modules/demos/scripts/download_olist.py     # 9 CSV files into data/raw, SHA-256 verified (~126 MB)
 python scripts/setup_database.py     # roles + migrations (safe to re-run)
-python scripts/load_olist.py         # COPY all files in one transaction (~15 s locally)
-python scripts/verify_database.py    # row counts, FKs, permissions
+python modules/demos/scripts/load_olist.py         # COPY all files in one transaction (~15 s locally)
+python scripts/verify_database.py    # run history, users, permissions
+python modules/demos/scripts/verify_olist.py   # row counts, FKs, permissions of the demo
 ```
 
 `python scripts/check_database_urls.py` checks the shape of the three URLs first
@@ -91,7 +95,9 @@ app off from the database. Use the session pooler, not the direct connection:
 GitHub's runners have no IPv6. The loaded database takes about 260 MB of
 Supabase's 500 MB free quota.
 
-Migrations live in `backend/db/migrations/` and are applied in name order. A push to `main` that adds a migration
+The migrations of the core live in `backend/db/migrations/`, those of a module (the demo data) in
+`backend/modules/<name>/migrations/`. Their numbers run through both, and `setup_database.py` applies what is
+installed in that order ([packages.md](packages.md#migrations)). A push to `main` that adds a migration
 runs the setup workflow by itself (migrations and checks only). An
 applied migration is never edited: changes go into a new numbered file.
 

@@ -1,0 +1,4 @@
+# The two demo data sources: Olist e-commerce and the restaurant demo.
+# Part of the commercial package only (packages/commercial.toml); see docs/packages.md.
+description = "Demo data: Olist e-commerce and a fictional restaurant group"
+default_dataset = "restaurant"  # used when DEFAULT_DATASET is not set

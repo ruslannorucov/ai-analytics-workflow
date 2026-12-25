@@ -54,7 +54,7 @@ jobs:
 
       - name: Add the new days of the restaurant demo
         if: env.DATABASE_ADMIN_URL != ''
-        run: python scripts/load_restaurant.py --until "$(TZ=Asia/Baku date -d yesterday +%F)"
+        run: python modules/demos/scripts/load_restaurant.py --until "$(TZ=Asia/Baku date -d yesterday +%F)"
 
       # Also when the load failed: other data sources have new days too.
       - name: Refresh the dashboards

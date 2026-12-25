@@ -1,7 +1,7 @@
 """Phase 2 demo: use the Data Source Layer the way an AI agent will.
 
 Usage (from the backend/ folder):
-    python scripts/try_data_source.py
+    python modules/demos/scripts/try_data_source.py
 
 Shows:
 1. the schema the agents see (approved views with descriptions)
@@ -13,7 +13,7 @@ import logging
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from app.config import ConfigError, get_settings  # noqa: E402
 from app.datasets import DatasetError  # noqa: E402

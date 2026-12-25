@@ -33,7 +33,7 @@ on:
         default: full
   push:
     branches: [main]
-    paths: ["backend/db/migrations/**"]
+    paths: ["backend/db/migrations/**", "backend/modules/*/migrations/**"]
 
 permissions:
   contents: read
@@ -71,7 +71,7 @@ jobs:
 
       - name: Download the Olist dataset
         if: inputs.mode == 'full'
-        run: python scripts/download_olist.py
+        run: python modules/demos/scripts/download_olist.py
 
       - name: Create roles and apply migrations
         if: inputs.mode == 'full' || inputs.mode == 'restaurant' || github.event_name == 'push'
@@ -79,17 +79,20 @@ jobs:
 
       - name: Load the Olist data
         if: inputs.mode == 'full'
-        run: python scripts/load_olist.py
+        run: python modules/demos/scripts/load_olist.py
 
       - name: Load the restaurant demo
         if: inputs.mode == 'full' || inputs.mode == 'restaurant'
-        run: python scripts/load_restaurant.py
+        run: python modules/demos/scripts/load_restaurant.py
 
       - name: Verify the database
         run: python scripts/verify_database.py
+
+      - name: Verify the Olist demo
+        run: python modules/demos/scripts/verify_olist.py
 
       # The restaurant demo is loaded by hand (mode full or restaurant), so a push
       # that only applies migrations does not check it.
       - name: Verify the restaurant demo
         if: github.event_name == 'workflow_dispatch'
-        run: python scripts/verify_restaurant.py
+        run: python modules/demos/scripts/verify_restaurant.py

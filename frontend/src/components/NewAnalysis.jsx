@@ -130,10 +130,14 @@ export default function NewAnalysis({
         )}
 
         <div className="row-gap wrap">
-          <button type="submit" className="btn btn-primary" disabled={value.trim().length < 3 || sending}>
+          <button type="submit" className="btn btn-primary" disabled={value.trim().length < 3 || sending || !dataset}>
             {sending ? 'Starting…' : 'Start analysis'}
           </button>
-          <span className="muted small">You see the plan before any data is read. Ctrl + Enter also starts.</span>
+          <span className="muted small">
+            {dataset
+              ? 'You see the plan before any data is read. Ctrl + Enter also starts.'
+              : 'Choose the data first: pick a source above, or upload an Excel or CSV file.'}
+          </span>
         </div>
       </form>
     </div>

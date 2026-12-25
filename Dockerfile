@@ -3,7 +3,11 @@
 # any server that runs a container. Configuration comes only from environment
 # variables (see backend/.env.example); no secret is baked into the image.
 #
+# PACKAGE says which package it holds (packages/*.toml, docs/packages.md). The hosting
+# builds without it and gets the commercial one.
+#
 #   docker build -t ai-analytics-workflow .
+#   docker build --build-arg PACKAGE=bank -t analytics-bank .
 #   docker run --env-file backend/.env -p 8000:8000 ai-analytics-workflow
 
 # --- Stage 1: build the web interface (Node is needed only here) ---
@@ -14,7 +18,16 @@ RUN npm ci
 COPY frontend/ ./
 RUN npm run build
 
-# --- Stage 2: the Python backend, plus the built interface from stage 1 ---
+# --- Stage 2: the backend of one package. Only its result reaches the image, so a module that
+# is not in the package is not in any layer of the image either. ---
+FROM python:3.12-slim AS package
+ARG PACKAGE=commercial
+WORKDIR /src
+COPY packages/ packages/
+COPY backend/ backend/
+RUN python packages/build.py "$PACKAGE" /package
+
+# --- Stage 3: the image that runs: Python, the package and the built interface ---
 FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -23,7 +36,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app/backend
 COPY backend/requirements.txt ./
 RUN pip install -r requirements.txt
-COPY backend/ ./
+COPY --from=package /package/ ./
 COPY --from=frontend /app/frontend/dist /app/frontend/dist
 
 # Run as an unprivileged user, not root.
