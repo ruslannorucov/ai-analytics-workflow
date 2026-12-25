@@ -2,13 +2,14 @@
 
 A run analyses one **dataset**. A dataset is a schema of approved views in the
 analytics database plus a **template**: a TOML file with the business knowledge
-the agents need about that data. The module `demos` brings two datasets
-([packages.md](packages.md)):
+the agents need about that data. The module `demos` brings two datasets, the module
+`trial_bank` one ([packages.md](packages.md)):
 
 | Id | Name | Schema | Template |
 |---|---|---|---|
 | `restaurant` (default) | Restaurant demo | `restaurant_analytics` | [restaurant.toml](../backend/modules/demos/datasets/restaurant.toml) |
 | `ecommerce` | Olist e-commerce | `analytics` | [ecommerce.toml](../backend/modules/demos/datasets/ecommerce.toml) |
+| `bank` ([trial-bank.md](trial-bank.md)) | Trial bank | `trial_bank_views` | [bank.toml](../backend/modules/trial_bank/datasets/bank.toml) |
 
 The user picks the dataset under **Data sources** in the sidebar. The run
 records it (`app.runs.dataset`, migration 009), and every agent of the run works

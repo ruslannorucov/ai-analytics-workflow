@@ -22,6 +22,7 @@ sys.path.insert(0, str(REPO_DIR / "packages"))
 sys.path.insert(0, str(REPO_DIR / "backend" / "scripts"))
 
 import build as packages  # noqa: E402
+import setup_modules  # noqa: E402
 from db_common import ROLE_URL_VARS, libpq_url, migration_files  # noqa: E402
 
 from app.config import load_settings  # noqa: E402
@@ -57,8 +58,48 @@ def test_the_bank_package_has_no_demos(bank):
 def test_the_commercial_package_has_the_demos(tmp_path):
     assert packages.build("commercial", tmp_path) == ["demos"]
     assert [module.name for module in installed_modules(tmp_path / "modules")] == ["demos"]
-    # All of today's migrations, in the order in which the live database got them.
+    # The live database gets no trial data: only the numbers of the core and the demos, in the order in which the live database got them.
     assert [int(path.name[:3]) for path in migration_files(tmp_path)] == list(range(1, 28))
+
+
+def test_the_trial_package_is_the_bank_package_with_a_fictional_bank(bank, tmp_path):
+    assert packages.build("bank-trial", tmp_path) == ["trial_bank"]
+    module, = installed_modules(tmp_path / "modules")
+    assert module.default_dataset == "bank" and (module.path / module.setup).is_file()
+    assert [path.name for path in migration_files(tmp_path) if path not in tmp_path.glob("db/**/*")] == [
+        "028_trial_bank_tables.sql", "029_trial_bank_views.sql"]
+
+    def files(folder):
+        return {str(path.relative_to(folder)) for path in folder.rglob("*") if path.is_file()}
+
+    assert files(bank) == {name for name in files(tmp_path) if not name.startswith("modules/")}
+
+
+def test_the_live_database_is_set_up_from_the_commercial_package():
+    """The repository holds every module; a workflow that ran from it would give the live database all of them."""
+    for name in ("setup-database.yml", "daily-refresh.yml"):
+        text = (REPO_DIR / ".github" / "workflows" / name).read_text(encoding="utf-8")
+        assert "run: python packages/build.py commercial live/backend" in text, name
+        assert "working-directory: live/backend" in text and "working-directory: backend" not in text, name
+
+
+def test_modules_load_their_own_data(tmp_path, capfd):
+    def module(name, setup, code):
+        (tmp_path / name / "scripts").mkdir(parents=True)
+        (tmp_path / name / "module.toml").write_text(f'description = "x"\n{setup}')
+        (tmp_path / name / "scripts" / "load.py").write_text(code)
+
+    assert setup_modules.main(tmp_path) == 0  # a package without modules
+    module("a", "", "raise SystemExit('must not run')")
+    module("b", 'setup = "scripts/load.py"', "print('loaded b')")
+    assert setup_modules.main(tmp_path) == 0
+    module("c", 'setup = "scripts/load.py"', "raise SystemExit(3)")
+    assert setup_modules.main(tmp_path) == 1
+    out = capfd.readouterr().out
+    assert out.count("loaded b") == 2 and "[FAIL] module c: scripts/load.py ended with code 3" in out
+    module("d", 'setup = "../c/scripts/load.py"', "")
+    with pytest.raises(ModuleError, match="modules/d/module.toml"):
+        setup_modules.main(tmp_path)
 
 
 def test_developer_files_stay_out(bank, tmp_path):
@@ -115,8 +156,8 @@ def test_the_default_dataset_comes_from_the_module(monkeypatch):
     def catalog(**settings):
         return DatasetCatalog.from_settings(load_settings(_env_file=None, **URLS, **settings))
 
-    assert catalog().ids == ["restaurant", "ecommerce"] and catalog().default_id == "restaurant"  # as before the split
-    assert catalog(default_dataset="ecommerce").ids == ["ecommerce", "restaurant"]
+    assert catalog().ids == ["restaurant", "bank", "ecommerce"] and catalog().default_id == "restaurant"
+    assert catalog(default_dataset="ecommerce").ids == ["ecommerce", "bank", "restaurant"]
     assert catalog(datasets="ecommerce").default_id == "ecommerce"  # the module's default is not offered
     with pytest.raises(UnknownDatasetError, match="DEFAULT_DATASET 'restaurant'"):
         catalog(datasets="ecommerce", default_dataset="restaurant")

@@ -1,0 +1,461 @@
+# Dataset template: the business knowledge the agents get about the trial bank.
+# Format: see app/datasets/model.py. Every SQL text here is run by tests/test_datasets.py.
+
+id = "bank"
+name = "Trial bank"
+description = "Loans of a fictional bank and the work of its debt collection teams: repayments, overdue debt, calls and visits, promises to pay. Generated data, from January 2025 to yesterday."
+domain = "banking"
+schema = "trial_bank_views"
+currency = "AZN"
+
+instructions = [
+    "portfolio has one row per loan and date (as_of: every month end, and the newest day). Never add up several dates: filter one as_of, or GROUP BY as_of for a trend.",
+    "The newest as_of can be in the middle of a month (is_month_end = false). In a monthly trend say so, or leave it out.",
+    "PAR30 = outstanding principal of loans more than 30 days past due / outstanding principal of all open loans * 100. NPL is the same with more than 90 days. Both are shares of money, not of the number of loans.",
+    "Overdue amount = installments due and not paid. It is much smaller than the outstanding principal of the overdue loans: name the one you use.",
+    "Collected debt = overdue_part in payments, not amount: a payment on time is not a collection.",
+    "A written-off loan leaves the portfolio after 360 days unpaid, so PAR30 and NPL can fall without any payment. Look at written_off_amount in loans before calling it an improvement.",
+    "To compare how good new loans are, compare loans of the same age: for example the share that was more than 30 days past due within 3 months after disbursed_on.",
+    "Only calls and visits can reach a customer; messages and letters are 'delivered'. The rate of reached customers counts calls and visits with a recorded result.",
+    "The share of kept promises leaves out status 'open': their date is still to come.",
+    "The team depends on the days past due: early 1-30, late 31-90, legal over 90. Teams have debts of different difficulty, so compare a team with itself over time, not with another team.",
+    "To explain why overdue debt or PAR30 grew, compare the rate of every group at both dates, not only its amount: a small group can drive the growth. Then split the group that grew most by the month in which its loans were sold (disbursed_on).",
+    "To explain why the results of a team changed, check first whether its people changed: compare new employees (hired less than 180 days before, collector_hired_on in promises) with experienced ones in the same months.",
+    "Employees are codes. Report on a single collector only when the question asks for it, and with the number of promises or calls behind the rate.",
+    "Compare a period with the same period before it, and name both periods with dates.",
+]
+
+sample_questions = [
+    "Why has PAR30 of cash loans grown since May 2026? Compare the sales channels and the months in which the loans were sold.",
+    "How did the share of kept promises of the late team change after 1 October 2026, and why?",
+    "At which hours of the day do customers answer the collection calls most often?",
+    "Which due days have the highest share of late installments, with and without auto-debit?",
+    "How did PAR30 and NPL develop month by month in 2026, by product?",
+    "How much overdue debt was collected each month, and through which payment channels?",
+]
+
+freshness_days = 7  # new days are added every time the platform starts
+
+[coverage]
+view = "payments"
+column = "paid_on"
+
+# When a row happened: what the date filter of a dashboard uses. Dates that only describe
+# something (when a loan was closed, when a promise is due) are not listed on purpose.
+[[dates]]
+view = "portfolio"
+column = "as_of"
+
+[[dates]]
+view = "payments"
+column = "paid_on"
+also = { paid_at = "day" }
+
+[[dates]]
+view = "contacts"
+column = "contacted_on"
+also = { contacted_at = "day" }
+
+[[dates]]
+view = "promises"
+column = "promised_on"
+
+[[dates]]
+view = "installments"
+column = "due_on"
+
+[[dates]]
+view = "loans"
+column = "disbursed_on"
+
+[[metrics]]
+name = "outstanding_principal"
+description = "Unpaid principal of all open loans (the loan portfolio) on the newest day. For another date change the filter; for a trend GROUP BY as_of instead."
+view = "portfolio"
+expression = "sum(outstanding_principal)"
+filter = "as_of = (SELECT max(as_of) FROM trial_bank_views.portfolio)"
+unit = "AZN"
+synonyms = ["loan portfolio", "loan book", "kredit portfeli", "qalıq borc", "əsas borc"]
+
+[[metrics]]
+name = "overdue_amount"
+description = "Installments due and not paid, on the newest day."
+view = "portfolio"
+expression = "sum(overdue_amount)"
+filter = "as_of = (SELECT max(as_of) FROM trial_bank_views.portfolio)"
+unit = "AZN"
+synonyms = ["overdue debt", "arrears", "gecikmiş borc", "vaxtı keçmiş borc"]
+
+[[metrics]]
+name = "par30_pct"
+description = "Portfolio at risk: principal of loans more than 30 days past due as a share of all outstanding principal, on the newest day."
+view = "portfolio"
+expression = "round(100.0 * COALESCE(sum(outstanding_principal) FILTER (WHERE is_overdue_30), 0) / nullif(sum(outstanding_principal), 0), 2)"
+filter = "as_of = (SELECT max(as_of) FROM trial_bank_views.portfolio)"
+unit = "%"
+synonyms = ["PAR30", "PAR 30", "portfolio at risk", "overdue share", "risk altında portfel"]
+
+[[metrics]]
+name = "npl_pct"
+description = "Non-performing loans: principal of loans more than 90 days past due as a share of all outstanding principal, on the newest day."
+view = "portfolio"
+expression = "round(100.0 * COALESCE(sum(outstanding_principal) FILTER (WHERE is_non_performing), 0) / nullif(sum(outstanding_principal), 0), 2)"
+filter = "as_of = (SELECT max(as_of) FROM trial_bank_views.portfolio)"
+unit = "%"
+synonyms = ["NPL", "non-performing loans", "bad loans", "problemli kreditlər", "qeyri-işlək kreditlər"]
+
+[[metrics]]
+name = "overdue_loans"
+description = "Number of loans with something overdue on the newest day."
+view = "portfolio"
+expression = "count(*)"
+filter = "as_of = (SELECT max(as_of) FROM trial_bank_views.portfolio) AND days_past_due > 0"
+synonyms = ["loans in arrears", "gecikmədə olan kreditlər"]
+
+[[metrics]]
+name = "disbursed_amount"
+description = "Amount of new loans paid out."
+view = "loans"
+expression = "sum(amount)"
+unit = "AZN"
+synonyms = ["new loans", "sales", "issued loans", "verilmiş kreditlər", "kredit satışı"]
+
+[[metrics]]
+name = "written_off_amount"
+description = "Unpaid principal of loans written off, by written_off_on."
+view = "loans"
+expression = "sum(written_off_amount)"
+filter = "status = 'written_off'"
+unit = "AZN"
+synonyms = ["write-offs", "losses", "silinmiş kreditlər"]
+
+[[metrics]]
+name = "late_installment_pct"
+description = "Installments paid (or still unpaid) more than 5 days after the due date, as a share of installments that are old enough to tell."
+view = "installments"
+expression = "round(100.0 * count(*) FILTER (WHERE was_late) / nullif(count(*), 0), 2)"
+filter = "due_on < (SELECT max(paid_on) FROM trial_bank_views.payments) - 5"
+unit = "%"
+synonyms = ["late payment rate", "delinquency rate", "gecikmə faizi"]
+
+[[metrics]]
+name = "collected_overdue"
+description = "Overdue debt that customers paid back."
+view = "payments"
+expression = "sum(overdue_part)"
+unit = "AZN"
+synonyms = ["collections", "collected debt", "recovered debt", "yığılmış borc", "yığım"]
+
+[[metrics]]
+name = "contact_rate_pct"
+description = "Calls and visits in which the customer was reached, as a share of those with a recorded result."
+view = "contacts"
+expression = "round(100.0 * count(*) FILTER (WHERE customer_reached) / nullif(count(result), 0), 1)"
+filter = "contact_channel IN ('call', 'visit')"
+unit = "%"
+synonyms = ["reach rate", "answer rate", "right party contact", "əlaqə faizi"]
+
+[[metrics]]
+name = "promise_rate_pct"
+description = "Promises to pay as a share of the reached customers."
+view = "contacts"
+expression = "round(100.0 * count(*) FILTER (WHERE result = 'promise') / nullif(count(*), 0), 1)"
+filter = "customer_reached"
+unit = "%"
+synonyms = ["promise to pay rate", "PTP rate", "vəd faizi"]
+
+[[metrics]]
+name = "promise_kept_rate_pct"
+description = "Kept promises as a share of the promises whose date has passed."
+view = "promises"
+expression = "round(100.0 * count(*) FILTER (WHERE status = 'kept') / nullif(count(*), 0), 1)"
+filter = "status <> 'open'"
+unit = "%"
+synonyms = ["kept promises", "PTP kept rate", "tutulan vədlər", "yerinə yetirilən vədlər"]
+
+[[dimensions]]
+name = "product"
+view = "portfolio"
+column = "product"
+description = "Loan product; the same column is in every view about loans."
+values = ["cash_loan", "car_loan", "mortgage", "micro_business"]
+synonyms = ["loan type", "məhsul", "nağd kredit (cash_loan)", "avtokredit (car_loan)", "ipoteka (mortgage)", "mikrokredit (micro_business)"]
+
+[[dimensions]]
+name = "sales_channel"
+view = "portfolio"
+column = "sales_channel"
+description = "Where the loan was sold; partner = a shop that offers the bank's cash loans."
+values = ["branch", "mobile_app", "partner"]
+synonyms = ["channel", "satış kanalı", "tərəfdaş mağaza (partner)"]
+
+[[dimensions]]
+name = "branch"
+view = "portfolio"
+column = "branch"
+description = "Branch that manages the loan."
+values = ["Nasimi", "Narimanov", "Yasamal", "Sumgait", "Ganja", "Lankaran", "Sheki", "Guba"]
+synonyms = ["office", "filial"]
+
+[[dimensions]]
+name = "region"
+view = "portfolio"
+column = "region"
+description = "Region of the branch."
+values = ["Baku", "Absheron", "West", "South", "North"]
+synonyms = ["regional", "bölgə"]
+
+[[dimensions]]
+name = "overdue_bucket"
+view = "portfolio"
+column = "overdue_bucket"
+description = "Days past due in groups."
+values = ["current", "1-30", "31-60", "61-90", "90+"]
+synonyms = ["DPD bucket", "aging", "gecikmə günləri"]
+
+[[dimensions]]
+name = "loan_status"
+view = "loans"
+column = "status"
+description = "State of the loan today."
+values = ["open", "closed", "written_off"]
+synonyms = ["kredit statusu"]
+
+[[dimensions]]
+name = "segment"
+view = "customers"
+column = "segment"
+description = "Customer segment."
+values = ["salaried", "self_employed", "pensioner", "business_owner"]
+synonyms = ["customer type", "müştəri seqmenti"]
+
+[[dimensions]]
+name = "age_band"
+view = "customers"
+column = "age_band"
+description = "Age of the customer."
+values = ["under 30", "30-44", "45-59", "60+"]
+synonyms = ["yaş qrupu"]
+
+[[dimensions]]
+name = "income_band"
+view = "customers"
+column = "income_band"
+description = "Monthly income of the customer in AZN; NULL when not recorded."
+values = ["under 600", "600-1200", "1200-2500", "over 2500"]
+synonyms = ["salary", "gəlir"]
+
+[[dimensions]]
+name = "team"
+view = "contacts"
+column = "team"
+description = "Collection team, by days past due: early 1-30, late 31-90, legal over 90."
+values = ["early", "late", "legal"]
+synonyms = ["collection stage", "komanda", "yığım komandası"]
+
+[[dimensions]]
+name = "contact_channel"
+view = "contacts"
+column = "contact_channel"
+description = "How the customer was contacted."
+values = ["sms", "call", "visit", "letter"]
+synonyms = ["əlaqə kanalı", "zəng (call)"]
+
+[[dimensions]]
+name = "contact_result"
+view = "contacts"
+column = "result"
+description = "What came of the contact; NULL when not recorded."
+values = ["promise", "refused", "asked_to_call_later", "wrong_number", "no_answer", "not_at_home", "delivered"]
+synonyms = ["outcome", "nəticə"]
+
+[[dimensions]]
+name = "call_hour"
+view = "contacts"
+column = "hour"
+description = "Hour of the day of the contact (9 to 19)."
+synonyms = ["time of day", "saat"]
+
+[[dimensions]]
+name = "promise_status"
+view = "promises"
+column = "status"
+description = "What became of the promise."
+values = ["kept", "broken", "open"]
+synonyms = ["vədin statusu"]
+
+[[dimensions]]
+name = "collector_code"
+view = "contacts"
+column = "collector_code"
+description = "Employee of a collection team, by code."
+synonyms = ["collector", "agent", "əməkdaş"]
+
+[[dimensions]]
+name = "payment_channel"
+view = "payments"
+column = "payment_channel"
+description = "How the customer paid."
+values = ["auto_debit", "mobile_app", "terminal", "branch"]
+synonyms = ["ödəniş kanalı"]
+
+[[relationships]]
+from_view = "portfolio"
+from_column = "loan_id"
+to_view = "loans"
+to_column = "loan_id"
+cardinality = "many_to_one"
+description = "one row per date"
+
+[[relationships]]
+from_view = "installments"
+from_column = "loan_id"
+to_view = "loans"
+to_column = "loan_id"
+cardinality = "many_to_one"
+
+[[relationships]]
+from_view = "payments"
+from_column = "loan_id"
+to_view = "loans"
+to_column = "loan_id"
+cardinality = "many_to_one"
+
+[[relationships]]
+from_view = "contacts"
+from_column = "loan_id"
+to_view = "loans"
+to_column = "loan_id"
+cardinality = "many_to_one"
+
+[[relationships]]
+from_view = "promises"
+from_column = "loan_id"
+to_view = "loans"
+to_column = "loan_id"
+cardinality = "many_to_one"
+
+[[relationships]]
+from_view = "loans"
+from_column = "customer_id"
+to_view = "customers"
+to_column = "customer_id"
+cardinality = "many_to_one"
+description = "a customer can have several loans"
+
+[[relationships]]
+from_view = "promises"
+from_column = "contact_id"
+to_view = "contacts"
+to_column = "contact_id"
+cardinality = "one_to_one"
+description = "the call or visit in which it was given"
+
+[[relationships]]
+from_view = "contacts"
+from_column = "collector_code"
+to_view = "collectors"
+to_column = "collector_code"
+cardinality = "many_to_one"
+
+[[relationships]]
+from_view = "promises"
+from_column = "collector_code"
+to_view = "collectors"
+to_column = "collector_code"
+cardinality = "many_to_one"
+
+[[verified_queries]]
+question = "PAR30 of cash loans at every month end, by sales channel"
+sql = """
+SELECT as_of, sales_channel,
+       sum(outstanding_principal) AS outstanding_principal,
+       round(100.0 * COALESCE(sum(outstanding_principal) FILTER (WHERE is_overdue_30), 0) / nullif(sum(outstanding_principal), 0), 2) AS par30_pct
+FROM trial_bank_views.portfolio
+WHERE product = 'cash_loan' AND is_month_end
+GROUP BY as_of, sales_channel
+ORDER BY as_of, sales_channel
+"""
+
+[[verified_queries]]
+question = "Quality of new cash loans by month of disbursement: share more than 30 days past due within 4 months"
+sql = """
+WITH last_day AS (SELECT max(as_of) AS as_of FROM trial_bank_views.portfolio),
+early AS (
+    SELECT l.loan_id, l.disbursed_on, l.sales_channel, COALESCE(max(p.days_past_due), 0) > 30 AS went_bad
+    FROM trial_bank_views.loans l
+    LEFT JOIN trial_bank_views.portfolio p ON p.loan_id = l.loan_id AND p.as_of < l.disbursed_on + 120
+    WHERE l.product = 'cash_loan' AND l.disbursed_on >= '2025-07-01'
+      AND l.disbursed_on < (SELECT as_of FROM last_day) - 120
+    GROUP BY l.loan_id, l.disbursed_on, l.sales_channel
+)
+SELECT date_trunc('month', disbursed_on)::date AS month, sales_channel, count(*) AS loans,
+       round(100.0 * count(*) FILTER (WHERE went_bad) / count(*), 1) AS bad_loans_pct
+FROM early
+GROUP BY 1, 2
+ORDER BY 1, 2
+"""
+
+[[verified_queries]]
+question = "Kept promises of the late team by month, for new and experienced collectors"
+sql = """
+SELECT date_trunc('month', promised_on)::date AS month,
+       CASE WHEN promised_on - collector_hired_on < 180 THEN 'new' ELSE 'experienced' END AS collectors,
+       count(*) AS promises,
+       round(100.0 * count(*) FILTER (WHERE status = 'kept') / count(*), 1) AS kept_pct
+FROM trial_bank_views.promises
+WHERE team = 'late' AND status <> 'open'
+GROUP BY 1, 2
+ORDER BY 1, 2
+"""
+
+# -- data quality checks: each SQL counts the rows with the problem (0 = pass) --
+
+[[quality_checks]]
+name = "duplicate_payments"
+description = "payments recorded twice (same loan, time and amount)"
+dimension = "uniqueness"
+views = ["payments"]
+sql = """
+SELECT count(*) AS failing_rows FROM (
+    SELECT loan_id, paid_at, amount FROM trial_bank_views.payments
+    GROUP BY loan_id, paid_at, amount HAVING count(*) > 1
+) duplicates
+"""
+recommendation = "Remove the second payment before adding up what was collected."
+
+[[quality_checks]]
+name = "workdays_without_calls"
+description = "working days without any call or visit (the call centre system was down, or a public holiday)"
+dimension = "completeness"
+views = ["contacts", "promises"]
+sql = """
+SELECT count(DISTINCT p.paid_on) AS failing_rows FROM trial_bank_views.payments p
+WHERE extract(isodow FROM p.paid_on) < 6
+  AND p.paid_on NOT IN (SELECT c.contacted_on FROM trial_bank_views.contacts c WHERE c.contact_channel IN ('call', 'visit'))
+"""
+recommendation = "Leave these days out of daily averages; check whether the contacts were kept somewhere else."
+
+[[quality_checks]]
+name = "contacts_without_result"
+description = "calls and visits without a recorded result"
+dimension = "completeness"
+views = ["contacts"]
+sql = "SELECT count(*) AS failing_rows FROM trial_bank_views.contacts WHERE result IS NULL"
+recommendation = "Rates of reached customers leave these contacts out; ask the teams to record every result."
+
+[[quality_checks]]
+name = "customers_without_income"
+description = "customers without a recorded income"
+dimension = "completeness"
+views = ["customers"]
+sql = "SELECT count(*) AS failing_rows FROM trial_bank_views.customers WHERE income_band IS NULL"
+recommendation = "Show them as 'unknown' in a split by income."
+
+[[quality_checks]]
+name = "overdue_without_days"
+description = "open loans whose overdue amount and days past due contradict each other"
+dimension = "consistency"
+views = ["portfolio", "loans"]
+sql = "SELECT count(*) AS failing_rows FROM trial_bank_views.portfolio WHERE (overdue_amount > 0) <> (days_past_due > 0)"
+recommendation = "Compare these loans with their installments."

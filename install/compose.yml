@@ -67,7 +67,7 @@ services:
   setup:
     <<: *app
     restart: "no"
-    command: ["sh", "-c", "python scripts/check_database_urls.py && python scripts/setup_database.py && python scripts/verify_database.py"]
+    command: ["sh", "-c", "python scripts/check_database_urls.py && python scripts/setup_database.py && python scripts/setup_modules.py && python scripts/verify_database.py"]
     environment:
       <<: *app-environment
       # Only this service gets the owner of the database. The application never does.

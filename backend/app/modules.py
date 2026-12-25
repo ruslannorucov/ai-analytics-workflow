@@ -3,7 +3,8 @@
     modules/<name>/module.toml    what it is, and its default dataset
     modules/<name>/datasets/      dataset templates (app/datasets)
     modules/<name>/migrations/    its own tables, views and grants (scripts/setup_database.py)
-    modules/<name>/scripts/       its own commands
+    modules/<name>/scripts/       its own commands; `setup` in module.toml names the one that an
+                                  installation runs at every start (scripts/setup_modules.py)
 
 What is on disk is what is installed: a package is built with only its modules
 (packages/build.py), so a server cannot offer, or be configured to offer, a module it was
@@ -13,7 +14,7 @@ not given. The core never imports a module.
 import tomllib
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 MODULES_DIR = Path(__file__).resolve().parent.parent / "modules"
 MODULE_FILE = "module.toml"
@@ -30,6 +31,7 @@ class ModuleInfo(BaseModel):
     path: Path
     description: str
     default_dataset: str | None = None  # used when DEFAULT_DATASET is not set
+    setup: str | None = Field(default=None, pattern=r"^scripts/[a-z0-9_]+\.py$")  # loads its data
 
     @property
     def datasets_dir(self) -> Path:

@@ -30,6 +30,7 @@ CORE = (
     "scripts/refresh_dashboards.py",
     "scripts/run_daily.py",
     "scripts/setup_database.py",
+    "scripts/setup_modules.py",
     "scripts/verify_database.py",
 )
 IGNORED = shutil.ignore_patterns("__pycache__", "*.pyc", ".env*", ".pytest_cache")

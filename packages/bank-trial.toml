@@ -1,0 +1,3 @@
+# The bank package plus the data of a fictional bank: to show the platform and to try it out,
+# on our own computer. It is not the package a bank installs (bank.toml).
+modules = ["trial_bank"]
