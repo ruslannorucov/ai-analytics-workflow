@@ -3,6 +3,10 @@
 For the person who runs the server. The platform is one application with its own PostgreSQL,
 both in containers. Everything it stores stays on this machine.
 
+Also in this package, in `documents/`: [security.md](documents/security.md) for your security team,
+[user-guide.md](documents/user-guide.md) for the analysts, and [acceptance.md](documents/acceptance.md) with what to prepare
+and what to check at the end.
+
 ## What you need
 
 | | |

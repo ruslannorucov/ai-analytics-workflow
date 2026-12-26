@@ -199,6 +199,14 @@ def test_the_browser_is_told_what_a_page_may_do(client):
     assert "default-src" not in client.get("/docs").headers["content-security-policy"]
 
 
+def test_the_pages_about_the_api_can_be_off(repository):
+    pages = ("/docs", "/redoc", "/openapi.json", "/api/openapi.json")
+    for on in (True, False):
+        with TestClient(create_app(load_settings(api_docs=on))) as client:
+            assert [client.get(page).status_code for page in pages] == [200 if on else 404] * 4
+            assert client.get("/health").status_code == 200
+
+
 @pytest.mark.parametrize("site, status", [("cross-site", 403), ("same-site", 403), ("same-origin", 422), ("none", 422)])
 def test_another_website_cannot_use_the_cookie(client, site, status):
     headers = {**cookie(client), "Sec-Fetch-Site": site}

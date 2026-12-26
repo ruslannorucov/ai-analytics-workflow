@@ -4,10 +4,9 @@ sqlalchemy>=2.1,<2.2
 psycopg[binary]>=3.3,<4
 python-dotenv>=1.2,<2
 langchain-google-genai>=4.6,<5
-# Phase 2: SQL guard (parses SQL without running it) and tests
+# Phase 2: SQL guard (parses SQL without running it)
 sqlglot>=30.41,<31
-pytest>=9.1,<10
-# Phase 3: web API, settings from the environment, test client
+# Phase 3: web API, settings from the environment, HTTP client (calls the model server; also the test client)
 fastapi>=0.168,<0.169
 starlette>=1.9,<2  # 1.9+: the test client streams SSE as it arrives (tests/test_live_runs.py)
 uvicorn>=0.58,<0.59

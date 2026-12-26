@@ -1,8 +1,10 @@
-# Makes the file that a customer installs (packages/release.sh) and installs it on an empty
-# machine (packages/test_install.sh), for both kinds of processor.
+# Makes the file that a customer installs (packages/release.sh), installs it on an empty machine
+# (packages/test_install.sh) and looks for known vulnerabilities (packages/scan.py), for both kinds
+# of processor.
 #
-# By itself on a pull request that changes the installation, as a test. By hand (Actions >
-# Install package > Run workflow) it also keeps the files for download, for 14 days.
+# By itself on a pull request that changes the installation, and every Monday: new vulnerabilities
+# become known without a change here. A failed run on Monday means: update, and hand over again.
+# By hand (Actions > Install package > Run workflow) it also keeps the files for download, for 14 days.
 
 name: Install package
 
@@ -18,6 +20,8 @@ on:
       - "backend/modules/trial_bank/**"
       - "backend/modules/oracle/**"
       - ".github/workflows/install-package.yml"
+  schedule:
+    - cron: "20 4 * * 1"
   workflow_dispatch:
     inputs:
       package:
@@ -54,6 +58,11 @@ jobs:
         run: packages/release.sh "$PACKAGE" ${{ matrix.arch }} dist
       - name: Install it and use it
         run: packages/test_install.sh dist/*.tar.gz
+      - name: Look for known vulnerabilities
+        run: python3 packages/scan.py dist/*.tar.gz
+      - name: Look for known vulnerabilities in the interface
+        run: npm audit --omit=dev --audit-level=high
+        working-directory: frontend
       - uses: actions/upload-artifact@v7
         if: github.event_name == 'workflow_dispatch'
         with:

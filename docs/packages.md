@@ -85,7 +85,25 @@ the installation.
 
 What is in the file comes from [install/](../install/): `compose.yml` (the services),
 `analytics.sh` (the one command: install, update, back up, restore), `backup.sh`,
-`settings.env.example`, `connections.env.example`, an example of a data source and the [README](../install/README.md) for the customer's IT.
+`settings.env.example`, `connections.env.example`, an example of a data source, the [README](../install/README.md) for the
+customer's IT, and three documents: [security](../install/documents/security.md), a
+[user guide](../install/documents/user-guide.md) and the [acceptance list](../install/documents/acceptance.md).
+
+### Known vulnerabilities
+
+```
+python packages/scan.py dist/analytics-bank-*.tar.gz
+```
+
+[scan.py](../packages/scan.py) looks through both images with [Trivy](https://trivy.dev), an open-source scanner, and writes
+three files beside the package that go to the customer with it: a list of the known vulnerabilities, and the parts list
+(SBOM) of each image. A bank's security team asks for both. It fails when an update would fix a serious one.
+
+**Actions > Install package** runs it for every package, and every Monday, because new vulnerabilities become known
+without a change here. When the run on Monday fails: update, and hand over a new package.
+
+So that there is less to find, the image has neither the test tools ([requirements-dev.txt](../backend/requirements-dev.txt))
+nor `pip`.
 
 Decisions behind it:
 

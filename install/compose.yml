@@ -29,6 +29,7 @@ x-app-environment: &app-environment
   APP_DATABASE_URL: postgresql://app_writer:${APP_DB_PASSWORD:?missing in settings.env}@db:5432/analytics
   TZ: ${TIME_ZONE:-UTC}
   # Everything below is optional: a value that is missing in settings.env keeps the default.
+  API_DOCS: "false"
   SETUP_CODE: ${SETUP_CODE:-}
   GEMINI_API_KEY: ${GEMINI_API_KEY:-}
   LLM_PROVIDER: ${LLM_PROVIDER:-}

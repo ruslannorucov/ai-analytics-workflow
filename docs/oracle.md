@@ -78,7 +78,7 @@ Verified queries matter more here than with PostgreSQL: they show the model the 
 ```
 docker run -d -p 1521:1521 -e ORACLE_PASSWORD=ci-only gvenzl/oracle-free:slim-faststart
 export ORACLE_ADMIN_URL=oracle://system:ci-only@localhost:1521/FREEPDB1
-pip install -r modules/oracle/requirements.txt
+pip install -r requirements-dev.txt
 python -m pytest tests/test_oracle.py
 ```
 

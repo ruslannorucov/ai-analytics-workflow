@@ -1,0 +1,4 @@
+# To work on the code: what the platform needs, and what only the tests need (not in the image).
+-r requirements.txt
+-r modules/oracle/requirements.txt
+pytest>=9.1,<10

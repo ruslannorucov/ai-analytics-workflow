@@ -35,7 +35,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1
 WORKDIR /app/backend
 COPY --from=package /package/requirements.txt ./
-RUN pip install -r requirements.txt
+# pip is not needed afterwards. Without it, nobody can install anything into the running image.
+RUN pip install -r requirements.txt && pip uninstall --yes pip
 COPY --from=package /package/ ./
 COPY --from=frontend /app/frontend/dist /app/frontend/dist
 

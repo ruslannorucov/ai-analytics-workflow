@@ -105,6 +105,9 @@ class Settings(BaseSettings):
     # private: everything needs a login. public_view: anybody can look, a login is needed to work.
     # open: no logins, everybody may do everything; only for development on your own machine and tests.
     access_mode: Literal["private", "public_view", "open"] = "private"
+    # The pages that describe the API (/docs, /redoc, /openapi.json). They need no login and load their script
+    # from the internet, so an installation at a customer has them off (install/compose.yml).
+    api_docs: bool = True
     # Creates the first owner on a new installation; it opens nothing once there is one.
     # DEMO_ACCESS_CODE is its name on servers that were set up before the logins (M2).
     setup_code: SecretStr | None = Field(

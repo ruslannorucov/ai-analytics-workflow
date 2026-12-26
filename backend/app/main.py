@@ -63,6 +63,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app_settings = settings or get_settings()
         configure_logging(app_settings.log_level, app_settings.log_format)
         app.state.settings = app_settings
+        if not app_settings.api_docs:
+            pages = {app.openapi_url, app.docs_url, app.swagger_ui_oauth2_redirect_url, app.redoc_url}
+            app.router.routes[:] = [route for route in app.router.routes if getattr(route, "path", None) not in pages]
         # One Data Source per dataset template, all read-only (M1); none in a package without data.
         app.state.datasets = DatasetCatalog.from_settings(app_settings)
         app.state.run_repository = RunRepository(app_settings.app_database_url.get_secret_value())

@@ -126,7 +126,7 @@ Agents and the API do not change.
 From `backend/`, with `ANALYTICS_DATABASE_URL` set and the Phase 1 data loaded:
 
 ```
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 python modules/demos/scripts/try_data_source.py   # schema, a real query, refused queries
 python -m pytest                    # guard unit tests + database tests
 ```
