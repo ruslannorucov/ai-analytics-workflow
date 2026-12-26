@@ -6,7 +6,7 @@
 |---|---|---|---|
 | `olist` | Raw tables, one per source CSV, same column names as the files | admin only | admin (loader) |
 | `analytics` | Approved, documented views over `olist` | `analytics_reader` (AI agents) | nobody |
-| `app` | Workflow history: `analyses` (M1), `analysis_messages` (the chat of an analysis or a dashboard, M1), `runs`, `run_steps`, `run_events`, `capability_gaps`, `uploads` (uploaded files as compressed DuckDB databases, M1 PR 6), `dashboards`, `dashboard_cards` ([dashboards.md](dashboards.md)), `users`, `sessions`, `user_links` ([logins.md](logins.md)), `audit_log` ([activity-log.md](activity-log.md)) | `app_writer` (backend) | `app_writer` (insert/update; delete only where rows are meant to go, such as sessions; `audit_log`: insert only) |
+| `app` | Workflow history: `analyses` (M1), `analysis_messages` (the chat of an analysis or a dashboard, M1), `runs`, `run_steps`, `run_events`, `capability_gaps`, `uploads` (uploaded files as compressed DuckDB databases, M1 PR 6), `dashboards`, `dashboard_cards` ([dashboards.md](dashboards.md)), `users`, `sessions`, `user_links` ([logins.md](logins.md)), `audit_log` ([activity-log.md](activity-log.md)), `teams` ([teams.md](teams.md)) | `app_writer` (backend) | `app_writer` (insert/update, only rows of the [team](teams.md) it works for; delete only where rows are meant to go, such as sessions; `audit_log`: insert only) |
 | `restaurant` | Raw restaurant demo tables (M1, synthetic POS data) | admin only | admin (loader) |
 | `restaurant_analytics` | Approved, documented views over `restaurant` | `analytics_reader` (AI agents) | nobody |
 

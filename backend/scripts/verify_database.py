@@ -16,6 +16,7 @@ Checks, as app_writer:
   (inside a transaction that is rolled back); the capability gaps log cannot be deleted
 - users, sessions and one-time links can be written, users cannot be deleted
 - an entry of the activity log can be added, but not changed, deleted or given another time
+- the work of a team is not visible to another one, and nothing can be added to another team
 
 Prints one line per check. Exit code 0 only if every check passes.
 """
@@ -177,7 +178,23 @@ def check_writer() -> None:
             report(False, "write users", str(exc).splitlines()[0])
         finally:
             conn.rollback()
+        try:
+            team_id, other_id = (conn.execute("INSERT INTO app.teams (name) VALUES (%s) RETURNING id", [name]).fetchone()[0]
+                                 for name in ("verify", "verify 2"))
+            conn.execute("SELECT set_config('app.team_id', %s, true)", [str(team_id)])
+            conn.execute("INSERT INTO app.analyses (title, brief, dataset) VALUES ('verify', 'verify', 'verify')")
+            own = conn.execute("SELECT count(*) FROM app.analyses").fetchone()[0]
+            conn.execute("SELECT set_config('app.team_id', %s, true)", [str(other_id)])
+            other = conn.execute("SELECT count(*) FROM app.analyses").fetchone()[0]
+            report((own, other) == (1, 0), "a team sees only its own analyses", f"its own {own}, another team {other}")
+            expect_denied(conn, "add an analysis to another team",
+                          f"INSERT INTO app.analyses (title, brief, dataset, team_id) VALUES ('x', 'x', 'x', '{team_id}')")
+        except psycopg.Error as exc:
+            report(False, "separate the teams", str(exc).splitlines()[0])
+        finally:
+            conn.rollback()
         conn.autocommit = True
+        expect_denied(conn, "delete teams", "DELETE FROM app.teams")
         expect_denied(conn, "delete users", "DELETE FROM app.users")
         expect_denied(conn, "change the activity log", "UPDATE app.audit_log SET user_name = ''")
         expect_denied(conn, "delete from the activity log", "DELETE FROM app.audit_log")

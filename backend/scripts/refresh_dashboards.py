@@ -28,8 +28,14 @@ from app.audit import PLATFORM, AuditRepository, Outcome  # noqa: E402
 from app.config import load_settings  # noqa: E402
 from app.dashboards import DashboardRefresher  # noqa: E402
 from app.datasets import DatasetCatalog  # noqa: E402
-from app.history import RunRepository  # noqa: E402
+from app.history import Dashboard, RunRepository  # noqa: E402
 from app.logging_config import configure_logging  # noqa: E402
+from app.teams import Team, TeamRepository, working_for  # noqa: E402
+
+
+def _dashboards_of(team: Team, repository: RunRepository) -> list[Dashboard]:
+    with working_for(team.scope):
+        return repository.list_dashboards()
 
 
 def main() -> int:
@@ -51,11 +57,14 @@ def main() -> int:
     log = AuditRepository(repository.transaction)
     problems = 0
     try:
-        boards = repository.list_dashboards()
+        # With the rows and the data sources of its own team, like the page (app/teams).
+        boards = [(board, team.scope) for team in TeamRepository(repository.transaction).all()
+                  for board in _dashboards_of(team, repository)]
         # All numbers first: they matter more, and need no AI that could be busy or out of quota.
-        for board in boards:
+        for board, scope in boards:
             try:
-                failed = refresher.refresh(board.id, force=True)
+                with working_for(scope):
+                    failed = refresher.refresh(board.id, force=True)
             except Exception:  # one dashboard must not stop the others
                 logging.exception("Dashboard %s failed", board.id)
                 failed = 1
@@ -63,8 +72,9 @@ def main() -> int:
             # No titles and no error texts: the log of a public repository is public.
             print(f"[{'FAIL' if failed else ' OK '}] dashboard {board.id}: {board.card_count} cards"
                   + (f", {failed} not refreshed" if failed else ""))
-        for board in boards if insights else []:
-            error = refresher.write_insights(board.id, force=True)
+        for board, scope in boards if insights else []:
+            with working_for(scope):
+                error = refresher.write_insights(board.id, force=True)
             if error:  # the next call would fail in the same way; the pages ask again when they are opened
                 print(f"[SKIP] insights, from dashboard {board.id} on: {error}")
                 break

@@ -31,6 +31,7 @@ from app.history.repository import TITLE_LENGTH
 from app.models.agent_outputs import ChartSpec
 from app.personal_data import DatasetPersonalData
 from app.reports import MAX_EDIT_CHARTS
+from app.teams import FIRST_TEAM, Team
 
 
 class RunCreate(BaseModel):
@@ -353,13 +354,30 @@ class UserCreate(BaseModel):
     email: Email
     name: PersonName
     role: Role
+    team_id: UUID = FIRST_TEAM
 
 
 class UserUpdate(BaseModel):
     name: PersonName | None = None
     role: Role | None = None
     active: bool | None = None
+    team_id: UUID | None = None
 
 
 class UserList(BaseModel):
     items: list[User]
+
+
+class DatasetName(BaseModel):
+    id: str
+    name: str
+
+
+class TeamInput(BaseModel):
+    name: PersonName
+    datasets: list[str] | None = Field(description="Ids of the data sources it may use; null: all, later ones too.")
+
+
+class TeamList(BaseModel):
+    items: list[Team]
+    datasets: list[DatasetName] = Field(description="Every data source of this server.")

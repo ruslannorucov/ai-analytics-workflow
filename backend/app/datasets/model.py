@@ -115,6 +115,8 @@ class DatasetTemplate(_Strict):
     kind: Literal["database", "file"] = "database"
     schema_name: str = Field(alias="schema", pattern=IDENTIFIER)
     currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
+    # Which database: the name of a connection (setting CONNECTIONS__<NAME>). None: ANALYTICS_DATABASE_URL.
+    connection: str | None = Field(default=None, pattern=IDENTIFIER)
     allowed_views: list[str] | None = None  # None = every view the read-only role can read in the schema
     # Personal data, as "view.column" (names, phone numbers, identity codes). Nothing can read them: not the
     # AI model, not the screen, not an export. The best place is still the view: leave them out there.

@@ -3,19 +3,21 @@ import { useEffect, useRef, useState } from 'react';
 import { changePassword } from '../api/client';
 import { ACTIVITY_HASH } from '../state/location';
 import { initials, passwordProblem, roleName, useSession } from '../state/session';
+import { teamLabel } from '../state/teams';
 import { Field, NewPassword, useForm } from './AccessPages';
 import Dialog from './Dialog';
 import { PersonalDataDialog } from './PersonalData';
+import TeamsDialog from './TeamsDialog';
 import UsersDialog from './UsersDialog';
 
 /**
  * The person who is logged in, at the top right: their role, "Change password", "Log out" and,
- * for an owner, "Users", "Activity log" and "Personal data". A visitor of a public site sees "Log in" instead.
+ * for an owner, "Users", "Teams", "Activity log" and "Personal data". A visitor of a public site sees "Log in" instead.
  */
 export default function AccountMenu() {
   const { user, can_manage: canManage, logOut, openLogin } = useSession();
   const [open, setOpen] = useState(false);
-  const [dialog, setDialog] = useState(null); // 'users' | 'personal' | 'password'
+  const [dialog, setDialog] = useState(null); // 'users' | 'teams' | 'personal' | 'password'
   const [error, setError] = useState(null);
   const box = useRef(null);
   const button = useRef(null);
@@ -55,9 +57,10 @@ export default function AccountMenu() {
           <div className="account-who">
             <b>{user.name}</b>
             <span className="muted small">{user.email}</span>
-            <span className="muted small">{roleName(user.role)}</span>
+            <span className="muted small">{[roleName(user.role), teamLabel(user)].filter(Boolean).join(' · ')}</span>
           </div>
           {canManage && <button type="button" className="pick" onClick={() => show('users')}>Users</button>}
+          {canManage && <button type="button" className="pick" onClick={() => show('teams')}>Teams</button>}
           {canManage && <a className="pick" href={ACTIVITY_HASH} onClick={() => setOpen(false)}>Activity log</a>}
           {canManage && <button type="button" className="pick" onClick={() => show('personal')}>Personal data</button>}
           <button type="button" className="pick" onClick={() => show('password')}>Change password</button>
@@ -66,6 +69,7 @@ export default function AccountMenu() {
         </div>
       )}
       {dialog === 'users' && canManage && <UsersDialog onClose={() => setDialog(null)} />}
+      {dialog === 'teams' && canManage && <TeamsDialog onClose={() => setDialog(null)} />}
       {dialog === 'personal' && canManage && <PersonalDataDialog onClose={() => setDialog(null)} />}
       {dialog === 'password' && <PasswordDialog email={user.email} onClose={() => setDialog(null)} />}
     </div>

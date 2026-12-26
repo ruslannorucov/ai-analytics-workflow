@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 SETTINGS=settings.env
+CONNECTIONS=connections.env
 IMAGES=images.tar.gz
 
 usage() {
@@ -19,6 +20,7 @@ Usage: ./analytics.sh <command>
   backup           make a backup now, in backups/
   restore <file>   replace all data with that of a backup
   refresh          bring the dashboards up to date now
+  check-data [id]  check the data sources: connection, rights, template, personal data
   reset-owner <e-mail>   the only owner forgot the password: ask for the setup code again
 
 Read README.md for the first installation.
@@ -64,11 +66,19 @@ load_images() {
   done
 }
 
+# What the services expect to find. The application is another user of this machine: it has to be able to
+# read data-sources/, which holds no secrets. Docker itself reads connections.env.
+prepare_files() {
+  mkdir -p backups data-sources
+  [ -f "$CONNECTIONS" ] || (umask 077; cp "$CONNECTIONS.example" "$CONNECTIONS")
+  chmod -R a+rX data-sources
+}
+
 # When the setup is the reason, Compose only says that it failed: show what it said.
 up() {
-  mkdir -p backups
   if ! compose up --detach --wait --remove-orphans; then
     compose logs --no-log-prefix --tail 60 setup 2>/dev/null | grep -F "[FAIL]" >&2 || true
+    compose logs --no-log-prefix --tail 60 app 2>/dev/null | grep -E "^app\.[a-z.]+Error: " | tail -n 1 >&2 || true
     fail "It did not start. The messages above and ./analytics.sh logs say why."
   fi
 }
@@ -139,7 +149,6 @@ cmd_restore() {
     [ "$answer" = yes ] || fail "Nothing was changed."
   fi
   load_images
-  mkdir -p backups
   # First the setup on whatever is there: on a new machine it creates the database roles.
   compose up --detach --wait db
   compose run --rm --no-TTY setup >/dev/null || fail "The database is not ready: ./analytics.sh logs db"
@@ -172,19 +181,21 @@ command="${1:-help}"
 case "$command" in
   help | -h | --help) usage; exit 0 ;;
   init) cmd_init; exit 0 ;;
-  start | stop | status | logs | update | backup | restore | refresh | reset-owner) ;;
+  start | stop | status | logs | update | backup | restore | refresh | check-data | reset-owner) ;;
   *) usage >&2; exit 2 ;;
 esac
 need_docker
 need_settings
+prepare_files # before every command: Compose reads all of its files, also to stop or to restore
 case "$command" in
   start) cmd_start ;;
   stop) compose down ;;
   status) cmd_status ;;
   logs) compose logs --follow --tail 200 "$@" ;;
   update) cmd_update ;;
-  backup) mkdir -p backups; cmd_backup ;;
+  backup) cmd_backup ;;
   restore) cmd_restore "$@" ;;
   reset-owner) cmd_reset_owner "$@" ;;
+  check-data) load_images; compose run --rm --no-TTY --no-deps app python scripts/check_data_sources.py "$@" ;;
   refresh) compose run --rm --no-TTY refresh python scripts/refresh_dashboards.py ;;
 esac

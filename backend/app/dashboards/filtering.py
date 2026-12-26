@@ -24,6 +24,7 @@ from uuid import UUID
 
 from app.datasets import DatasetCatalog
 from app.public_errors import internal_error
+from app.teams.scope import in_this_scope
 
 from .calculate import CannotCalculateError, Sources, apply_filters, calculate
 from .cards import Card
@@ -95,7 +96,7 @@ class DashboardFilters:
     def view(self, dashboard_id: UUID, active: ActiveFilters) -> DashboardView:
         cards = self._dashboards.cards(dashboard_id)
         clicked = self._click(cards, active.click)
-        shown = self._threads.map(lambda card: self._filtered(card, active, clicked), cards)
+        shown = self._threads.map(in_this_scope(lambda card: self._filtered(card, active, clicked)), cards)
         view = self._dashboards.page(dashboard_id, list(shown))
         # Whether the stored numbers are due is a question about the page without these filters.
         return view.model_copy(update={"refresh_due": False, "insights_due": False})

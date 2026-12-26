@@ -19,6 +19,7 @@ from app.dashboards import DashboardBuilder, DashboardChat, DashboardFilters, Da
 from app.datasets import DatasetCatalog
 from app.history import RunNotFoundError, RunRepository
 from app.personal_data import PersonalDataCheck
+from app.teams import FIRST_TEAM, Scope, TeamRepository, enter
 from app.workflow.executor import RunExecutor
 
 
@@ -50,6 +51,10 @@ def get_dashboard_builder(request: Request) -> DashboardBuilder:
     return request.app.state.dashboard_builder
 
 
+def get_teams(request: Request) -> TeamRepository:
+    return request.app.state.teams
+
+
 def get_personal_data_check(request: Request) -> PersonalDataCheck:
     return request.app.state.personal_data
 
@@ -61,6 +66,7 @@ RunExecutorDep = Annotated[RunExecutor, Depends(get_run_executor)]
 DashboardsDep = Annotated[DashboardService, Depends(get_dashboards)]
 DashboardFiltersDep = Annotated[DashboardFilters, Depends(get_dashboard_filters)]
 DashboardBuilderDep = Annotated[DashboardBuilder, Depends(get_dashboard_builder)]
+TeamsDep = Annotated[TeamRepository, Depends(get_teams)]
 PersonalDataDep = Annotated[PersonalDataCheck, Depends(get_personal_data_check)]
 
 
@@ -151,6 +157,20 @@ def check_role(settings: Settings, user: User | None, needed: Role) -> None:
         detail="Only an owner can do this." if needed is Role.OWNER
         else "Your role is Viewer: you can look and export. Ask an owner for the role Member.",
     )
+
+
+def get_scope(user: CurrentUser, teams: TeamsDep) -> Scope:
+    """The team of the request. Without a login (ACCESS_MODE public_view and open) it is the first one."""
+    return user.scope if user is not None else teams.get(FIRST_TEAM).scope
+
+
+async def enter_team(scope: Annotated[Scope, Depends(get_scope)]) -> None:
+    """From here on the request works for its team: the database shows only the rows of that team, and the
+    catalog only its data sources (app/teams/scope.py). main.py puts it in front of every router with data.
+
+    async on purpose: a sync dependency runs in a thread with a context of its own, and what it sets is lost.
+    """
+    enter(scope)
 
 
 def require_viewer(settings: SettingsDep, user: CurrentUser) -> None:

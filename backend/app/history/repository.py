@@ -31,6 +31,7 @@ from sqlalchemy.exc import ArgumentError, DBAPIError, OperationalError, SQLAlche
 from app.llm.pricing import ModelPrice
 from app.models.agent_outputs import UNANSWERABLE
 from app.models.enums import FINAL_RUN_STATUSES, FINAL_STEP_STATUSES, RunStatus, StepStatus
+from app.teams.scope import current_scope, every_team
 
 from .models import (
     Analysis,
@@ -119,7 +120,8 @@ class RunRepository:
             max_overflow=5,
             connect_args={"connect_timeout": 10, "application_name": "ai-analytics-workflow-api"},
         )
-        self._shared = threading.local()  # .conn: the connection of an open together() block of this thread
+        # .conn, .setting: the connection of an open together() block of this thread, and for which team it works
+        self._shared = threading.local()
 
     def close(self) -> None:
         self._engine.dispose()
@@ -805,7 +807,7 @@ class RunRepository:
         exclude_run: leave out a run whose own tokens the caller counts separately.
         """
         today = "date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'"
-        with self._transaction() as conn:
+        with every_team(), self._transaction() as conn:  # one limit for the whole installation
             return conn.execute(
                 text(
                     "SELECT (SELECT COALESCE(sum(total_tokens), 0) FROM app.runs "
@@ -1107,16 +1109,34 @@ class RunRepository:
 
     @contextmanager
     def _transaction(self) -> Iterator[Connection]:
-        """One connection and one transaction; database errors become RunHistoryError."""
+        """One connection and one transaction for the current team; database errors become RunHistoryError."""
+        setting = current_scope().database_setting
         shared = getattr(self._shared, "conn", None)
         if shared is not None:  # inside together(): that block commits
-            yield shared
+            with self._for_another_team(shared, setting):
+                yield shared
             return
         try:
             with self._engine.begin() as conn:
+                if setting:  # else the database assumes the first team: no extra round trip
+                    _set_team(conn, setting)
                 yield conn
         except SQLAlchemyError as exc:
             raise _translate(exc) from None
+
+    @contextmanager
+    def _for_another_team(self, conn: Connection, setting: str) -> Iterator[None]:
+        before = self._shared.setting
+        if setting == before:
+            yield
+            return
+        _set_team(conn, setting)
+        self._shared.setting = setting
+        try:
+            yield
+        finally:
+            self._shared.setting = before
+        _set_team(conn, before)  # not after an error: the block ends without storing anything
 
     def transaction(self) -> AbstractContextManager[Connection]:
         """For the other tables of the app schema (app/auth): the same pool and the same errors."""
@@ -1129,7 +1149,7 @@ class RunRepository:
         Also faster on a distant database, which answers one commit instead of many.
         """
         with self._transaction() as conn:
-            self._shared.conn = conn
+            self._shared.conn, self._shared.setting = conn, current_scope().database_setting
             try:
                 yield
             finally:
@@ -1197,6 +1217,11 @@ def _json(value: JsonInput) -> str | None:
     if isinstance(value, BaseModel):
         return value.model_dump_json()
     return json.dumps(to_jsonable_python(value))
+
+
+def _set_team(conn: Connection, setting: str) -> None:
+    """Until the end of the transaction, the database shows only the rows of this team (migration 032)."""
+    conn.execute(text("SELECT set_config('app.team_id', :setting, true)"), {"setting": setting})
 
 
 def _translate(exc: SQLAlchemyError) -> RunHistoryError:

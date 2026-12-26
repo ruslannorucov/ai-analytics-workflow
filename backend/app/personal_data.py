@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 
 from app.datasets import DatasetCatalog, DatasetTemplate
 from app.datasource import DataSource, DataSourceError, TableInfo
+from app.teams.scope import every_team
 from app.uploads.pii import CARD, EMAIL, PHONE, column_kind, luhn
 
 logger = logging.getLogger(__name__)
@@ -54,7 +55,8 @@ class PersonalDataCheck:
         """Every data source of this server. Uploaded files are not here: they are masked when they arrive."""
         with self._lock:
             if self._found is None or time.monotonic() - self._found[0] > KEEP_SECONDS:
-                checked = [self._check(template) for template in self._datasets.templates]
+                with every_team():  # an owner decides for all of them
+                    checked = [self._check(template) for template in self._datasets.templates]
                 if any(dataset.error for dataset in checked):
                     return checked  # ask again next time
                 self._found = time.monotonic(), checked

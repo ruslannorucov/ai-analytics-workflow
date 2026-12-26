@@ -8,10 +8,9 @@
 The templates come with the installed modules (app/modules.py). A package without any
 starts with no dataset: people then analyse the files they upload.
 
-Every dataset uses the same read-only connection (ANALYTICS_DATABASE_URL) with
-its own schema, so the SQL guard of a run lets the agents read only that
-dataset's views. A future multi-company version gives each dataset its own
-stored connection here; the agents do not change.
+A template names its connection (CONNECTIONS__<NAME>), or reads ANALYTICS_DATABASE_URL. The
+database user of a connection is read-only and sees only its views; the SQL guard of a run lets
+the agents read only the views of its dataset. Which teams may use a dataset: app/teams.
 """
 
 import logging
@@ -28,6 +27,7 @@ from pydantic import ValidationError
 
 from app.datasource import DataSource, DataSourceSettings, create_data_source
 from app.modules import installed_modules
+from app.teams.scope import current_scope
 
 from .model import DatasetTemplate
 
@@ -71,20 +71,23 @@ def load_template(path: Path) -> DatasetTemplate:
     return template
 
 
-def template_files() -> dict[str, Path]:
-    """The template file of every dataset that the installed modules bring, by dataset id."""
+def template_files(more: Path | None = None) -> dict[str, Path]:
+    """The template file of every dataset, by dataset id: those of the installed modules and those in the
+    folder `more` (DATASETS_DIR), which belong to this installation."""
+    if more is not None and not more.is_dir():
+        raise DatasetError(f"DATASETS_DIR {more} is not a folder this server can read.")
     files: dict[str, Path] = {}
-    for module in installed_modules():
-        for path in module.datasets_dir.glob("*.toml"):
+    for folder in (*(module.datasets_dir for module in installed_modules()), *([more] if more else [])):
+        for path in folder.glob("*.toml"):
             if path.stem in files:
-                raise DatasetError(f"Two modules have a dataset template {path.name}.")
+                raise DatasetError(f"There are two dataset templates {path.name}.")
             files[path.stem] = path
     return dict(sorted(files.items()))
 
 
-def load_templates(enabled: Iterable[str] | None = None) -> list[DatasetTemplate]:
-    """The installed templates, in the order of `enabled` (all of them, by name, when None or empty)."""
-    available = template_files()
+def load_templates(enabled: Iterable[str] | None = None, more: Path | None = None) -> list[DatasetTemplate]:
+    """The templates, in the order of `enabled` (all of them, by name, when None or empty)."""
+    available = template_files(more)
     wanted = list(enabled) if enabled else sorted(available)
     unknown = [name for name in wanted if name not in available]
     if unknown:
@@ -98,7 +101,7 @@ def default_dataset(settings) -> str | None:
     """DEFAULT_DATASET, or else the first default of an installed module that this server offers."""
     if settings.default_dataset:
         return settings.default_dataset
-    offered = settings.datasets or list(template_files())
+    offered = settings.datasets or list(template_files(settings.datasets_dir))
     return next((m.default_dataset for m in installed_modules() if m.default_dataset in offered), None)
 
 
@@ -110,17 +113,18 @@ class DatasetCatalog:
         if len(self._templates) != len(templates):
             raise DatasetError("Two dataset templates have the same id.")
         # None: this server has no dataset of its own, only the files people upload.
-        self.default_id = default or next(iter(self._templates), None)
-        if self.default_id is not None and self.default_id not in self._templates:
+        self._default_id = default or next(iter(self._templates), None)
+        if self._default_id is not None and self._default_id not in self._templates:
             raise UnknownDatasetError(
-                f"DEFAULT_DATASET {self.default_id!r} is not one of the datasets: {self._names()}."
+                f"DEFAULT_DATASET {self._default_id!r} is not one of the datasets: {', '.join(self._templates) or 'none'}."
             )
         self._factory = source_factory
         self._sources: dict[str, DataSource] = {}
         self._lock = threading.Lock()  # runs start in several threads
         self._uploads: UploadStore | None = None
         self._file_limits = {"max_rows": 1000, "timeout_seconds": 30}
-        self._file_templates: dict[str, DatasetTemplate] = {}
+        # By team too: whoever may not read an upload does not get it from here either.
+        self._file_templates: dict[tuple[str, str], DatasetTemplate] = {}
         self._file_sources: OrderedDict[str, tuple[DataSource, str]] = OrderedDict()  # id -> (source, temp dir)
 
     def attach_uploads(self, store: UploadStore, *, max_rows: int = 1000, timeout_seconds: int = 30) -> None:
@@ -130,23 +134,33 @@ class DatasetCatalog:
 
     @classmethod
     def from_settings(cls, settings) -> "DatasetCatalog":
-        """The datasets of DATASETS, on ANALYTICS_DATABASE_URL.
+        """The datasets of DATASETS, each on its connection.
 
         DATASETS empty: every installed template, the default dataset first.
         """
         default = default_dataset(settings)
-        templates = load_templates(enabled=settings.datasets or None)
+        templates = load_templates(settings.datasets or None, settings.datasets_dir)
+        for template in templates:
+            settings.data_source_settings(template)  # a connection that is not set stops the start, not a question later
         if not settings.datasets:
             templates.sort(key=lambda t: t.id != default)  # stable: the rest by name
         return cls(templates, lambda t: create_data_source(settings.data_source_settings(t)), default=default)
 
+    # What the current team may use (app/teams/scope.py); without teams, everything.
+
     @property
     def ids(self) -> list[str]:
-        return list(self._templates)
+        scope = current_scope()
+        return [dataset_id for dataset_id in self._templates if scope.may_use(dataset_id)]
 
     @property
     def templates(self) -> list[DatasetTemplate]:
-        return list(self._templates.values())
+        return [self._templates[dataset_id] for dataset_id in self.ids]
+
+    @property
+    def default_id(self) -> str | None:
+        ids = self.ids
+        return self._default_id if self._default_id in ids else next(iter(ids), None)
 
     def choose(self, dataset_id: str | None) -> DatasetTemplate:
         """The dataset of a new run: the one it names, or else the default."""
@@ -155,10 +169,10 @@ class DatasetCatalog:
         raise UnknownDatasetError("No data source was chosen. Upload an Excel or CSV file, or pick a data source.")
 
     def _names(self) -> str:
-        return ", ".join(self._templates) or "none"
+        return ", ".join(self.ids) or "none"
 
     def get(self, dataset_id: str) -> DatasetTemplate:
-        if dataset_id in self._templates:
+        if dataset_id in self._templates and current_scope().may_use(dataset_id):
             return self._templates[dataset_id]
         if dataset_id.startswith(FILE_PREFIX) and self._uploads is not None:
             return self._file_template(dataset_id)
@@ -166,6 +180,8 @@ class DatasetCatalog:
 
     def name_of(self, dataset_id: str) -> str:
         """The name to show for a dataset that a stored result came from, also when it is gone."""
+        if dataset_id in self._templates:
+            return self._templates[dataset_id].name
         try:
             return self.get(dataset_id).name
         except UnknownDatasetError:  # a removed upload or a dataset this server no longer offers
@@ -196,7 +212,8 @@ class DatasetCatalog:
     def forget(self, dataset_id: str) -> None:
         """An uploaded file was removed: drop its template and close its database."""
         with self._lock:
-            self._file_templates.pop(dataset_id, None)
+            for key in [key for key in self._file_templates if key[1] == dataset_id]:
+                del self._file_templates[key]
             entry = self._file_sources.pop(dataset_id, None)
         if entry:
             _close_file(*entry)
@@ -204,8 +221,9 @@ class DatasetCatalog:
     def _file_template(self, dataset_id: str) -> DatasetTemplate:
         from app.uploads.template import template_for  # app.uploads builds on this package
 
+        key = (current_scope().database_setting, dataset_id)
         with self._lock:
-            cached = self._file_templates.get(dataset_id)
+            cached = self._file_templates.get(key)
         if cached is not None:
             return cached
         upload = self._uploads.get_upload(dataset_id)
@@ -213,7 +231,7 @@ class DatasetCatalog:
             raise UnknownDatasetError(f"The uploaded file {dataset_id} does not exist or was removed.")
         template = template_for(upload)
         with self._lock:
-            self._file_templates[dataset_id] = template
+            self._file_templates[key] = template
         return template
 
     def _file_source(self, template: DatasetTemplate) -> DataSource:
