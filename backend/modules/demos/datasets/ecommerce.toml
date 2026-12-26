@@ -7,6 +7,7 @@ description = "Public Brazilian marketplace data (Olist), 2016-2018: orders, del
 domain = "e-commerce"
 schema = "analytics"
 currency = "BRL"
+not_personal_columns = ["order_delivery.customer_state"]  # a state of Brazil, not a person
 
 instructions = [
     "For delivery analysis use order_delivery and filter order_status = 'delivered' AND order_delivered_customer_date IS NOT NULL.",

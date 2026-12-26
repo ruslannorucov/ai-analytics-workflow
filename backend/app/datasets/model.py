@@ -24,11 +24,12 @@ tests (tests/test_datasets.py): a template cannot teach the agents a wrong query
 
 import datetime as dt
 import re
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 IDENTIFIER = r"^[a-z][a-z0-9_]*$"
+ColumnName = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")]
 
 
 class _Strict(BaseModel):
@@ -115,6 +116,11 @@ class DatasetTemplate(_Strict):
     schema_name: str = Field(alias="schema", pattern=IDENTIFIER)
     currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
     allowed_views: list[str] | None = None  # None = every view the read-only role can read in the schema
+    # Personal data, as "view.column" (names, phone numbers, identity codes). Nothing can read them: not the
+    # AI model, not the screen, not an export. The best place is still the view: leave them out there.
+    personal_columns: list[ColumnName] = []
+    #: Columns that look like personal data by their name or values, and are not: no warning about them.
+    not_personal_columns: list[ColumnName] = []
     coverage: Coverage | None = None
     dates: list[EventDate] = []
     freshness_days: int | None = Field(default=None, ge=1)  # the latest data should be at most this old
@@ -145,6 +151,20 @@ class DatasetTemplate(_Strict):
             duplicates = sorted({n for n in names if names.count(n) > 1})
             if duplicates:
                 raise ValueError(f"duplicate {kind} names: {', '.join(duplicates)}")
+        return self
+
+    @model_validator(mode="after")
+    def _personal_columns_are_not_used(self):
+        personal = set(self.personal_columns)
+        used = {f"{d.view}.{d.column}" for d in (*self.dimensions, *self.dates)}
+        used |= {f"{r.from_view}.{r.from_column}" for r in self.relationships}
+        used |= {f"{r.to_view}.{r.to_column}" for r in self.relationships}
+        if self.coverage:
+            used.add(f"{self.coverage.view}.{self.coverage.column}")
+        if both := sorted(personal & used):
+            raise ValueError(f"personal_columns are hidden and cannot be used in the template: {', '.join(both)}")
+        if both := sorted(personal & set(self.not_personal_columns)):
+            raise ValueError(f"both in personal_columns and not_personal_columns: {', '.join(both)}")
         return self
 
     # -- SQL built from the template (checked by the SQL guard like any other query) --

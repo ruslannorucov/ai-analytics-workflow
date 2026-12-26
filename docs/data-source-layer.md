@@ -41,6 +41,16 @@ An agent can send a rejection message back to the LLM to fix its SQL.
 4. Only allowlisted views of the approved schema. Other schemas (`olist`, `app`,
    `pg_catalog`, `information_schema`) and table functions are refused.
 5. `LIMIT` at most `SQL_MAX_ROWS`; the guard adds or lowers it.
+6. No personal column ([datasets.md](datasets.md#personal-data)). A view that has some is replaced by a
+   subquery with its other columns, so the rest of the statement cannot reach them in any form
+   (`SELECT *`, a whole row, `row_to_json`, a join, a condition):
+
+   ```sql
+   SELECT * FROM customers c
+   SELECT * FROM (SELECT customer_id, segment, ... FROM customers) AS c LIMIT 1000
+   ```
+
+   A query that names such a column is refused with `column_hidden` and the reason.
 
 The guard prints the checked syntax tree back to SQL, and that SQL is what runs.
 The database never receives the raw text, only what was validated.

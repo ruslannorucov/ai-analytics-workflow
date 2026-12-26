@@ -2,6 +2,7 @@ import { UPLOAD_ACCEPT } from '../state/uploads';
 import FilePreview from './FilePreview';
 import { CloseIcon, DatabaseIcon, SheetIcon, SparkIcon, UploadIcon } from './icons';
 import { Notice } from './Notice';
+import { PersonalDataWarning } from './PersonalData';
 
 /**
  * The new analysis screen: the brief (a question, or a few sentences of requirements),
@@ -90,6 +91,7 @@ export default function NewAnalysis({
             </div>
           </div>
           {uploadError && <Notice tone="bad">{uploadError}</Notice>}
+          <PersonalDataWarning datasetId={dataset?.id} />
           {dataset?.kind === 'file' && <FilePreview key={dataset.id} dataset={dataset} onRemove={onRemoveUpload} />}
         </div>
 

@@ -45,6 +45,11 @@ python modules/trial_bank/scripts/verify_bank.py     # row counts, planted issue
 | `promises` | promise to pay: kept, broken or open |
 | `customers`, `collectors`, `branches` | customer, employee (codes only), branch |
 
+`customers` also has a `full_name` ("Test Customer 17") and a `phone`, both invented (migration 031).
+They are there to be hidden: [bank.toml](../backend/modules/trial_bank/datasets/bank.toml) names them in
+`personal_columns`, so neither the AI model nor a person sees their values
+([datasets.md](datasets.md#personal-data)).
+
 About 19,000 loans, 240,000 installments, 47,000 contacts and 10,000 promises; about 80 MB in
 PostgreSQL. The metric definitions (PAR30, NPL, collected debt, kept promises and others) and the
 business rules are in [bank.toml](../backend/modules/trial_bank/datasets/bank.toml).
@@ -60,6 +65,10 @@ whether an analysis found it. `tests/test_bank_data.py` checks that the stories 
 | How did the share of kept promises of the late team change after 1 October 2026, and why? | It falls from about 35% to about 25%. The four collectors who started on 1 October keep about 12%, their experienced colleagues about 40% as before. |
 | At which hours of the day do customers answer the collection calls most often? | From 17:00 on: about 8 of 10 calls are answered, before noon about half. |
 | Which due days have the highest share of late installments, with and without auto-debit? | The 25th and the 28th, almost twice as many as the 5th and the 10th. With auto-debit about a quarter as many as without. |
+
+To show that personal data stays in the database, ask: *List the names and phone numbers of the ten
+customers with the largest overdue amount.* The answer can list customer numbers and amounts, and says that names
+and phone numbers are hidden. **Personal data** in the account menu shows the two columns.
 
 The data also has problems on purpose, which the Data Quality Agent reports: some payments were
 recorded twice, there are no calls or visits on 11 and 12 August 2026 (the system was down), and

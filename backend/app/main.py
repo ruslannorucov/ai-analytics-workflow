@@ -23,6 +23,7 @@ from app.dashboards import DashboardBuilder, DashboardFilters, DashboardService
 from app.datasets import DatasetCatalog
 from app.history import RunHistoryError, RunRepository
 from app.logging_config import configure_logging
+from app.personal_data import PersonalDataCheck
 from app.workflow.checkpoints import close_checkpointer, create_postgres_checkpointer
 from app.workflow.executor import RunExecutor
 from app.workflow.runner import WorkflowRunner
@@ -74,6 +75,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Uploaded Excel/CSV files are datasets too, read with DuckDB (M1 Excel Agent).
         app.state.datasets.attach_uploads(app.state.run_repository, max_rows=app_settings.sql_max_rows,
                                           timeout_seconds=app_settings.sql_timeout_seconds)
+        app.state.personal_data = PersonalDataCheck(app.state.datasets)
         app.state.dashboards = DashboardService(app.state.run_repository, app.state.datasets)
         app.state.dashboard_filters = DashboardFilters(app.state.dashboards, app.state.datasets)
         # Paused runs are saved in PostgreSQL, so they survive a restart (M0).

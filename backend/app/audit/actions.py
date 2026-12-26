@@ -145,6 +145,7 @@ NOT_RECORDED = {
     "GET /health": "no person, no data",
     "GET /workflow": "how the agents are connected; the same for everybody",
     "GET /datasets": "the names of the data sources",
+    "GET /datasets/personal-data": "names of columns, for owners; no data",
     "GET /capability-gaps": "what the agents could not do; no data",
     "GET /auth/session": "asked by every page: who is logged in",
     "POST /auth/link": "asks whose link it is; using it is recorded",

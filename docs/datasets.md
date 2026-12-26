@@ -47,6 +47,8 @@ domain = "restaurant"
 schema = "restaurant_analytics"   # the views the agents may read
 currency = "AZN"
 # allowed_views = ["orders", ...] # optional: narrow the allowlist (default: every readable view)
+# personal_columns = ["customers.full_name", "customers.phone"]   # hidden from everything, see below
+# not_personal_columns = ["orders.customer_state"]                # looks personal and is not: no warning
 instructions = ["Sales count only completed checks ...", ...]
 sample_questions = ["Why did Khatai branch sales drop in October 2026?", ...]
 freshness_days = 2                # optional: warn when the latest data is older (Data Quality Agent)
@@ -97,6 +99,43 @@ The model is in [app/datasets/model.py](../backend/app/datasets/model.py). A
 template holds no code and no credentials. Unknown keys are refused, so a typo
 fails loudly at startup instead of being ignored.
 
+## Personal data
+
+Names, phone numbers, identity codes and card numbers are not needed for an analysis, and the
+question, the schema and up to 50 result rows of every query go to the AI model. There are two
+layers against that:
+
+1. **The views of the database.** The best place: the agents read only approved views, so a view
+   without the name and the phone number cannot give them away. The owner of the data decides which
+   columns are personal, in writing, and builds the views without them.
+2. **`personal_columns` of the template**, for a view that has to keep such a column, or for one
+   that somebody adds to the view later. A column in this list does not exist for the platform:
+   - the agents see only its name, with the note that it is hidden, so they can say why they cannot answer;
+   - the SQL guard replaces the view by a subquery of its other columns
+     ([data-source-layer.md](data-source-layer.md#sql-guard-rules)). Its values therefore never leave the
+     database, and nothing after it (model, screen, dashboard, chat, export) can show them. A filter,
+     a join or a count on the column is refused too: a count with a filter on a phone number also
+     tells something about a person;
+   - a name that is not in the database (a typing mistake, a renamed column) stops the data source
+     with an error. It is never ignored.
+
+**The warning.** The platform looks through the data sources for columns that look personal and are in
+neither list (`app/personal_data.py`): by name (`phone`, `email`, `full_name`, `fin`, `iban` ...) and by
+the text of 200 rows of each view (e-mail addresses, international phone numbers, card numbers). An owner
+sees them on the new analysis page and in the account menu under **Personal data**, with the line for the
+template; the server log has them too. `not_personal_columns` ends the warning for a column that is fine.
+
+What this does not do:
+
+- The search finds the usual cases, not all. A column `x7` with first names, or a name inside a free
+  text comment, stays unnoticed. A person has to go through the list of columns once.
+- It works from now on. Results that were stored before a column was marked keep their values: mark
+  the columns before the first analysis, or delete the older analyses.
+- It hides columns, not people. A customer number stays visible, because joins need it.
+
+Uploaded files are different: nobody has prepared them, so their personal data is masked when they
+arrive ([below](#uploaded-files-m1-pr-6)).
+
 ## How the agents use it
 
 | Agent | Gets |
@@ -141,7 +180,9 @@ optional allowlist are now part of each template.
    (as in migrations 002 and 008).
 2. Write `backend/modules/<module>/datasets/<id>.toml`, and put the migration in
    `backend/modules/<module>/migrations/`.
-3. Run `python -m pytest tests/test_datasets.py`. The tests check that every view
+3. Go through its columns and put the personal ones in `personal_columns`, or better, leave them out
+   of the views.
+4. Run `python -m pytest tests/test_datasets.py tests/test_personal_data.py`. The tests check that every view
    and column the template names exists, that every dimension's `values` are the
    values in the data, and that every metric, coverage and verified query passes
    the SQL guard and returns data.
@@ -162,6 +203,8 @@ profile. The data is read with DuckDB, not PostgreSQL; see
 
 - `GET /datasets`: the datasets with name, description, currency and sample
   questions, and the default. Read from the templates only, no database call.
+- `GET /datasets/personal-data` (owners): the hidden columns of each dataset, and those that look
+  personal and are in neither list. Checked at most once an hour.
 - `POST /runs` takes an optional `dataset`; an unknown one is a 422.
 - Runs carry `dataset` in `GET /runs` and `GET /runs/{id}`.
 - `GET /health` checks each dataset (`dataset_<id>`) and the run history.

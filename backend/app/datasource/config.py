@@ -13,5 +13,6 @@ class DataSourceSettings:
     url: str = field(repr=False)  # contains the password: never printed or logged
     schema: str = "analytics"
     allowed_tables: list[str] | None = None  # None = every table/view the role can read in schema
+    personal_columns: list[str] | None = None  # "view.column": hidden, no query can read them
     max_rows: int = 1000
     timeout_seconds: int = 30
