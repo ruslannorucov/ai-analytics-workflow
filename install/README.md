@@ -9,7 +9,7 @@ both in containers. Everything it stores stays on this machine.
 |---|---|
 | Machine | Linux server (or a Mac with Docker Desktop), 2 processors, 4 GB memory, 20 GB disk |
 | Software | Docker 25 or newer with Docker Compose 2.24 or newer |
-| Internet | not needed to install; the application must reach the AI model (Google Gemini) to analyse |
+| Internet | not needed to install; the application must reach the AI model to analyse: Google Gemini, or your own model inside your network |
 | Package | `...-amd64.tar.gz` for Intel and AMD, `...-arm64.tar.gz` for a Mac with an Apple chip |
 
 ## Install
@@ -21,7 +21,7 @@ cd analytics-bank                         # the folder it made
 ./analytics.sh init                       # makes settings.env with new passwords
 ```
 
-Open `settings.env` and fill in its first part (the key of the model, the time zone, the
+Open `settings.env` and fill in its first part (the model, the time zone, the
 address). Then:
 
 ```
@@ -31,8 +31,23 @@ address). Then:
 Open the address it prints. The first page asks for the setup code (`SETUP_CODE` in
 `settings.env`) and creates the first owner, who invites the others.
 
-Keep a copy of `settings.env`, `connections.env` and `data-sources/` in a safe place, apart from the backups. They are not
+Keep a copy of `settings.env`, `connections.env`, `data-sources/` and `certificates/` in a safe place, apart from the backups. They are not
 in a backup, and the first two hold passwords.
+
+## Use your own AI model
+
+Any server that speaks the OpenAI format works (vLLM, Ollama, a gateway of your organisation). In `settings.env`:
+
+```
+LLM_PROVIDER=openai_format
+LLM_BASE_URL=https://models.example.internal/v1
+LLM_MODEL=name-of-the-model
+LLM_API_KEY=...
+```
+
+`./analytics.sh check-model` asks it one made-up question and says what works; `./analytics.sh start` applies it. With
+it, nothing goes to Google. The model needs a context of at least 16,000 tokens. When your own authority signed the
+certificate of the server, put the public certificate of that authority in `certificates/` and name it in `LLM_CA_FILE`.
 
 ## Connect your database
 
@@ -158,4 +173,5 @@ data for good.
 | "This machine already has the data of an installation" | use the `settings.env` of that installation |
 | somebody forgot the password | an owner makes a new link under Users |
 | the only owner forgot the password | `./analytics.sh reset-owner <e-mail>`, then the setup code again |
-| analyses fail behind a company proxy | set `HTTPS_PROXY` |
+| analyses fail | `./analytics.sh check-model` |
+| analyses fail behind a company proxy | set `HTTPS_PROXY`; for a model inside the network also `NO_PROXY` |

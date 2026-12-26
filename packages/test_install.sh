@@ -114,6 +114,27 @@ check "people are offered it" grep -q "'own'" <<<"$(api "$URL/api/teams" | json 
 check "its password is not in the setup" refused sh -c \
   "HOST_USER=0:0 docker compose --env-file package.env --env-file settings.env run --rm -T --entrypoint env setup | grep -q CONNECTIONS__"
 
+
+# -- a model of the customer: a stand-in with the OpenAI format, beside the platform --
+check "a missing model is reported" refused ./analytics.sh check-model
+cat >"$WORK/model.py" <<'PY'
+import http.server, json
+PLAN = {"objective": "x", "steps": [{"step_id": 1, "agent": "sql_analysis", "task": "x"}]}
+class Model(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self.send_response(200 if self.headers["Authorization"] == "Bearer model-key" else 401)
+        self.end_headers()
+        self.wfile.write(json.dumps({"choices": [{"message": {"content": json.dumps(PLAN)}}]}).encode())
+http.server.HTTPServer(("", 9000), Model).serve_forever()
+PY
+docker cp "$WORK/model.py" "$(container app)":/tmp/model.py
+docker exec --detach "$(container app)" python /tmp/model.py
+printf '%s\n' LLM_PROVIDER=openai_format LLM_BASE_URL=http://app:9000/v1 LLM_MODEL=own LLM_API_KEY=wrong >>settings.env
+check "a wrong key is reported" refused ./analytics.sh check-model
+sed -i "s/^LLM_API_KEY=.*/LLM_API_KEY=model-key/" settings.env
+check "the model of the customer answers" ./analytics.sh check-model
+
 ./analytics.sh refresh
 ok "the dashboards can be refreshed"
 check "the nightly jobs wait for their time" sh -c \

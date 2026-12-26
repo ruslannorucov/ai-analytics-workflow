@@ -1,24 +1,25 @@
-"""Create a LangChain chat model for the configured provider.
+"""Create a chat model for the configured provider.
 
-Every provider's LangChain class implements the same BaseChatModel interface
-(invoke, with_structured_output, usage_metadata), so the rest of the code does
-not change when the provider does. Adding a provider (e.g. Anthropic) means
-adding one builder function to SUPPORTED_PROVIDERS and its API key setting.
-The provider package is imported only when it is used.
+LlmClient needs one method of a model, with_structured_output, which every LangChain
+class has, so the rest of the code does not change when the provider does:
+
+    google_genai   Google Gemini
+    openai_format  any server that speaks the OpenAI format, e.g. a company's own model
+
+Adding a provider (e.g. Anthropic) means adding one builder function to
+SUPPORTED_PROVIDERS and its settings. Its package is imported only when it is used.
 """
 
 from collections.abc import Callable
 
-from langchain_core.language_models import BaseChatModel
-
 from app.config import Settings
 
 from .budget import TokenBudget
-from .client import LlmCall, LlmClient, LlmFallback
+from .client import ChatModel, LlmCall, LlmClient, LlmFallback
 from .errors import LlmConfigError
 
 
-def _google_genai(settings: Settings, model: str, max_retries: int) -> BaseChatModel:
+def _google_genai(settings: Settings, model: str, max_retries: int) -> ChatModel:
     from langchain_google_genai import ChatGoogleGenerativeAI
 
     if settings.gemini_api_key is None:
@@ -34,12 +35,32 @@ def _google_genai(settings: Settings, model: str, max_retries: int) -> BaseChatM
     )
 
 
-SUPPORTED_PROVIDERS: dict[str, Callable[[Settings, str, int], BaseChatModel]] = {
+def _openai_format(settings: Settings, model: str, max_retries: int) -> ChatModel:
+    from .openai_format import OpenAiFormatModel
+
+    if settings.llm_base_url is None:
+        raise LlmConfigError("LLM_BASE_URL is not set.")
+    return OpenAiFormatModel(
+        settings.llm_base_url,
+        model,
+        api_key=settings.llm_api_key.get_secret_value() if settings.llm_api_key else None,
+        temperature=settings.llm_temperature,
+        max_output_tokens=settings.llm_max_output_tokens,
+        answer_format=settings.llm_answer_format,
+        extra_body=settings.llm_extra_body,
+        timeout=settings.llm_timeout_seconds,
+        max_retries=max_retries,
+        ca_file=settings.llm_ca_file,
+    )
+
+
+SUPPORTED_PROVIDERS: dict[str, Callable[[Settings, str, int], ChatModel]] = {
     "google_genai": _google_genai,
+    "openai_format": _openai_format,
 }
 
 
-def create_chat_model(settings: Settings, model: str | None = None, max_retries: int | None = None) -> BaseChatModel:
+def create_chat_model(settings: Settings, model: str | None = None, max_retries: int | None = None) -> ChatModel:
     """A chat model for `model` (default: LLM_MODEL) from LLM_PROVIDER.
 
     max_retries: the provider SDK's own retries on 429/503 (default LLM_MAX_RETRIES).
