@@ -37,7 +37,11 @@ class AuthError(Exception):
 
 
 class WrongCredentialsError(AuthError):
-    pass
+    """user_id: whose password it was not, for the activity log; the answer must not say it."""
+
+    def __init__(self, message: str, user_id: UUID | None = None):
+        super().__init__(message)
+        self.user_id = user_id
 
 
 class WeakPasswordError(AuthError):
@@ -90,7 +94,7 @@ class AuthService:
         # so nobody can find out who has an account.
         if not verify_password(password, found[1] if found else self._no_password) or not found:
             logger.warning("Failed login of %s from %s", f"user {found[0]}" if found else "an unknown address", address)
-            raise WrongCredentialsError("The e-mail address or the password is not right.")
+            raise WrongCredentialsError("The e-mail address or the password is not right.", found[0] if found else None)
         self._throttle.take_back(attempt)
         logger.info("User %s logged in from %s", found[0], address)
         return self._open_session(found[0])

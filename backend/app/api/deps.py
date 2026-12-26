@@ -5,16 +5,19 @@ app.state. Endpoints ask for them with Depends(...) instead of creating their ow
 and tests can swap them with app.dependency_overrides.
 """
 
+from collections.abc import Iterator
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request, status
+from fastapi.exceptions import RequestValidationError
 
+from app.audit import ActivityLog, Entry, Outcome
 from app.auth import AuthService, Role, User
 from app.chat import AnalystChat
 from app.config import Settings
 from app.dashboards import DashboardBuilder, DashboardChat, DashboardFilters, DashboardRefresher, DashboardService
 from app.datasets import DatasetCatalog
-from app.history import RunRepository
+from app.history import RunNotFoundError, RunRepository
 from app.workflow.executor import RunExecutor
 
 
@@ -166,6 +169,46 @@ NEEDS_MEMBER = {
     401: {"description": "Not logged in."},
     403: {"description": "The role Viewer cannot do this."},
 }
+
+
+# -- the activity log (app/audit) ------------------------------------------------------
+
+
+def get_activity_log(request: Request) -> ActivityLog:
+    return request.app.state.activity
+
+
+ActivityLogDep = Annotated[ActivityLog, Depends(get_activity_log)]
+
+
+def record_activity(request: Request, log: ActivityLogDep, user: CurrentUser, address: ClientAddress) -> Iterator[Entry]:
+    """Writes down what the request did (app/audit/actions.py: which requests, and as what).
+
+    main.py puts it in front of every router, before the check of the role, so that it also hears
+    of a refusal. A route that knows more asks for the same entry (ActivityDep) and adds to it.
+    Not recorded: what did not happen because it was not found, not possible now or not valid.
+    """
+    entry = log.entry(request.method, request.scope["route"].path_format, request.path_params, user, address)
+    try:
+        yield entry
+    except HTTPException as exc:
+        if exc.status_code == status.HTTP_403_FORBIDDEN:
+            entry.refuse(str(exc.detail))
+        if entry.outcome is Outcome.REFUSED:
+            log.write(entry)
+        raise
+    except (RunNotFoundError, RequestValidationError):
+        raise
+    except Exception:
+        entry.outcome = Outcome.FAILED
+        log.write(entry)
+        raise
+    log.write(entry)
+
+
+#: scope: written before the answer is sent, so whoever got an answer is in the log.
+RECORDED = Depends(record_activity, scope="function")
+ActivityDep = Annotated[Entry, RECORDED]
 
 
 def forbid_cross_site(request: Request) -> None:

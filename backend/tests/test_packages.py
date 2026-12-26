@@ -59,7 +59,7 @@ def test_the_commercial_package_has_the_demos(tmp_path):
     assert packages.build("commercial", tmp_path) == ["demos"]
     assert [module.name for module in installed_modules(tmp_path / "modules")] == ["demos"]
     # The live database gets no trial data: only the numbers of the core and the demos, in the order in which the live database got them.
-    assert [int(path.name[:3]) for path in migration_files(tmp_path)] == list(range(1, 28))
+    assert [int(path.name[:3]) for path in migration_files(tmp_path)] == [*range(1, 28), 30]
 
 
 def test_the_trial_package_is_the_bank_package_with_a_fictional_bank(bank, tmp_path):
@@ -202,7 +202,7 @@ def test_a_bank_installs_and_uses_its_package(bank, new_database):
         assert done.returncode == 0, done.stdout + done.stderr
         return done.stdout
 
-    assert "027_core_roles_and_grants.sql applied" in run("scripts/setup_database.py")
+    assert "030_audit_log.sql applied" in run("scripts/setup_database.py")
     assert "FAIL" not in run("scripts/verify_database.py")
     assert "already applied" in run("scripts/setup_database.py")  # an update runs it again
     with psycopg.connect(libpq_url(new_database["DATABASE_ADMIN_URL"])) as conn:

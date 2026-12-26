@@ -12,13 +12,24 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from app.agents import ApprovalDecision
+from app.audit import Entry
 from app.chat import AnalysisBusyError, RetryNotPossibleError
-from app.history import Run, RunStillActiveError
+from app.history import Run, RunRepository, RunStillActiveError
 from app.models.enums import RunStatus
+from app.workflow.events import EventType
 from app.workflow.runner import RunNotCancellableError, RunNotResumableError
 
 from .analyses import check_request
-from .deps import NEEDS_MEMBER, AnalystChatDep, DatasetsDep, RunExecutorDep, RunRepositoryDep, SettingsDep, require_member
+from .deps import (
+    NEEDS_MEMBER,
+    ActivityDep,
+    AnalystChatDep,
+    DatasetsDep,
+    RunExecutorDep,
+    RunRepositoryDep,
+    SettingsDep,
+    require_member,
+)
 from .schemas import RunCreate, RunDetail, RunList, RunRetry
 
 router = APIRouter(prefix="/runs", tags=["runs"])
@@ -33,7 +44,7 @@ router = APIRouter(prefix="/runs", tags=["runs"])
 )
 def create_run(
     body: RunCreate, response: Response, settings: SettingsDep, datasets: DatasetsDep, runs: RunRepositoryDep,
-    executor: RunExecutorDep,
+    executor: RunExecutorDep, entry: ActivityDep,
 ) -> Run:
     """Record the run and start it in the background. Follow it at /runs/{id}/events.
 
@@ -41,6 +52,8 @@ def create_run(
     """
     question, model, dataset = check_request(body.question, body.model, body.dataset, settings, datasets)
     run = runs.create_run(question=question, model=model, dataset=dataset)
+    entry.about("run", run.id)
+    entry.add(question=question)
     executor.start(run.id)
     response.headers["Location"] = f"/runs/{run.id}"
     return run
@@ -75,7 +88,8 @@ def get_run(run_id: UUID, runs: RunRepositoryDep) -> RunDetail:
         409: {"description": "The run is not waiting for approval."},
     },
 )
-def submit_approval(run_id: UUID, decision: ApprovalDecision, runs: RunRepositoryDep, executor: RunExecutorDep) -> Run:
+def submit_approval(run_id: UUID, decision: ApprovalDecision, runs: RunRepositoryDep, executor: RunExecutorDep,
+                    entry: ActivityDep) -> Run:
     """Answer the approval request of a paused run: its plan, or its SQL.
 
     - approved=true: the plan starts, or the SQL runs, and the workflow continues.
@@ -91,6 +105,7 @@ def submit_approval(run_id: UUID, decision: ApprovalDecision, runs: RunRepositor
         raise HTTPException(status_code=404, detail=f"Run {run_id} not found.")
     if run.status is not RunStatus.AWAITING_APPROVAL:
         raise HTTPException(status_code=409, detail=f"Run {run_id} is {run.status.value}, not awaiting approval.")
+    _describe_approval(entry, runs, run_id, decision)
     try:
         executor.submit_decision(run_id, decision)
     except RunNotResumableError:
@@ -140,7 +155,8 @@ def cancel_run(run_id: UUID, runs: RunRepositoryDep, executor: RunExecutorDep) -
         409: {"description": "A run of the analysis is still working, or the run cannot continue at its failed step."},
     },
 )
-def retry_run(run_id: UUID, response: Response, chat: AnalystChatDep, body: RunRetry | None = None) -> Run:
+def retry_run(run_id: UUID, response: Response, chat: AnalystChatDep, entry: ActivityDep,
+              body: RunRetry | None = None) -> Run:
     """Run an ended run again: a new run of the same analysis with the same task.
 
     The old run stays in the history with its result. The new one asks for the same approvals. With
@@ -151,6 +167,8 @@ def retry_run(run_id: UUID, response: Response, chat: AnalystChatDep, body: RunR
         run = chat.retry_run(run_id, from_failed_step=bool(body and body.from_failed_step))
     except (AnalysisBusyError, RetryNotPossibleError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
+    entry.add(question=run.question, new_result=run.seq,
+              kept="the steps that had finished" if body and body.from_failed_step else None)
     response.headers["Location"] = f"/runs/{run.id}"
     return run
 
@@ -177,3 +195,13 @@ def delete_run(run_id: UUID, runs: RunRepositoryDep) -> Response:
         raise HTTPException(status_code=409, detail="This run is still working. Wait until it ends.") from None
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
+
+def _describe_approval(entry: Entry, runs: RunRepository, run_id: UUID, decision: ApprovalDecision) -> None:
+    """For the activity log: a plan or SQL, yes or no, and the SQL itself as the person saw it."""
+    asked = next((event.payload or {} for event in reversed(runs.list_events(run_id))
+                  if event.event_type == EventType.AWAITING_APPROVAL), {})
+    what = "plan" if asked.get("kind") == "plan_approval" else "sql"
+    entry.name(f"{what}.approved" if decision.approved
+               else f"{what}.change_requested" if (decision.feedback or "").strip() else f"{what}.rejected")
+    entry.add(feedback=decision.feedback,
+              sql=[{"purpose": query.get("purpose"), "sql": query.get("sql")} for query in asked.get("queries", [])])

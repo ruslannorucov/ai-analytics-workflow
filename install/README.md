@@ -71,6 +71,12 @@ does not survive that disk. The files hold users, analyses and uploaded data, so
 ./analytics.sh stop         # the data stays
 ```
 
+## Who did what
+
+Owners find the activity log in the menu at the top right: logins, questions, approved SQL, exports,
+changes of roles. It is part of the platform's own database and of its backups, and nobody can change it in the
+platform. It is kept for ever; `AUDIT_KEEP_MONTHS` in `settings.env` sets a limit (12 at least).
+
 ## Update
 
 Unpack the new package over the same folder. Your `settings.env` and `backups/` are not in it, so

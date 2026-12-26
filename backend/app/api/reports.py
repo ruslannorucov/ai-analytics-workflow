@@ -28,7 +28,7 @@ from app.reports import (
     export_report,
 )
 
-from .deps import NEEDS_MEMBER, DatasetsDep, RunRepositoryDep, require_member
+from .deps import NEEDS_MEMBER, ActivityDep, DatasetsDep, RunRepositoryDep, require_member
 from .schemas import ReportCharts, ReportChartsUpdate
 
 router = APIRouter(prefix="/runs", tags=["reports"])
@@ -52,7 +52,7 @@ def get_report_charts(run_id: UUID, runs: RunRepositoryDep) -> ReportCharts:
     dependencies=[Depends(require_member)],
     responses={**_EDIT_RESPONSES, 422: {"description": "A chart cannot be drawn from the run's results."}},
 )
-def save_report_charts(run_id: UUID, body: ReportChartsUpdate, runs: RunRepositoryDep) -> ReportCharts:
+def save_report_charts(run_id: UUID, body: ReportChartsUpdate, runs: RunRepositoryDep, entry: ActivityDep) -> ReportCharts:
     """Save the charts as a new version of the report.
 
     Every chart must be drawable from the run's stored query rows: the query and
@@ -68,6 +68,7 @@ def save_report_charts(run_id: UUID, body: ReportChartsUpdate, runs: RunReposito
         runs.add_report_edit(run_id, [c.model_dump(mode="json") for c in charts], body.source, body.base_version)
     except ReportEditConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
+    entry.add(change="new version saved")
     return _charts(_content(runs, run_id))
 
 
@@ -77,10 +78,11 @@ def save_report_charts(run_id: UUID, body: ReportChartsUpdate, runs: RunReposito
     dependencies=[Depends(require_member)],
     responses=_EDIT_RESPONSES,
 )
-def undo_report_charts(run_id: UUID, runs: RunRepositoryDep) -> ReportCharts:
+def undo_report_charts(run_id: UUID, runs: RunRepositoryDep, entry: ActivityDep) -> ReportCharts:
     """Remove the newest saved version (nothing changes when the report has no edits)."""
     _content(runs, run_id)
     runs.undo_report_edit(run_id)
+    entry.add(change="newest version removed")
     return _charts(_content(runs, run_id))
 
 
@@ -90,10 +92,11 @@ def undo_report_charts(run_id: UUID, runs: RunRepositoryDep) -> ReportCharts:
     dependencies=[Depends(require_member)],
     responses=_EDIT_RESPONSES,
 )
-def reset_report_charts(run_id: UUID, runs: RunRepositoryDep) -> ReportCharts:
+def reset_report_charts(run_id: UUID, runs: RunRepositoryDep, entry: ActivityDep) -> ReportCharts:
     """Back to the report as the agents made it: every saved version is removed."""
     _content(runs, run_id)
     runs.reset_report_edits(run_id)
+    entry.add(change="back to the charts of the agents")
     return _charts(_content(runs, run_id))
 
 
@@ -108,12 +111,13 @@ def reset_report_charts(run_id: UUID, runs: RunRepositoryDep) -> ReportCharts:
     },
 )
 def download_report(run_id: UUID, export_format: ExportFormat, runs: RunRepositoryDep,
-                    datasets: DatasetsDep) -> Response:
+                    datasets: DatasetsDep, entry: ActivityDep) -> Response:
     """The report as a file: pdf, pptx (native, editable charts) or xlsx (its data and native charts).
 
     Built from the recorded run history only: no LLM call, so it costs no tokens
     and stays open to visitors, like the rest of the history.
     """
+    entry.add(format=export_format)
     data, filename, media_type = export_report(_content(runs, run_id, datasets), export_format)
     return file_response(data, filename, media_type)
 

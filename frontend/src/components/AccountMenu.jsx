@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { changePassword } from '../api/client';
+import { ACTIVITY_HASH } from '../state/location';
 import { initials, passwordProblem, roleName, useSession } from '../state/session';
 import { Field, NewPassword, useForm } from './AccessPages';
 import Dialog from './Dialog';
@@ -8,7 +9,7 @@ import UsersDialog from './UsersDialog';
 
 /**
  * The person who is logged in, at the top right: their role, "Change password", "Log out" and,
- * for an owner, "Users". A visitor of a public site sees "Log in" instead.
+ * for an owner, "Users" and "Activity log". A visitor of a public site sees "Log in" instead.
  */
 export default function AccountMenu() {
   const { user, can_manage: canManage, logOut, openLogin } = useSession();
@@ -56,6 +57,7 @@ export default function AccountMenu() {
             <span className="muted small">{roleName(user.role)}</span>
           </div>
           {canManage && <button type="button" className="pick" onClick={() => show('users')}>Users</button>}
+          {canManage && <a className="pick" href={ACTIVITY_HASH} onClick={() => setOpen(false)}>Activity log</a>}
           <button type="button" className="pick" onClick={() => show('password')}>Change password</button>
           <button type="button" className="pick" onClick={() => logOut().catch((err) => setError(err.message))}>Log out</button>
           {error && <p className="error-text small" role="alert">{error}</p>}

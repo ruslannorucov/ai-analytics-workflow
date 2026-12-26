@@ -20,6 +20,7 @@ import {
   uploadFile,
 } from './api/client';
 import { useRunStream } from './api/useRunStream';
+import ActivityPage from './components/ActivityPage';
 import AddChartDialog from './components/AddChart';
 import { AddToDashboardContext, AddToDashboardDialog } from './components/AddToDashboard';
 import AnalysisView from './components/AnalysisView';
@@ -34,7 +35,7 @@ import Sidebar from './components/Sidebar';
 import ViewerHome from './components/ViewerHome';
 import { FINAL_TAB, invitationSeen, invitationText, isAnalysisBusy, markInvitationSeen } from './state/chat';
 import { NEW_DASHBOARD } from './state/dashboard';
-import { analysisHash, dashboardHash, parseHash } from './state/location';
+import { ACTIVITY_HASH, analysisHash, dashboardHash, parseHash } from './state/location';
 import { buildRunState, FINAL_RUN_STATUSES, insightReport } from './state/runState';
 import { useCanWork } from './state/session';
 import { useAnalysisChat } from './state/useAnalysisChat';
@@ -68,6 +69,7 @@ export default function App() {
   const [analysisId, setAnalysisId] = useState(() => parseHash(window.location.hash).analysis);
   const [dashboards, setDashboards] = useState([]); // GET /dashboards
   const [dashboard, setDashboard] = useState(() => parseHash(window.location.hash).dashboard); // its id, NEW_DASHBOARD or null
+  const [activity, setActivity] = useState(() => parseHash(window.location.hash).activity); // the activity log is open
   const [adding, setAdding] = useState(null); // { card, label }: the result "Add to dashboard" asks about
   const [forDashboard, setForDashboard] = useState(null); // { id, title }: the dashboard the next analysis is for
   const [choosing, setChoosing] = useState(false); // which results of the open analysis go to its dashboard
@@ -276,12 +278,13 @@ export default function App() {
 
   // The URL remembers the open analysis or dashboard, so a refresh or a shared link reopens it.
   useEffect(() => {
-    const target = dashboard ? dashboardHash(dashboard) : analysisHash(analysisId);
+    const target = activity ? ACTIVITY_HASH : dashboard ? dashboardHash(dashboard) : analysisHash(analysisId);
     if (window.location.hash !== target) window.history.replaceState(null, '', target || ' ');
-  }, [analysisId, dashboard]);
+  }, [activity, analysisId, dashboard]);
 
   // -- actions ------------------------------------------------------------------------------
   const openAnalysis = useCallback((id, run = null) => {
+    setActivity(false);
     setDashboard(null);
     setAnalysisId(id);
     setPickedRunId(run);
@@ -297,6 +300,19 @@ export default function App() {
     setForDashboard(null);
     setDashboard(id);
   }, [openAnalysis]);
+  // A link inside the app ("Activity log", an object in it) and the browser's Back button.
+  useEffect(() => {
+    const follow = () => {
+      const asked = parseHash(window.location.hash);
+      if (asked.activity) {
+        openAnalysis(null);
+        setActivity(true);
+      } else if (asked.dashboard) openDashboard(asked.dashboard);
+      else if (asked.analysis) openAnalysis(asked.analysis);
+    };
+    window.addEventListener('hashchange', follow);
+    return () => window.removeEventListener('hashchange', follow);
+  }, [openAnalysis, openDashboard]);
   const createdDashboard = useCallback((id) => {
     refreshDashboards();
     openDashboard(id);
@@ -389,11 +405,11 @@ export default function App() {
   // Picking another dataset while an analysis is open starts a new analysis about it.
   const pickDataset = useCallback(
     (id) => {
-      if (dashboard || (analysisId && id !== dataset?.id)) openAnalysis(null);
+      if (activity || dashboard || (analysisId && id !== dataset?.id)) openAnalysis(null);
       selectDataset(id);
       setSideOpen(false);
     },
-    [analysisId, dashboard, dataset, openAnalysis, selectDataset],
+    [activity, analysisId, dashboard, dataset, openAnalysis, selectDataset],
   );
 
   // Started with "Add chart" of a dashboard: its results are offered to that dashboard.
@@ -428,6 +444,7 @@ export default function App() {
       />
       {sideOpen && <button type="button" className="scrim" aria-label="Close menu" onClick={() => setSideOpen(false)} />}
 
+      {activity && <ActivityPage theme={theme} onTheme={setTheme} onMenu={() => setSideOpen(true)} />}
       {canWork && dashboard === NEW_DASHBOARD && (
         <main className="main">
           <Header title="New dashboard" section="Dashboards" theme={theme} onTheme={setTheme} onMenu={() => setSideOpen(true)} />
@@ -448,7 +465,7 @@ export default function App() {
           onAnalysesChanged={refreshAnalyses}
         />
       )}
-      {!dashboard && (
+      {!dashboard && !activity && (
         <main className="main">
           <Header
             title={analysisId ? analysis?.title || 'Loading…' : canWork ? 'New analysis' : 'Welcome'}

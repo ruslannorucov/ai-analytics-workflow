@@ -42,6 +42,10 @@ class UserRepository:
             rows = conn.execute(text(f"SELECT {_USER_COLUMNS} FROM app.users u ORDER BY u.active DESC, u.name, u.email")).all()
         return [User.model_validate(row) for row in rows]
 
+    def get(self, user_id: UUID) -> User:
+        with self._transaction() as conn:
+            return _user(conn, user_id)
+
     def create(self, email: str, name: str, role: Role) -> User:
         with self._transaction() as conn:
             user_id = conn.execute(

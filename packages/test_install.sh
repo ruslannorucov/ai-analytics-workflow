@@ -72,6 +72,10 @@ check "a forgotten owner password is reset" refused curl -sf -H 'Content-Type: a
 check "the site asks for the setup code again" test "$(curl -s "$URL/api/auth/session" | json "['setup']")" = needed
 api -H 'Content-Type: application/json' -o /dev/null "$URL/api/auth/setup" \
   -d "{\"code\":\"$code\",\"email\":\"it@bank.example\",\"name\":\"IT\",\"password\":\"a long enough password\"}"
+actions="$(api "$URL/api/audit?limit=200" | json "['items'].__str__()")"
+for action in owner.created file.uploaded owner.reset login; do
+  check "the activity log has $action" grep -q "'action': '$action'" <<<"$actions"
+done
 ./analytics.sh refresh
 ok "the dashboards can be refreshed"
 check "the nightly jobs wait for their time" sh -c \
@@ -104,5 +108,5 @@ docker volume rm analytics_data >/dev/null
 ./analytics.sh restore "$backup" --yes
 check "a new machine gets everything from the backup and settings.env" test "$(uploads)" = 1
 check "with the same access rules" sh -c \
-  "HOST_USER=0:0 docker compose --env-file package.env --env-file settings.env run --rm -T setup | grep -q '26/26 checks passed'"
+  "HOST_USER=0:0 docker compose --env-file package.env --env-file settings.env run --rm -T setup | grep -q '31/31 checks passed'"
 ./analytics.sh status

@@ -10,6 +10,9 @@ the stored SQL runs again through the Data Source Layer. The insights are one LL
 dashboard, only when its numbers changed; without an API key they are left to the page, which
 writes them when somebody opens it.
 
+It writes one entry about itself into the activity log, and removes the entries that are older
+than AUDIT_KEEP_MONTHS, when that is set.
+
 Exit code 1 when a card could not be refreshed, so that GitHub reports it. The card keeps its
 older numbers and says why. A missing insight is no failure.
 """
@@ -21,6 +24,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from app.audit import PLATFORM, AuditRepository, Outcome  # noqa: E402
 from app.config import load_settings  # noqa: E402
 from app.dashboards import DashboardRefresher  # noqa: E402
 from app.datasets import DatasetCatalog  # noqa: E402
@@ -44,6 +48,7 @@ def main() -> int:
     datasets = DatasetCatalog.from_settings(settings)
     datasets.attach_uploads(repository, max_rows=settings.sql_max_rows, timeout_seconds=settings.sql_timeout_seconds)
     refresher = DashboardRefresher(settings, repository, datasets)
+    log = AuditRepository(repository.transaction)
     problems = 0
     try:
         boards = repository.list_dashboards()
@@ -63,6 +68,12 @@ def main() -> int:
             if error:  # the next call would fail in the same way; the pages ask again when they are opened
                 print(f"[SKIP] insights, from dashboard {board.id} on: {error}")
                 break
+        if boards:
+            log.add(action="dashboards.refreshed", user_name=PLATFORM,
+                    outcome=Outcome.FAILED if problems else Outcome.DONE,
+                    details={"dashboards": len(boards)} | ({"cards_not_refreshed": problems} if problems else {}))
+        if settings.audit_keep_months:
+            print(f"[ OK ] activity log: {log.prune(settings.audit_keep_months)} old entries removed")
     finally:
         repository.close()
         datasets.close()

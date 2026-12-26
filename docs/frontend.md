@@ -253,8 +253,9 @@ frontend/
       chartColors.js    a chart's colour rule -> series and bar colours, as in the PDF; tested
     components/
       AccessPages.jsx   the pages before a login: log in, first owner, one-time link
-      AccountMenu.jsx   the person at the top right: password, log out, Users
+      AccountMenu.jsx   the person at the top right: password, log out, Users, Activity log
       UsersDialog.jsx   who has access: invite, role, new link, switch off (owners)
+      ActivityPage.jsx  the activity log: filters, entries, export to Excel (owners)
       ViewerHome.jsx    the first page of a viewer
       Sidebar.jsx       dashboards, analyses, data sources (folded)
       Header.jsx        title with rename, theme switch

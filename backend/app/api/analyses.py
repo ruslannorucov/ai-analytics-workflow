@@ -18,16 +18,18 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
+from app.audit import Entry
 from app.chat import AnalysisBusyError, EditNotPossibleError, NotEnoughResultsError, OfferNotOpenError, RetryNotPossibleError
 from app.chat.context import load_calculations
 from app.chat.final_report import build_final_content, sections_of
 from app.config import Settings
 from app.datasets import DatasetCatalog, UnknownDatasetError
-from app.history import Analysis, DashboardNotFoundError, Run, RunNotFoundError, RunStillActiveError
+from app.history import Analysis, AnalysisMessage, DashboardNotFoundError, Run, RunNotFoundError, RunStillActiveError
 from app.reports import EXPORT_FORMATS, ExportFormat, export_final
 
 from .deps import (
     NEEDS_MEMBER,
+    ActivityDep,
     AnalystChatDep,
     DatasetsDep,
     RunExecutorDep,
@@ -77,6 +79,16 @@ def check_message(text: str, settings: Settings) -> str:
     return text
 
 
+def answered(entry: Entry, messages: list[AnalysisMessage]) -> MessageList:
+    """The answer of a chat, and what it started for the activity log."""
+    answer = messages[-1]
+    details = answer.details or {}
+    entry.add(answer=answer.kind.replace("_", " "))
+    if answer.kind == "calculation" or details.get("analysis_id"):  # it runs: a calculation, or a new analysis
+        entry.add(started=details.get("task") or details.get("brief"))
+    return MessageList(items=messages)
+
+
 def check_request(text: str, model: str | None, dataset: str | None, settings: Settings,
                   datasets: DatasetCatalog) -> tuple[str, str, str]:
     """Validate a brief or question with its model and dataset; return them cleaned (or 422)."""
@@ -104,7 +116,7 @@ def check_request(text: str, model: str | None, dataset: str | None, settings: S
 )
 def create_analysis(
     body: AnalysisCreate, response: Response, settings: SettingsDep, datasets: DatasetsDep, runs: RunRepositoryDep,
-    executor: RunExecutorDep,
+    executor: RunExecutorDep, entry: ActivityDep,
 ) -> AnalysisCreated:
     """Record the analysis and start its first run. Follow the run at /runs/{run.id}/events."""
     brief, model, dataset = check_request(body.brief, body.model, body.dataset, settings, datasets)
@@ -114,6 +126,8 @@ def create_analysis(
         except DashboardNotFoundError:
             raise HTTPException(status_code=404, detail="The dashboard of this analysis was deleted.") from None
     analysis, run = runs.create_analysis(brief=brief, model=model, dataset=dataset, for_dashboard_id=body.dashboard_id)
+    entry.about("analysis", analysis.id)
+    entry.add(question=brief)
     executor.start(run.id)
     response.headers["Location"] = f"/analyses/{analysis.id}"
     return AnalysisCreated(**analysis.model_dump(), run=run)
@@ -148,15 +162,19 @@ def get_analysis(analysis_id: UUID, runs: RunRepositoryDep) -> AnalysisDetail:
         404: {"description": "No such analysis."},
     },
 )
-def rename_analysis(analysis_id: UUID, body: AnalysisUpdate, runs: RunRepositoryDep) -> Analysis:
+def rename_analysis(analysis_id: UUID, body: AnalysisUpdate, runs: RunRepositoryDep,
+                    entry: ActivityDep) -> Analysis:
     """Give the analysis another name in the list."""
     title = " ".join(body.title.split())
     if not title:
         raise HTTPException(status_code=422, detail="The name is empty.")
     try:
-        return runs.rename_analysis(analysis_id, title)
+        before = runs.get_analysis(analysis_id)
+        renamed = runs.rename_analysis(analysis_id, title)
     except RunNotFoundError:
         raise HTTPException(status_code=404, detail=f"Analysis {analysis_id} not found.") from None
+    entry.add(old_name=before.title if before else None)
+    return renamed
 
 
 @router.put(
@@ -171,7 +189,7 @@ def rename_analysis(analysis_id: UUID, body: AnalysisUpdate, runs: RunRepository
     },
 )
 def change_brief(analysis_id: UUID, body: BriefUpdate, response: Response, settings: SettingsDep,
-                 chat: AnalystChatDep) -> Run:
+                 chat: AnalystChatDep, entry: ActivityDep) -> Run:
     """Change the brief and plan again: returns the new run, which waits for the plan approval as usual.
 
     The earlier runs stay in the analysis with the question they answered.
@@ -183,6 +201,7 @@ def change_brief(analysis_id: UUID, body: BriefUpdate, response: Response, setti
         raise HTTPException(status_code=404, detail=f"Analysis {analysis_id} not found.") from None
     except AnalysisBusyError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
+    entry.add(question=brief)
     response.headers["Location"] = f"/runs/{run.id}"
     return run
 
@@ -227,7 +246,8 @@ def list_messages(analysis_id: UUID, runs: RunRepositoryDep) -> MessageList:
         409: {"description": "A run of the analysis is still working, or edit_of is not your newest question."},
     },
 )
-def post_message(analysis_id: UUID, body: MessageCreate, settings: SettingsDep, chat: AnalystChatDep) -> MessageList:
+def post_message(analysis_id: UUID, body: MessageCreate, settings: SettingsDep, chat: AnalystChatDep,
+                 entry: ActivityDep) -> MessageList:
     """Ask the analyst. Returns your message and the answer (both recorded).
 
     The answer's kind says what happened: answer, clarification, offer (new numbers
@@ -240,8 +260,9 @@ def post_message(analysis_id: UUID, body: MessageCreate, settings: SettingsDep, 
     Takes a few seconds: one LLM call.
     """
     text = check_message(body.text, settings)
+    entry.add(question=text)
     try:
-        return MessageList(items=chat.reply(analysis_id, text, body.run_id, body.edit_of))
+        return answered(entry, chat.reply(analysis_id, text, body.run_id, body.edit_of))
     except RunNotFoundError:
         raise HTTPException(status_code=404, detail=f"Analysis {analysis_id} not found.") from None
     except (AnalysisBusyError, EditNotPossibleError) as exc:
@@ -259,13 +280,13 @@ def post_message(analysis_id: UUID, body: MessageCreate, settings: SettingsDep, 
         409: {"description": "A run of the analysis is still working, or the offer is not open any more."},
     },
 )
-def accept_offer(analysis_id: UUID, message_id: int, chat: AnalystChatDep) -> MessageList:
+def accept_offer(analysis_id: UUID, message_id: int, chat: AnalystChatDep, entry: ActivityDep) -> MessageList:
     """Start the calculation an offer proposed (the "Calculate" button). No LLM call.
 
     Returns your yes and the calculation answer; follow its run at /runs/{run_id}/events.
     """
     try:
-        return MessageList(items=chat.accept_offer(analysis_id, message_id))
+        return answered(entry, chat.accept_offer(analysis_id, message_id))
     except RunNotFoundError:
         raise HTTPException(status_code=404, detail=f"Analysis {analysis_id} not found.") from None
     except (AnalysisBusyError, OfferNotOpenError) as exc:
@@ -283,13 +304,14 @@ def accept_offer(analysis_id: UUID, message_id: int, chat: AnalystChatDep) -> Me
         409: {"description": "A run of the analysis is still working, or the message is not the newest error."},
     },
 )
-def retry_message(analysis_id: UUID, message_id: int, body: MessageRetry, chat: AnalystChatDep) -> MessageList:
+def retry_message(analysis_id: UUID, message_id: int, body: MessageRetry, chat: AnalystChatDep,
+                  entry: ActivityDep) -> MessageList:
     """Answer the question behind an error message again (the "Try again" button).
 
     The question is not recorded a second time: only the new answer is returned.
     """
     try:
-        return MessageList(items=[chat.retry_message(analysis_id, message_id, body.run_id)])
+        return answered(entry, [chat.retry_message(analysis_id, message_id, body.run_id)])
     except RunNotFoundError:
         raise HTTPException(status_code=404, detail=f"Analysis {analysis_id} not found.") from None
     except (AnalysisBusyError, RetryNotPossibleError) as exc:
@@ -334,12 +356,13 @@ def get_final_report(analysis_id: UUID, runs: RunRepositoryDep) -> FinalReportVi
     },
 )
 def download_final_report(analysis_id: UUID, export_format: ExportFormat, runs: RunRepositoryDep,
-                          datasets: DatasetsDep) -> Response:
+                          datasets: DatasetsDep, entry: ActivityDep) -> Response:
     """The newest final report as a file, each result as it is now (with edited charts). No LLM call."""
     analysis = runs.get_analysis(analysis_id)
     final = runs.latest_final_report(analysis_id) if analysis else None
     if final is None:
         raise HTTPException(status_code=404, detail="This analysis has no final report yet.")
+    entry.add(format=export_format, report="final report")
     content = build_final_content(runs, analysis, final, datasets.name_of(analysis.dataset))
     return file_response(*export_final(content, export_format))
 
