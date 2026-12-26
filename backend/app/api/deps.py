@@ -18,6 +18,7 @@ from app.config import Settings
 from app.dashboards import DashboardBuilder, DashboardChat, DashboardFilters, DashboardRefresher, DashboardService
 from app.datasets import DatasetCatalog
 from app.history import RunNotFoundError, RunRepository
+from app.personal_data import PersonalDataCheck
 from app.workflow.executor import RunExecutor
 
 
@@ -49,6 +50,10 @@ def get_dashboard_builder(request: Request) -> DashboardBuilder:
     return request.app.state.dashboard_builder
 
 
+def get_personal_data_check(request: Request) -> PersonalDataCheck:
+    return request.app.state.personal_data
+
+
 SettingsDep = Annotated[Settings, Depends(get_settings_dep)]
 DatasetsDep = Annotated[DatasetCatalog, Depends(get_datasets)]
 RunRepositoryDep = Annotated[RunRepository, Depends(get_run_repository)]
@@ -56,6 +61,7 @@ RunExecutorDep = Annotated[RunExecutor, Depends(get_run_executor)]
 DashboardsDep = Annotated[DashboardService, Depends(get_dashboards)]
 DashboardFiltersDep = Annotated[DashboardFilters, Depends(get_dashboard_filters)]
 DashboardBuilderDep = Annotated[DashboardBuilder, Depends(get_dashboard_builder)]
+PersonalDataDep = Annotated[PersonalDataCheck, Depends(get_personal_data_check)]
 
 
 def get_analyst_chat(

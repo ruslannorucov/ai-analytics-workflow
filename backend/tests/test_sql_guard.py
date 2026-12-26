@@ -138,6 +138,28 @@ def test_rejects(guard, sql, code):
     assert info.value.code == code
 
 
+@pytest.mark.parametrize("sql", [
+    "WITH secret AS (SELECT * FROM secret) SELECT * FROM secret",
+    "WITH a AS (SELECT * FROM secret), secret AS (SELECT 1 AS one) SELECT * FROM a",
+    "SELECT * FROM secret, (WITH secret AS (SELECT 1 AS one) SELECT * FROM secret) AS s",
+    'WITH "Secret" AS (SELECT 1 AS one) SELECT * FROM secret',
+])
+def test_a_with_query_does_not_open_a_table_of_the_same_name(guard, sql):
+    with pytest.raises(QueryRejectedError, match="secret is not an approved"):
+        guard.check(sql)
+
+
+@pytest.mark.parametrize("sql", [
+    "WITH a AS (SELECT 1 AS n), b AS (SELECT * FROM a) SELECT * FROM b JOIN a ON true",
+    "WITH RECURSIVE n AS (SELECT 1 AS i UNION ALL SELECT i + 1 FROM n WHERE i < 5) SELECT * FROM n",
+    "WITH a AS (SELECT 1 AS n) SELECT * FROM orders WHERE EXISTS (SELECT 1 FROM A)",
+    "WITH a AS (WITH b AS (SELECT 1 AS n) SELECT * FROM b) SELECT * FROM a UNION ALL SELECT * FROM a",
+    "WITH o AS (SELECT 1 AS n) (SELECT * FROM o) UNION (SELECT * FROM o)",
+])
+def test_with_queries_are_found_where_they_count(guard, sql):
+    guard.check(sql)
+
+
 def test_rejection_lists_allowed_tables(guard):
     with pytest.raises(QueryRejectedError) as info:
         guard.check("SELECT * FROM olist.orders")

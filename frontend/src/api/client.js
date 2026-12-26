@@ -66,6 +66,9 @@ export const getRun = (runId) => request(`/runs/${runId}`);
 /** The datasets a question can be asked about: { default, items: [{ id, name, description, sample_questions, ... }] }. */
 export const listDatasets = () => request('/datasets');
 
+/** Hidden and undecided personal columns of the databases (owners): { items }. */
+export const getPersonalData = () => request('/datasets/personal-data');
+
 /** Analyses, most recently active first, each with run_count and the status of its main result. */
 export const listAnalyses = (limit = 50) => request(`/analyses?limit=${limit}`);
 /** One analysis with all its runs (runs, oldest first) and the dashboards that show a result of it. */

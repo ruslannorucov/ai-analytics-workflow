@@ -34,6 +34,9 @@ sample_questions = [
     "How much overdue debt was collected each month, and through which payment channels?",
 ]
 
+# Personal data: hidden from the AI model, the screen and the exports (docs/datasets.md).
+personal_columns = ["customers.full_name", "customers.phone"]
+
 freshness_days = 7  # new days are added every time the platform starts
 
 [coverage]

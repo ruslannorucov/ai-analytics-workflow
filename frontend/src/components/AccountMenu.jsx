@@ -5,16 +5,17 @@ import { ACTIVITY_HASH } from '../state/location';
 import { initials, passwordProblem, roleName, useSession } from '../state/session';
 import { Field, NewPassword, useForm } from './AccessPages';
 import Dialog from './Dialog';
+import { PersonalDataDialog } from './PersonalData';
 import UsersDialog from './UsersDialog';
 
 /**
  * The person who is logged in, at the top right: their role, "Change password", "Log out" and,
- * for an owner, "Users" and "Activity log". A visitor of a public site sees "Log in" instead.
+ * for an owner, "Users", "Activity log" and "Personal data". A visitor of a public site sees "Log in" instead.
  */
 export default function AccountMenu() {
   const { user, can_manage: canManage, logOut, openLogin } = useSession();
   const [open, setOpen] = useState(false);
-  const [dialog, setDialog] = useState(null); // 'users' | 'password'
+  const [dialog, setDialog] = useState(null); // 'users' | 'personal' | 'password'
   const [error, setError] = useState(null);
   const box = useRef(null);
   const button = useRef(null);
@@ -58,12 +59,14 @@ export default function AccountMenu() {
           </div>
           {canManage && <button type="button" className="pick" onClick={() => show('users')}>Users</button>}
           {canManage && <a className="pick" href={ACTIVITY_HASH} onClick={() => setOpen(false)}>Activity log</a>}
+          {canManage && <button type="button" className="pick" onClick={() => show('personal')}>Personal data</button>}
           <button type="button" className="pick" onClick={() => show('password')}>Change password</button>
           <button type="button" className="pick" onClick={() => logOut().catch((err) => setError(err.message))}>Log out</button>
           {error && <p className="error-text small" role="alert">{error}</p>}
         </div>
       )}
       {dialog === 'users' && canManage && <UsersDialog onClose={() => setDialog(null)} />}
+      {dialog === 'personal' && canManage && <PersonalDataDialog onClose={() => setDialog(null)} />}
       {dialog === 'password' && <PasswordDialog email={user.email} onClose={() => setDialog(null)} />}
     </div>
   );

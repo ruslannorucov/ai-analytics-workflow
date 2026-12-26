@@ -15,7 +15,7 @@ backend/app/
     users.py         /users: who has access (owners only) (M2)
     audit.py         /audit: the activity log (owners only)
     deps.py          shared objects, every permission check, and the entry in the activity log
-    datasets.py      GET /datasets
+    datasets.py      GET /datasets, and its personal columns for owners
     dashboards.py    GET, POST /dashboards, GET, PATCH, DELETE /dashboards/{id},
                      POST /dashboards/{id}/cards, DELETE /dashboards/{id}/cards/{card_id},
                      GET /dashboards/{id}/results,
@@ -79,6 +79,7 @@ role is not enough. "Needs the role Member" also includes an owner. See [logins.
 | `GET /audit` | The [activity log](activity-log.md), newest first: `items` and `more`. Filters: `since`, `until` (with a time zone), `user_id`, `area`, `text`; `limit`, and `before_id` for the next page. Owners only. | 200, 401, 403, 422 |
 | `GET /audit/export.xlsx` | The entries of the same filters as an Excel file, the newest 20,000 at most; `time_zone` for its times. Owners only. | 200, 401, 403, 422 |
 | `GET /datasets` | The datasets a question can be asked about, with sample questions, and the default. From the templates only. See [datasets.md](datasets.md). | 200 |
+| `GET /datasets/personal-data` | Per dataset: the hidden columns (`hidden`), and those that look like personal data and nobody decided about (`suspicious`: `column`, `kind`, `found_in`). Names of columns, never values. Owners only. See [datasets.md](datasets.md#personal-data). | 200, 401, 403 |
 | `GET /dashboards` | The dashboards, last changed first: `id`, `title`, `card_count`, `updated_at`. See [dashboards.md](dashboards.md). | 200 |
 | `POST /dashboards` | A new dashboard: `{"title": "Branch sales"}`, optionally with its first `card` (as below). Needs the role Member. | 201, 401, 404, 409, 422 |
 | `GET /dashboards/{id}` | The dashboard with its cards in page order. A card has its `size` (`number`, `wide`, `half`), the chart or metric, the SQL with its rows, its data source and the analysis it came from. Reads only stored copies. | 200, 404 |

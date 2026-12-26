@@ -8,13 +8,13 @@ DataSource subclass; nothing above this layer changes.
 import logging
 import time
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from app.cancellation import CancelToken, RunCancelledError
 
-from .errors import DataSourceError, QueryRejectedError
-from .sql_guard import GuardedQuery, SqlGuard
+from .errors import DataSourceConfigError, DataSourceError, QueryRejectedError
+from .sql_guard import GuardedQuery, HiddenColumns, SqlGuard
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +34,7 @@ class TableInfo:
     kind: str  # "view" or "table"
     description: str | None
     columns: tuple[ColumnInfo, ...]
+    hidden_columns: tuple[str, ...] = ()  # personal data: they exist, but no query can read them
 
 
 @dataclass(frozen=True)
@@ -56,6 +57,9 @@ class SchemaInfo:
             for column in table.columns:
                 note = f" -- {column.description}" if column.description else ""
                 lines.append(f"  - {column.name} {column.data_type}{note}")
+            if table.hidden_columns:
+                lines.append(f"  - hidden, personal data, no query can use them: {', '.join(table.hidden_columns)}. "
+                             "Answer the rest of a question that asks for them with the other columns (ids, amounts).")
             lines.append("")
         return "\n".join(lines).rstrip() + "\n"
 
@@ -107,7 +111,9 @@ class DataSource(ABC):
         allowed_tables: list[str] | None = None,
         max_rows: int = 1000,
         timeout_seconds: int = 30,
+        personal_columns: list[str] | None = None,
     ):
+        """personal_columns: "view.column", hidden from everything above this layer."""
         if max_rows < 1:
             raise ValueError("max_rows must be at least 1")
         if timeout_seconds < 1:
@@ -116,6 +122,7 @@ class DataSource(ABC):
         self.max_rows = max_rows
         self.timeout_seconds = timeout_seconds
         self._configured_tables = [t.lower() for t in allowed_tables] if allowed_tables else None
+        self._personal_columns = frozenset(name.lower() for name in personal_columns or ())
         self._schema_cache: SchemaInfo | None = None
         self._guard_cache: SqlGuard | None = None
 
@@ -127,6 +134,7 @@ class DataSource(ABC):
             tables = self._load_schema()
             if self._configured_tables is not None:
                 tables = [t for t in tables if t.name.lower() in self._configured_tables]
+            tables = self._without_personal_columns(tables)
             self._schema_cache = SchemaInfo(self.database_type, self.schema, tuple(tables))
             self._guard_cache = None
             logger.info("Loaded schema %s: %d approved tables/views", self.schema, len(tables))
@@ -192,6 +200,22 @@ class DataSource(ABC):
 
     # -- helpers ---------------------------------------------------------------
 
+    def _without_personal_columns(self, tables: list[TableInfo]) -> list[TableInfo]:
+        """The approved tables without the hidden columns. A name that does not exist stops the data
+        source: with a typing mistake in it, the real column would be open to everybody."""
+        found, result = set(), []
+        for table in tables:
+            hidden = tuple(c.name for c in table.columns if f"{table.name}.{c.name}".lower() in self._personal_columns)
+            found |= {f"{table.name}.{name}".lower() for name in hidden}
+            visible = tuple(c for c in table.columns if c.name not in hidden)
+            if visible:
+                result.append(replace(table, columns=visible, hidden_columns=hidden))
+        if missing := sorted(self._personal_columns - found):
+            raise DataSourceConfigError(
+                f"personal_columns names columns that do not exist in {self.schema}: {', '.join(missing)}. "
+                "Correct the names, or remove those that the view no longer has.")
+        return result
+
     def _guard(self) -> SqlGuard:
         if self._guard_cache is None:
             self._guard_cache = SqlGuard(
@@ -201,6 +225,8 @@ class DataSource(ABC):
                 max_rows=self.max_rows,
                 blocked_functions=self.blocked_functions,
                 blocked_function_prefixes=self.blocked_function_prefixes,
+                hidden_columns={table.name: HiddenColumns(tuple(c.name for c in table.columns), table.hidden_columns)
+                                for table in self.get_schema().tables if table.hidden_columns},
             )
         return self._guard_cache
 

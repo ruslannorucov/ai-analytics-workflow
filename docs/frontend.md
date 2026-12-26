@@ -244,6 +244,7 @@ frontend/
       useDashboardFilters.js the filters of the open dashboard and the cards they give
       plan.js           the plan from a brief without React: what each item says, tested
       useDashboardPlan.js the plan of the open dashboard and how far it is
+      personalData.js   hidden and undecided personal columns in words, tested
       useStoredFlag.js  a yes/no choice, remembered in localStorage
       useTheme.js       light/dark, remembered in localStorage
       useDataset.js     the dataset of the next analysis, remembered in localStorage
@@ -367,6 +368,10 @@ analysis; the new analysis screen shows the datasets as cards with their
 descriptions, and the sample briefs of the selected one. Opening an analysis
 selects its dataset, so the next analysis starts on the same data. Rows in the
 list show the dataset of each analysis. See [datasets.md](datasets.md).
+
+An owner also sees a warning there when the selected dataset has columns that look like personal
+data and nobody decided about them. **Personal data** in the account menu lists the hidden and the
+undecided columns of every dataset (`components/PersonalData.jsx`, [datasets.md](datasets.md#personal-data)).
 
 ## Excel / CSV files (M1 PR 6)
 

@@ -3077,6 +3077,25 @@ button.filter-chip-text,
   border-bottom: 1px solid var(--bd);
   overflow-wrap: anywhere;
 }
+.personal-source {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.personal-source :is(h3, p, ul) {
+  margin: 0;
+}
+.personal-source .notice {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.personal-setting {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .user-list {
   margin: 0;
   padding: 0;

@@ -29,6 +29,7 @@ from app.history import (
 )
 from app.history.repository import TITLE_LENGTH
 from app.models.agent_outputs import ChartSpec
+from app.personal_data import DatasetPersonalData
 from app.reports import MAX_EDIT_CHARTS
 
 
@@ -125,6 +126,10 @@ class DatasetSummary(BaseModel):
 class DatasetList(BaseModel):
     default: str | None
     items: list[DatasetSummary]
+
+
+class PersonalDataList(BaseModel):
+    items: list[DatasetPersonalData]
 
 
 class DashboardList(BaseModel):

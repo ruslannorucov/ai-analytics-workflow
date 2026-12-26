@@ -67,7 +67,7 @@ def test_the_trial_package_is_the_bank_package_with_a_fictional_bank(bank, tmp_p
     module, = installed_modules(tmp_path / "modules")
     assert module.default_dataset == "bank" and (module.path / module.setup).is_file()
     assert [path.name for path in migration_files(tmp_path) if path not in tmp_path.glob("db/**/*")] == [
-        "028_trial_bank_tables.sql", "029_trial_bank_views.sql"]
+        "028_trial_bank_tables.sql", "029_trial_bank_views.sql", "031_trial_bank_personal_columns.sql"]
 
     def files(folder):
         return {str(path.relative_to(folder)) for path in folder.rglob("*") if path.is_file()}

@@ -252,6 +252,7 @@ class DatasetCatalog:
 def data_source_settings_for(template: DatasetTemplate, url: str, *, max_rows: int, timeout_seconds: int
                              ) -> DataSourceSettings:
     return DataSourceSettings(url=url, schema=template.schema_name, allowed_tables=template.allowed_views,
+                              personal_columns=template.personal_columns,
                               max_rows=max_rows, timeout_seconds=timeout_seconds)
 
 

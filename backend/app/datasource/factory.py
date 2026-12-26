@@ -32,6 +32,7 @@ def create_data_source(settings: DataSourceSettings) -> DataSource:
         settings.url,
         schema=settings.schema,
         allowed_tables=settings.allowed_tables,
+        personal_columns=settings.personal_columns,
         max_rows=settings.max_rows,
         timeout_seconds=settings.timeout_seconds,
     )

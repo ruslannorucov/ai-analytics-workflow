@@ -2,12 +2,15 @@
 
 Read from the templates only (no database call), so the list loads even when a
 database is down; GET /health says whether each dataset can be reached.
+
+GET /datasets/personal-data (owners): which columns are hidden, and which look like personal data
+and nobody decided about them (app/personal_data.py).
 """
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
-from .deps import DatasetsDep
-from .schemas import DatasetList, DatasetSummary
+from .deps import DatasetsDep, PersonalDataDep, require_owner
+from .schemas import DatasetList, DatasetSummary, PersonalDataList
 
 router = APIRouter(prefix="/datasets", tags=["datasets"])
 
@@ -25,3 +28,10 @@ def list_datasets(datasets: DatasetsDep) -> DatasetList:
             for t in datasets.templates
         ],
     )
+
+
+@router.get("/personal-data", response_model=PersonalDataList, dependencies=[Depends(require_owner)],
+            responses={403: {"description": "Only owners."}})
+def get_personal_data(check: PersonalDataDep) -> PersonalDataList:
+    """Names of columns and reasons, never values. Checked at most once an hour."""
+    return PersonalDataList(items=check.result())
