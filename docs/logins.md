@@ -8,6 +8,7 @@ depends on their role:
 | Open analyses and dashboards, filter, export reports | yes | yes | yes |
 | Ask, approve plans and SQL, upload files, build and change dashboards | | yes | yes |
 | Invite people, change roles, switch people off | | | yes |
+| Read the [activity log](activity-log.md) | | | yes |
 
 The logins are part of the platform (table `app.users`), not an outside service, because it must also
 run on a company's own server.
@@ -40,7 +41,7 @@ Browser                         FastAPI                               PostgreSQL
   This is kept in memory; a restart forgets it.
 - **Other websites** cannot make a logged-in browser change something (`forbid_cross_site`), show the
   platform in a frame, or run a script in it (`SecurityHeadersMiddleware` in `app/web.py`).
-- **The log** has every login and every wrong password, with the user's id and the address, never the password.
+- **The server's log** has every login and every wrong password, with the user's id and the address, never the password.
 
 ## Where a permission is decided
 
@@ -105,4 +106,5 @@ This is not a certificate; an independent test belongs before the first real cus
 ## Not built yet
 
 A second factor; logging in with a company account (LDAP, Active Directory or SSO), which a bank will want
-in place of passwords here; which data sources a person may use; a record of who did what.
+in place of passwords here; which data sources a person may use. Who did what is in the
+[activity log](activity-log.md).

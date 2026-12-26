@@ -211,7 +211,11 @@ export const undoReportCharts = (runId) => request(`/runs/${runId}/report/charts
 /** Back to the charts the agents made. */
 export const resetReportCharts = (runId) => request(`/runs/${runId}/report/charts`, { method: 'DELETE' });
 
-/** URL of the run's report as a PDF file (a plain link: the browser downloads it). */
+/** The activity log, newest first (owners): { items, more }. query: see state/activity.js. */
+export const listActivity = (query) => request(`/audit?${query}`);
+/** The same entries as an Excel file; a plain link: the browser downloads it. */
+export const activityFileUrl = (query) => `${BASE}/audit/export.xlsx?${query}`;
+
 /** A report as a file to download: format pdf, pptx (PowerPoint) or xlsx (Excel). */
 export const reportFileUrl = (runId, format) => `${BASE}/runs/${runId}/report.${format}`;
 /** The newest final report of an analysis as a file. */

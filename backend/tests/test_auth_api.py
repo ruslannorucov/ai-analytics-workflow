@@ -22,6 +22,7 @@ FOR_VIEWERS = {
     ("POST", "/dashboards/period"), ("POST", "/dashboards/{dashboard_id}/filtered"),
     ("POST", "/dashboards/{dashboard_id}/refresh"), ("POST", "/dashboards/{dashboard_id}/insights"),
 }
+FOR_OWNERS = ("/users", "/audit")
 
 
 @pytest.fixture(scope="module")
@@ -61,7 +62,7 @@ def test_a_viewer_only_looks(client):
         if (method, route) in PUBLIC:
             continue
         status = client.request(method, path, headers=viewer).status_code
-        looks = (method == "GET" and not route.startswith("/users")) or (method, route) in FOR_VIEWERS
+        looks = (method == "GET" and not route.startswith(FOR_OWNERS)) or (method, route) in FOR_VIEWERS
         assert (status != 403) == looks, (method, route, status)
     for action in ("refresh", "insights"):
         assert client.post(f"/dashboards/{uuid.uuid4()}/{action}?force=true", headers=viewer).status_code == 403
@@ -72,7 +73,7 @@ def test_a_member_works_but_does_not_manage_people(client):
     for method, route, path in routes(client):
         if (method, route) not in PUBLIC:
             status = client.request(method, path, headers=member).status_code
-            assert (status == 403) == route.startswith("/users"), (method, route, status)
+            assert (status == 403) == route.startswith(FOR_OWNERS), (method, route, status)
 
 
 def test_public_view_lets_everybody_look(repository):

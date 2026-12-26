@@ -156,7 +156,11 @@ cmd_restore() {
 cmd_reset_owner() {
   local email="${1:?Usage: ./analytics.sh reset-owner <e-mail>}" changed
   changed="$(compose exec --no-TTY db psql -U postgres -d analytics -qAt -v ON_ERROR_STOP=1 -v email="$email" <<'SQL'
-UPDATE app.users SET password_hash = NULL WHERE lower(email) = lower(:'email') AND role = 'owner' RETURNING 1;
+WITH reset AS (
+  UPDATE app.users SET password_hash = NULL WHERE lower(email) = lower(:'email') AND role = 'owner' RETURNING *
+)
+INSERT INTO app.audit_log (user_name, action, target_type, target_id, target_name, details)
+SELECT 'The platform', 'owner.reset', 'user', id, name, jsonb_build_object('email', email) FROM reset RETURNING 1;
 SQL
   )"
   [ -n "$changed" ] || fail "There is no owner with this e-mail address."

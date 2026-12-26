@@ -13,7 +13,8 @@ backend/app/
     health.py        GET /health
     auth.py          /auth: session, login, logout, setup, password, one-time links (M2)
     users.py         /users: who has access (owners only) (M2)
-    deps.py          shared objects, and every permission check
+    audit.py         /audit: the activity log (owners only)
+    deps.py          shared objects, every permission check, and the entry in the activity log
     datasets.py      GET /datasets
     dashboards.py    GET, POST /dashboards, GET, PATCH, DELETE /dashboards/{id},
                      POST /dashboards/{id}/cards, DELETE /dashboards/{id}/cards/{card_id},
@@ -31,6 +32,7 @@ backend/app/
                      GET /runs/{id}/report.{pdf,pptx,xlsx}
     events.py        GET /runs/{id}/events (SSE, Phase 5)
   auth/              users, passwords, sessions, invitations (M2)
+  audit/             the activity log: which request is which action, and the table (activity-log.md)
   workflow/          workflow definition, LangGraph graph, runner, background executor
   models/            statuses, node ids and structured agent outputs
   chat/              Analyst Chat Agent: the chat of an analysis (M1 PR 5)
@@ -74,6 +76,8 @@ role is not enough. "Needs the role Member" also includes an owner. See [logins.
 | `POST /users` | Invites a person: `{"email": "...", "name": "...", "role": "member"}`. Returns `user` and, only this time, the `token` of the link. | 201, 409, 422 |
 | `PATCH /users/{id}` | `{"name": "...", "role": "viewer", "active": false}`, every field optional. | 200, 404, 409 the last owner, 422 |
 | `POST /users/{id}/link` | A new link (forgotten password, lost invitation); the earlier one stops working. | 201, 404, 409 switched off |
+| `GET /audit` | The [activity log](activity-log.md), newest first: `items` and `more`. Filters: `since`, `until` (with a time zone), `user_id`, `area`, `text`; `limit`, and `before_id` for the next page. Owners only. | 200, 401, 403, 422 |
+| `GET /audit/export.xlsx` | The entries of the same filters as an Excel file, the newest 20,000 at most; `time_zone` for its times. Owners only. | 200, 401, 403, 422 |
 | `GET /datasets` | The datasets a question can be asked about, with sample questions, and the default. From the templates only. See [datasets.md](datasets.md). | 200 |
 | `GET /dashboards` | The dashboards, last changed first: `id`, `title`, `card_count`, `updated_at`. See [dashboards.md](dashboards.md). | 200 |
 | `POST /dashboards` | A new dashboard: `{"title": "Branch sales"}`, optionally with its first `card` (as below). Needs the role Member. | 201, 401, 404, 409, 422 |
@@ -170,6 +174,7 @@ without showing any secret.
 | `ACCESS_MODE` | `private` | Who may look without a login: `private`, `public_view` or `open`. See [logins.md](logins.md). |
 | `SETUP_CODE` | none | Creates the first owner. Its old name `DEMO_ACCESS_CODE` works too. |
 | `SESSION_IDLE_HOURS`, `SESSION_MAX_HOURS` | `168`, `720` | A browser is logged out after 7 days without use, and after 30 days in any case. |
+| `AUDIT_KEEP_MONTHS` | empty | The nightly job removes older entries of the [activity log](activity-log.md); 12 at least. Empty: they are kept for ever. |
 | `CLIENT_IP_HEADER` | none | Header with the visitor's address, set by the proxy (`CF-Connecting-IP` on Render). |
 | `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR`. |
 | `LOG_FORMAT` | `text` | `json` writes one JSON object per line (time, level, logger, message, `run_id`, exception); set on Render. |

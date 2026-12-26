@@ -182,7 +182,7 @@ class _Book:
                 ws.cell(header, col, _safe(name)).font = BOLD
             for r, row in enumerate(rows, start=header + 1):
                 for col, name in enumerate(query.columns, start=1):
-                    _put(ws.cell(r, col), row.get(name))
+                    put_value(ws.cell(r, col), row.get(name))
             last = header + len(rows)
             ref = f"A{header}:{get_column_letter(len(query.columns))}{last}"
             table = Table(displayName=_table_name(prefix, number), ref=ref)
@@ -339,7 +339,8 @@ def _finish(chart):
     return chart
 
 
-def _put(cell, value: JsonScalar) -> None:
+def put_value(cell, value: JsonScalar) -> None:
+    """Write a value from the data: text stays text, never a formula."""
     if isinstance(value, str):
         cell.value = _safe(value)
         if value.startswith(_FORMULA_START):
@@ -360,7 +361,7 @@ def _text(value: JsonScalar) -> str:
 def _write_lines(ws, lines: list[tuple[str, Font | None]]) -> None:
     for row, (text, font) in enumerate(lines, start=1):
         cell = ws.cell(row, 1)
-        _put(cell, text)
+        put_value(cell, text)
         cell.alignment = WRAP
         if font is not None:
             cell.font = font

@@ -15,6 +15,7 @@ Checks, as app_writer:
 - run history (analyses and their chats, runs, steps, events, the capability gaps log) and workflow checkpoints can be written
   (inside a transaction that is rolled back); the capability gaps log cannot be deleted
 - users, sessions and one-time links can be written, users cannot be deleted
+- an entry of the activity log can be added, but not changed, deleted or given another time
 
 Prints one line per check. Exit code 0 only if every check passes.
 """
@@ -100,6 +101,7 @@ def check_reader() -> None:
         expect_denied(conn, "read dashboards app.dashboard_cards", "SELECT * FROM app.dashboard_cards LIMIT 1")
         expect_denied(conn, "read users app.users", "SELECT * FROM app.users LIMIT 1")
         expect_denied(conn, "read sessions app.sessions", "SELECT * FROM app.sessions LIMIT 1")
+        expect_denied(conn, "read the activity log app.audit_log", "SELECT * FROM app.audit_log LIMIT 1")
         expect_denied(conn, "read one-time links app.user_links", "SELECT * FROM app.user_links LIMIT 1")
         expect_denied(conn, "create temp table", "CREATE TEMP TABLE hack (id int)")
         # Even if a session switches read-only off, privileges still refuse writes.
@@ -169,13 +171,19 @@ def check_writer() -> None:
             conn.execute("INSERT INTO app.user_links (user_id, token_hash, expires_at) VALUES (%s, 'verify', now())", [user_id])
             conn.execute("DELETE FROM app.user_links WHERE user_id = %s", [user_id])
             conn.execute("UPDATE app.users SET active = false WHERE id = %s", [user_id])
-            report(True, "write user, session and one-time link (rolled back)")
+            conn.execute("INSERT INTO app.audit_log (user_name, action) VALUES ('verify', 'verify')")
+            report(True, "write user, session, one-time link and an entry of the activity log (rolled back)")
         except psycopg.Error as exc:
             report(False, "write users", str(exc).splitlines()[0])
         finally:
             conn.rollback()
         conn.autocommit = True
         expect_denied(conn, "delete users", "DELETE FROM app.users")
+        expect_denied(conn, "change the activity log", "UPDATE app.audit_log SET user_name = ''")
+        expect_denied(conn, "delete from the activity log", "DELETE FROM app.audit_log")
+        expect_denied(conn, "empty the activity log", "TRUNCATE app.audit_log")
+        expect_denied(conn, "backdate an entry of the activity log",
+                      "INSERT INTO app.audit_log (at, user_name, action) VALUES ('2020-01-01', 'x', 'x')")
         expect_denied(conn, "delete run history", "DELETE FROM app.runs")
         expect_denied(conn, "delete analyses", "DELETE FROM app.analyses")
         expect_denied(conn, "change chat messages", "UPDATE app.analysis_messages SET content = ''")

@@ -16,6 +16,7 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI
 
 from app import __version__
+from app.audit import ActivityLog, AuditRepository
 from app.auth import AuthService, UserRepository
 from app.config import Settings, get_settings
 from app.dashboards import DashboardBuilder, DashboardFilters, DashboardService
@@ -28,6 +29,7 @@ from app.workflow.runner import WorkflowRunner
 
 from .api import (
     analyses,
+    audit,
     auth,
     capability_gaps,
     dashboards,
@@ -40,7 +42,7 @@ from .api import (
     users,
     workflow,
 )
-from .api.deps import forbid_cross_site, require_owner, require_viewer
+from .api.deps import RECORDED, forbid_cross_site, require_owner, require_viewer
 from .api.errors import register_error_handlers
 from .web import ApiPrefixMiddleware, SecurityHeadersMiddleware, mount_frontend
 
@@ -66,6 +68,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                      setup_code=code.get_secret_value() if code else None,
                                      session_idle=dt.timedelta(hours=app_settings.session_idle_hours),
                                      session_max=dt.timedelta(hours=app_settings.session_max_hours))
+        app.state.activity = ActivityLog(AuditRepository(app.state.run_repository.transaction))
         if app_settings.access_mode == "open":
             logger.warning("ACCESS_MODE=open: everybody who reaches this server may do everything")
         # Uploaded Excel/CSV files are datasets too, read with DuckDB (M1 Excel Agent).
@@ -106,10 +109,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     register_error_handlers(app)
     app.include_router(health.router)  # open: the hosting and the monitor ask it
-    app.include_router(auth.router)  # open: the login itself
+    app.include_router(auth.router, dependencies=[RECORDED])  # open: the login itself
     for module in (workflow, datasets, dashboards, analyses, runs, reports, events, capability_gaps, uploads):
-        app.include_router(module.router, dependencies=[Depends(require_viewer)])
-    app.include_router(users.router, dependencies=[Depends(require_owner)])
+        app.include_router(module.router, dependencies=[RECORDED, Depends(require_viewer)])
+    for module in (users, audit):
+        app.include_router(module.router, dependencies=[RECORDED, Depends(require_owner)])
     # One address for everything (Phase 7): /api/... reaches the routes above,
     # every other path is the built web interface, when there is one.
     app.add_middleware(ApiPrefixMiddleware)

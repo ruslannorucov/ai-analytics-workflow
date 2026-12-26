@@ -24,7 +24,7 @@ from starlette.concurrency import run_in_threadpool
 from app.history import RunNotFoundError, Upload
 from app.uploads import FileReadError, prepare_upload
 
-from .deps import NEEDS_MEMBER, DatasetsDep, RunRepositoryDep, SettingsDep, require_member
+from .deps import NEEDS_MEMBER, ActivityDep, DatasetsDep, RunRepositoryDep, SettingsDep, require_member
 from .schemas import UploadList
 
 logger = logging.getLogger(__name__)
@@ -48,6 +48,7 @@ async def create_upload(
     settings: SettingsDep,
     runs: RunRepositoryDep,
     response: Response,
+    entry: ActivityDep,
     filename: str = Query(min_length=1, max_length=200, description="The file's name, e.g. Sales 2026.xlsx."),
     name: str | None = Query(default=None, max_length=60, description="A name for the dataset. Empty = the file name."),
 ) -> Upload:
@@ -77,6 +78,8 @@ async def create_upload(
     masked = len(prepared.profile["masked"])
     logger.info("Upload %s stored: %d table(s), %d masked column(s), %d bytes", upload_id,
                 len(prepared.profile["tables"]), masked, len(prepared.data))
+    entry.about("file", upload_id)
+    entry.add(size_bytes=len(content), tables=len(prepared.profile["tables"]), masked_columns=masked)
     response.headers["Location"] = f"/uploads/{upload_id}"
     return upload
 

@@ -3145,3 +3145,109 @@ button.filter-chip-text,
   gap: 8px;
   cursor: pointer;
 }
+
+/* -- the activity log (owners) -------------------------------------------------------------- */
+a.pick,
+a.btn {
+  text-decoration: none;
+}
+.activity-page {
+  max-width: 1180px;
+}
+.activity-page > p {
+  margin: 0;
+}
+.activity-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 10px 12px;
+  align-items: end;
+}
+.activity-filters label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+  color: var(--mu);
+}
+.activity-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  grid-column: 1 / -1;
+}
+.activity-table {
+  overflow-x: auto;
+  border: 1px solid var(--bd);
+  border-radius: 14px;
+  background: var(--sf);
+}
+.activity-table table {
+  width: 100%;
+  min-width: 860px;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+.activity-table th,
+.activity-table td {
+  padding: 9px 12px;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.activity-table th {
+  font-size: 12.5px;
+  color: var(--mu);
+}
+.activity-table th:nth-child(1) { width: 158px; }
+.activity-table th:nth-child(2) { width: 22%; }
+.activity-table th:nth-child(3) { width: 18%; }
+.activity-table th:nth-child(4) { width: 24%; }
+.activity-table tbody tr {
+  border-top: 1px solid var(--bd);
+}
+.activity-table tbody tr.activity-more-row {
+  border-top: 0;
+}
+.activity-table .is-open,
+.activity-more-row {
+  background: var(--sf2);
+}
+.activity-table .activity-time {
+  white-space: nowrap;
+}
+.activity-outcome {
+  margin-left: 8px;
+}
+.activity-detail {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--pr);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.activity-detail span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.activity-lines {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 16px;
+  margin: 0;
+}
+.activity-lines dt {
+  color: var(--mu);
+}
+.activity-lines dd {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.activity-more {
+  align-self: center;
+}

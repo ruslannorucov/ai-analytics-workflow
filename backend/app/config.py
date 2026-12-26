@@ -101,6 +101,9 @@ class Settings(BaseSettings):
     # The request header in which the hosting puts the visitor's address, for the limit of wrong
     # passwords. Only a header the hosting always sets itself: X-Forwarded-For can be made up.
     client_ip_header: str | None = None
+    # The activity log (app/audit): entries older than this are removed by the nightly job. Not set:
+    # they are kept for ever. The database refuses less than a year.
+    audit_keep_months: int | None = Field(default=None, ge=12)
 
     @field_validator("datasets", "llm_allowed_models", "llm_fallback_models", mode="before")
     @classmethod
