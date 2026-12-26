@@ -18,7 +18,7 @@ Each number of a verified finding ends up in one of three lists:
 
 Signs are ignored ("fell by 5%" against a change of -5.0).
 
-Not checked, to avoid false alarms: dates and years (2018-08, 2017), small whole
+Not checked, to avoid false alarms: dates and years (2018-08, 31 May, 2017), small whole
 numbers up to 12 ("3 months", "top 5 states"), numbers glued to letters (q1,
 3rd) and numbers that already appear in the user's question.
 
@@ -41,6 +41,16 @@ SMALL_WHOLE_NUMBER = 12
 MAX_DERIVED_VALUES = 120  # pairwise differences grow fast; enough for a few metrics and rows
 
 _DATES = re.compile(r"\b(?:1[89]|20)\d\d-\d{1,2}(?:-\d{1,2})?\b|\b\d{1,2}[./]\d{1,2}[./](?:1[89]|20)?\d\d\b")
+_MONTHS = ("January|February|March|April|May|June|July|August|September|October|November|December|"
+           "Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec|"
+           "[Yy]anvar|[Ff]evral|[Mm]art|[Aa]prel|[İi]yun|[İi]yul|[Aa]vqust|[Ss]entyabr|[Oo]ktyabr|[Nn]oyabr|[Dd]ekabr")
+_DAY = r"(?:0?[1-9]|[12]\d|3[01])"
+#: A day next to a month name. "In May 31 loans were late" is a count, not a day: after the month a
+#: day needs a year, a word such as "on" before the month, or the end of the clause after it.
+_DAYS_OF_MONTHS = re.compile(
+    rf"\b{_DAY}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:(?:{_MONTHS})|may(?=\s+(?:19|20)\d\d))"
+    rf"|\b(?:{_MONTHS})\.?\s+{_DAY}(?:,?\s+(?:19|20)\d\d\b|(?=\s*(?:[;:)]|[.,](?!\d)|$)))"
+    rf"|\b(?:[Oo]n|[Bb]y|[Uu]ntil|[Ss]ince|[Ff]rom|to|[Bb]efore|[Aa]fter|[Bb]etween)\s+(?:{_MONTHS})\s+{_DAY}\b(?![.,]?\d|\s?%)")
 _NUMBER = re.compile(
     r"(?<![\w.,])[-+−]?\d{1,3}(?:(?:[,.]|\s(?=\d{3}\b))\d{3})+(?:[.,]\d+)?(?!\w)"  # 12,345 / 1.234,5 / 12 345
     r"|(?<![\w.,])[-+−]?\d+(?:[.,]\d+)?(?=\s?(?:k|K|m|M|bn)\b)"  # 96k, 1.2M
@@ -66,7 +76,7 @@ class NumberInText(BaseModel):
 def numbers_in(text: str, ignore: Iterable[str] = ()) -> list[NumberInText]:
     """The numbers worth checking in `text` (see the module docstring for what is skipped)."""
     ignored = {_normalise(token) for token in ignore}
-    text = _DATES.sub(" ", text)
+    text = _DAYS_OF_MONTHS.sub(" ", _DATES.sub(" ", text))
     found = []
     for match in _NUMBER.finditer(text):
         token = match.group().strip()

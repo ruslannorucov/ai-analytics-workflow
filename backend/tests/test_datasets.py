@@ -36,7 +36,7 @@ IDS = [t.id for t in TEMPLATES]
 
 
 def test_bundled_templates():
-    assert IDS == ["ecommerce", "restaurant"]  # sorted by file name when DATASETS is empty
+    assert IDS == ["bank", "ecommerce", "restaurant"]  # sorted by file name when DATASETS is empty
     restaurant = load_template(template_files()["restaurant"])
     assert restaurant.schema_name == "restaurant_analytics" and restaurant.currency == "AZN"
     assert {"net_sales", "avg_check", "food_cost_pct"} <= {m.name for m in restaurant.metrics}
@@ -94,7 +94,7 @@ def test_catalog_checks_the_default():
     with pytest.raises(UnknownDatasetError, match="DEFAULT_DATASET 'weather'"):
         DatasetCatalog(TEMPLATES, lambda t: None, default="weather")
     catalog = DatasetCatalog(TEMPLATES, lambda t: None)
-    assert catalog.default_id == "ecommerce"
+    assert catalog.default_id == "bank"  # the first one
     with pytest.raises(UnknownDatasetError):
         catalog.get("weather")
 
@@ -147,9 +147,10 @@ def test_every_template_query_runs(datasets, dataset_id):
         assert isinstance(result.rows[0][0], int) and result.rows[0][0] >= 0, check.name
 
 
-def test_dimension_values_are_the_values_in_the_data(datasets):
-    template = datasets.get("restaurant")
-    source = datasets.data_source("restaurant")
+@pytest.mark.parametrize("dataset_id", ["restaurant", "bank"])
+def test_dimension_values_are_the_values_in_the_data(datasets, dataset_id):
+    template = datasets.get(dataset_id)
+    source = datasets.data_source(dataset_id)
     for dimension in template.dimensions:
         if dimension.values:
             sql = (f"SELECT DISTINCT {dimension.column} FROM {template.schema_name}.{dimension.view} "

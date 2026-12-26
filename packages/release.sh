@@ -9,7 +9,7 @@
 # Build on a machine with that processor (GitHub has both, see install-package.yml).
 set -euo pipefail
 
-PACKAGE="${1:?package: bank or commercial}"
+PACKAGE="${1:?package: bank, bank-trial or commercial}"
 ARCH="${2:?processor: amd64 or arm64}"
 OUT="${3:?output folder}"
 DB_IMAGE=postgres:16.16

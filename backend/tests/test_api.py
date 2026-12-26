@@ -49,6 +49,7 @@ def test_health_ok(client):
     assert body["status"] == "ok"
     assert body["checks"]["dataset_ecommerce"] == {"status": "ok", "detail": "9 approved views"}
     assert body["checks"]["dataset_restaurant"] == {"status": "ok", "detail": "11 approved views"}
+    assert body["checks"]["dataset_bank"] == {"status": "ok", "detail": "9 approved views"}
     assert body["checks"]["run_history_database"]["status"] == "ok"
 
 
@@ -126,7 +127,7 @@ def test_datasets_list_comes_from_the_templates(client):
     body = client.get("/datasets").json()
     assert body["default"] == "ecommerce"
     by_id = {item["id"]: item for item in body["items"]}
-    assert set(by_id) == {"ecommerce", "restaurant"}
+    assert set(by_id) == {"ecommerce", "restaurant", "bank"}
     assert by_id["restaurant"]["name"] == "Restaurant demo"
     assert by_id["restaurant"]["currency"] == "AZN"
     assert by_id["restaurant"]["sample_questions"]

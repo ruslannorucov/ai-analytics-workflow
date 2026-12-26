@@ -1,10 +1,11 @@
 # Packages: one code base, two products
 
-The platform is delivered in two packages built from the same code:
+The platform is delivered in two packages built from the same code, and a trial version of the first:
 
 | Package | For | Contents | List |
 |---|---|---|---|
 | `bank` | a bank's own server and network | the core | [bank.toml](../packages/bank.toml) |
+| `bank-trial` | showing the bank package and trying it out | the core + `trial_bank` ([trial-bank.md](trial-bank.md)) | [bank-trial.toml](../packages/bank-trial.toml) |
 | `commercial` | our own service, the live site included | the core + `demos` | [commercial.toml](../packages/commercial.toml) |
 
 A fix in the core reaches both. What a customer does not need is not switched off in its
@@ -23,8 +24,10 @@ backend/
       datasets/         the dataset templates
       migrations/       its tables, views and grants
       scripts/          download, load and check the data
+    trial_bank/         a fictional bank: loans and debt collection
 packages/
   bank.toml             modules = []
+  bank-trial.toml       modules = ["trial_bank"]
   commercial.toml       modules = ["demos"]
   build.py              puts one package together
 ```
@@ -38,7 +41,12 @@ Two rules keep them apart:
    `db/` is in no package until somebody adds it to `CORE` in
    [build.py](../packages/build.py), or puts it in a module.
 
-Working on the code, everything in `modules/` is installed, as in the commercial package.
+Working on the code, everything in `modules/` is installed. The live database must not get
+everything, so the workflows that change it (`setup-database.yml`, `daily-refresh.yml`) build the
+commercial package first and run from it.
+
+A module that brings its own data names a `setup` script in its `module.toml`. An installation runs
+it at every start ([setup_modules.py](../backend/scripts/setup_modules.py)), after the migrations.
 
 ## Build a package
 
@@ -103,14 +111,14 @@ connected, people can log in and analyse the Excel and CSV files they upload.
 
 ## Tests
 
-[tests/test_packages.py](../backend/tests/test_packages.py) builds both packages and
+[tests/test_packages.py](../backend/tests/test_packages.py) builds the packages and
 
 - fails when a file or a word of the demos gets into the bank package (two migrations that were
   applied long ago keep a word in a comment or an old default, which 027 removes),
 - installs the bank package on an empty database, starts its server from its own files only,
   creates the owner, uploads a file and starts an analysis.
 
-CI builds both images and checks which modules are in them.
+CI builds every image and checks which modules are in them.
 
 ## Not built yet
 

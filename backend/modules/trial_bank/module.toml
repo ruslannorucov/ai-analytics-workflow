@@ -1,0 +1,5 @@
+# A fictional bank for trials: loans and the collection of overdue debt.
+# Part of the package bank-trial only (packages/bank-trial.toml), never of the one a bank installs.
+description = "Trial data: loans and debt collection of a fictional bank"
+default_dataset = "bank"
+setup = "scripts/load_bank.py"  # run at every start: adds the days up to yesterday

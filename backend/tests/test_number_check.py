@@ -36,6 +36,8 @@ def _check(statement, evidence=ALL, question=""):
     "There were 96.5k orders.", "There were 96 min sifariş.",  # multiplier words
     "Gecikmə 6,1%-dən 9,4%-ə yüksəldi.",  # decimal comma (Azerbaijani)
     "In August 2018 (2018-08) the top 3 states were late.",  # years, dates, small counts are skipped
+    "The late rate was 6.1% on July 31, 2018, and 9.4% on 31 August 2018.",  # days of a month
+    "It rose from 6.1% on July 31 to 9.4% on August 31.", "31 avqust 2018 tarixində gecikmə 9,4% idi.",
 ])
 def test_numbers_from_the_evidence_pass(statement):
     check = _check(statement)
@@ -69,3 +71,16 @@ def test_number_formats():
     numbers = {n.text: n.readings for n in numbers_in("12,345 orders, 1.234,5 BRL, 8,3% and R$ 1,234.56")}
     assert numbers == {"12,345": [12.345, 12345.0], "1.234,5": [1234.5], "8,3": [8.3], "1,234.56": [1234.56]}
     assert numbers_in("q1 metric, 3rd place, version 2.1x, 2017, 2018-08-01, 5 states") == []
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("In May 31 loans were late.", ["31"]),  # a count that happens to follow a month
+    ("Of these, 31 may be late.", ["31"]),
+    ("In August 25% of the orders were late.", ["25"]),
+    ("On August 25.5% were late.", ["25.5"]),
+    ("The rate reached 13.5% on May 31, 2018.", ["13.5"]),
+    ("The peak was on May 31.", []),
+    ("Between June 30 and July 31, 2018 nothing changed.", []),
+])
+def test_a_day_of_a_month_is_not_a_number_to_check(text, expected):
+    assert [number.text for number in numbers_in(text)] == expected

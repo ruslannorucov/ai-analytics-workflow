@@ -15,13 +15,14 @@ on:
       - "backend/requirements.txt"
       - "backend/scripts/**"
       - "backend/db/migrations/**"
+      - "backend/modules/trial_bank/**"
       - ".github/workflows/install-package.yml"
   workflow_dispatch:
     inputs:
       package:
         description: "Which package (packages/*.toml)"
         type: choice
-        options: [bank, commercial]
+        options: [bank, bank-trial, commercial]
         default: bank
 
 permissions:

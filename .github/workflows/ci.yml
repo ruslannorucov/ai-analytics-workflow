@@ -2,7 +2,7 @@
 # that breaks the backend or the web interface is visible before it is merged.
 #
 # The backend tests use a throwaway PostgreSQL 16 on the runner, set up with the
-# same scripts as Supabase (roles, migrations, Olist data, restaurant demo). tests/test_packages.py also
+# same scripts as Supabase (roles, migrations, Olist data, restaurant demo, trial bank). tests/test_packages.py also
 # installs the bank package on an empty database of its own. No secrets are needed:
 # the agents use a fake LLM in the tests.
 
@@ -66,9 +66,11 @@ jobs:
           python scripts/setup_database.py
           python modules/demos/scripts/load_olist.py
           python modules/demos/scripts/load_restaurant.py
+          python modules/trial_bank/scripts/load_bank.py
           python scripts/verify_database.py
           python modules/demos/scripts/verify_olist.py
           python modules/demos/scripts/verify_restaurant.py
+          python modules/trial_bank/scripts/verify_bank.py
 
       - name: Run the tests
         run: python -m pytest
@@ -93,7 +95,7 @@ jobs:
       - run: npm run build
 
   docker:
-    # Both packages (docs/packages.md). The hosting builds the commercial one the same way, without
+    # Every package (docs/packages.md). The hosting builds the commercial one the same way, without
     # a build argument, so a broken Dockerfile shows up here first.
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -107,6 +109,9 @@ jobs:
           - package: bank
             build_args: --build-arg PACKAGE=bank
             modules: ""
+          - package: bank-trial
+            build_args: --build-arg PACKAGE=bank-trial
+            modules: trial_bank
     name: docker (${{ matrix.package }})
     steps:
       - uses: actions/checkout@v6
