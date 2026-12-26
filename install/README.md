@@ -51,7 +51,8 @@ certificate of the server, put the public certificate of that authority in `cert
 
 ## Connect your database
 
-Without a data source people can analyse the Excel and CSV files they upload. For a database (PostgreSQL):
+Without a data source people can analyse the Excel and CSV files they upload. For a database (PostgreSQL here; the
+same steps for Oracle are below):
 
 1. **In the database**, make a schema with views of what may be analysed. Leave out names, phone numbers
    and other personal data. Describe the views and their columns with `COMMENT ON`: the agents read that. Then
@@ -68,6 +69,18 @@ Without a data source people can analyse the Excel and CSV files they upload. Fo
 4. `./analytics.sh check-data` says what does not fit yet: the connection, rights the user should not have, names
    that do not exist, columns that look like personal data. It changes nothing.
 5. `./analytics.sh start`
+
+**Oracle** (12.1 or newer): the address is `oracle://collections_reader:...@db.example.internal:1521/SERVICE_NAME`. The
+user gets `CREATE SESSION` and `SELECT` on the views, nothing else:
+
+```sql
+CREATE USER collections_reader IDENTIFIED BY "...";
+GRANT CREATE SESSION TO collections_reader;
+GRANT SELECT ON collections_views.loans TO collections_reader;
+```
+
+SQL in the file of the data source is Oracle SQL. TLS: `?protocol=tcps` at the end of the address. A server that
+requires Oracle's native network encryption cannot be used; `check-data` says so.
 
 The server connects from inside a container: the database has to accept connections from this machine, and
 `localhost` means the container. For a database on this same machine use its name on the network, or

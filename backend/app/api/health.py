@@ -32,7 +32,7 @@ def health(response: Response, datasets: DatasetsDep, runs: RunRepositoryDep) ->
 def _check_dataset(data_source: DataSource) -> CheckResult:
     try:
         # A real round trip through the guard and the read-only role, not just a ping.
-        data_source.execute_query("SELECT 1 AS ok")
+        data_source.probe()
         views = len(data_source.get_schema().tables)
     except DataSourceError as exc:
         logger.warning("Health check: dataset schema %s: %s", data_source.schema, exc)

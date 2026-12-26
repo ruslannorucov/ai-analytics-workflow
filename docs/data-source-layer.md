@@ -10,7 +10,7 @@ Agent (Phase 4)
 DataSource (interface, backend/app/datasource/base.py)
    |-- SqlGuard (sqlglot)        checks the SQL before anything runs
    |-- PostgresDataSource        SQLAlchemy Core + psycopg, read-only transaction
-   |      (later: OracleDataSource, ... same contract)
+   |-- OracleDataSource          module oracle (oracle.md)
    v
 PostgreSQL / Supabase, role analytics_reader, schema analytics
 ```
@@ -103,7 +103,7 @@ company connection instead.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `ANALYTICS_DATABASE_URL` | required | URL of the read-only role. The scheme picks the implementation (`postgresql://`). |
+| `ANALYTICS_DATABASE_URL` | required | URL of the read-only role. The scheme picks the implementation (`postgresql://`, with the module `oracle` also `oracle://`). |
 | `schema` in the dataset template | - | Schema with the approved views (M1: was `ANALYTICS_SCHEMA`). |
 | `allowed_views` in the dataset template | all readable views | Optional allowlist (M1: was `ANALYTICS_ALLOWED_TABLES`). |
 | `SQL_MAX_ROWS` | `1000` | Most rows one query returns. |
@@ -112,10 +112,11 @@ company connection instead.
 ## Adding another database
 
 0. Another PostgreSQL needs no code: a connection and a template ([teams.md](teams.md#a-database-user-for-each-team)).
-1. Write a subclass of `DataSource` (e.g. `OracleDataSource`) with `database_type`,
-   `sql_dialect` (sqlglot dialect, e.g. `oracle`), its blocked functions,
-   `_load_schema` and `_run`.
-2. Register it in `DATA_SOURCE_TYPES` in `factory.py`.
+1. Write a subclass of `DataSource` with `database_type`, `sql_dialect` (sqlglot dialect), its
+   blocked functions, `sql_notes` for the SQL agent, `_load_schema` and `_run`. The example is
+   [Oracle](oracle.md).
+2. Put it into a module: `source.py` with `DATA_SOURCE_TYPES`, named by `data_sources` in `module.toml`,
+   and its driver in the `requirements.txt` of the module. Only the packages with this module have it.
 3. Create a read-only user and approved views in that database, as in Phase 1.
 
 Agents and the API do not change.

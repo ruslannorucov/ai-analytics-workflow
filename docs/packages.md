@@ -26,8 +26,8 @@ backend/
       scripts/          download, load and check the data
     trial_bank/         a fictional bank: loans and debt collection
 packages/
-  bank.toml             modules = []
-  bank-trial.toml       modules = ["trial_bank"]
+  bank.toml             modules = ["oracle"]
+  bank-trial.toml       modules = ["oracle", "trial_bank"]
   commercial.toml       modules = ["demos"]
   build.py              puts one package together
 ```
@@ -40,6 +40,10 @@ Two rules keep them apart:
 2. **A package is a list of what goes in**, not of what stays out. A new file outside `app/` and
    `db/` is in no package until somebody adds it to `CORE` in
    [build.py](../packages/build.py), or puts it in a module.
+
+A module can also add a database that data sources read: `data_sources` in its `module.toml` names a file with
+`DATA_SOURCE_TYPES` ([Oracle](oracle.md) is one). Python packages that only the module needs are in its own
+`requirements.txt`; [build.py](../packages/build.py) adds them to those of the package.
 
 Working on the code, everything in `modules/` is installed. The live database must not get
 everything, so the workflows that change it (`setup-database.yml`, `daily-refresh.yml`) build the
@@ -122,5 +126,5 @@ CI builds every image and checks which modules are in them.
 
 ## Not built yet
 
-Each comes as a module of one package: Oracle and the bank's single sign-on (`bank`), the customer
+Each comes as a module of one package: the bank's single sign-on (`bank`), the customer
 panel, limits and billing (`commercial`).

@@ -103,6 +103,14 @@ class DataSource(ABC):
     #: Functions the guard refuses for this database (lowercase names).
     blocked_functions: frozenset[str] = frozenset()
     blocked_function_prefixes: tuple[str, ...] = ()
+    #: False: refuse package.function() as a whole, for a database whose packages can do anything.
+    functions_of_packages: bool = True
+    #: Tables of the database itself that hold no data and may be read, e.g. Oracle's dual.
+    free_tables: frozenset[str] = frozenset()
+    #: How this database differs from the SQL in the rules of the SQL agent, for its prompt.
+    sql_notes: str = ""
+    #: The smallest query, to see whether the database answers.
+    probe_sql: str = "SELECT 1 AS ok"
 
     def __init__(
         self,
@@ -178,6 +186,10 @@ class DataSource(ABC):
         logger.info("Query returned %d rows in %d ms", result.row_count, duration_ms)
         return result
 
+    def probe(self) -> None:
+        """Raises DataSourceError when the database does not answer."""
+        self.execute_query(self.probe_sql)
+
     def describe(self) -> str:
         """Which database this is, safe to log: never the password."""
         return self.database_type
@@ -233,6 +245,8 @@ class DataSource(ABC):
                 max_rows=self.max_rows,
                 blocked_functions=self.blocked_functions,
                 blocked_function_prefixes=self.blocked_function_prefixes,
+                functions_of_packages=self.functions_of_packages,
+                free_tables=self.free_tables,
                 hidden_columns={table.name: HiddenColumns(tuple(c.name for c in table.columns), table.hidden_columns)
                                 for table in self.get_schema().tables if table.hidden_columns},
             )

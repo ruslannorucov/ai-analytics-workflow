@@ -1,0 +1,2 @@
+# The driver of Oracle itself, in its "thin" mode: Python only, no Oracle Client to install.
+oracledb>=26.2,<27

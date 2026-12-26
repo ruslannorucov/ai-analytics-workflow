@@ -16,6 +16,7 @@ on:
       - "backend/scripts/**"
       - "backend/db/migrations/**"
       - "backend/modules/trial_bank/**"
+      - "backend/modules/oracle/**"
       - ".github/workflows/install-package.yml"
   workflow_dispatch:
     inputs:

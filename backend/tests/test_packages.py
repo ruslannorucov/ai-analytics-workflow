@@ -39,7 +39,7 @@ OLD_MIGRATIONS = {"009_run_dataset.sql", "026_users.sql"}
 @pytest.fixture(scope="module")
 def bank(tmp_path_factory) -> Path:
     target = tmp_path_factory.mktemp("bank")
-    assert packages.build("bank", target) == []
+    assert packages.build("bank", target) == ["oracle"]
     return target
 
 
@@ -47,12 +47,20 @@ def bank(tmp_path_factory) -> Path:
 
 
 def test_the_bank_package_has_no_demos(bank):
-    assert {path.name for path in bank.iterdir()} == {"app", "db", "scripts", "requirements.txt"}
+    assert {path.name for path in bank.iterdir()} == {"app", "db", "scripts", "modules", "requirements.txt"}
+    assert [module.name for module in installed_modules(bank / "modules")] == ["oracle"]
     files = [path for path in bank.rglob("*")
              if path.is_file() and path.name not in OLD_MIGRATIONS and path.suffix not in (".ttf", ".txt")]
     found = [f"{path.relative_to(bank)}: {line.strip()}" for path in files
              for line in (path.name, *path.read_text(encoding="utf-8").splitlines()) if DEMO_WORDS.search(line)]
     assert found == []
+
+
+def test_a_package_installs_what_its_modules_need(bank, tmp_path):
+    packages.build("commercial", tmp_path)
+    core = (REPO_DIR / "backend" / "requirements.txt").read_text(encoding="utf-8")
+    assert (tmp_path / "requirements.txt").read_text(encoding="utf-8") == core
+    assert "\noracledb" in (bank / "requirements.txt").read_text(encoding="utf-8")
 
 
 def test_the_commercial_package_has_the_demos(tmp_path):
@@ -63,8 +71,8 @@ def test_the_commercial_package_has_the_demos(tmp_path):
 
 
 def test_the_trial_package_is_the_bank_package_with_a_fictional_bank(bank, tmp_path):
-    assert packages.build("bank-trial", tmp_path) == ["trial_bank"]
-    module, = installed_modules(tmp_path / "modules")
+    assert packages.build("bank-trial", tmp_path) == ["oracle", "trial_bank"]
+    _, module = installed_modules(tmp_path / "modules")
     assert module.default_dataset == "bank" and (module.path / module.setup).is_file()
     assert [path.name for path in migration_files(tmp_path) if path not in tmp_path.glob("db/**/*")] == [
         "028_trial_bank_tables.sql", "029_trial_bank_views.sql", "031_trial_bank_personal_columns.sql"]
@@ -72,7 +80,7 @@ def test_the_trial_package_is_the_bank_package_with_a_fictional_bank(bank, tmp_p
     def files(folder):
         return {str(path.relative_to(folder)) for path in folder.rglob("*") if path.is_file()}
 
-    assert files(bank) == {name for name in files(tmp_path) if not name.startswith("modules/")}
+    assert files(bank) == {name for name in files(tmp_path) if not name.startswith("modules/trial_bank/")}
 
 
 def test_the_live_database_is_set_up_from_the_commercial_package():

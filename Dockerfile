@@ -34,7 +34,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1
 WORKDIR /app/backend
-COPY backend/requirements.txt ./
+COPY --from=package /package/requirements.txt ./
 RUN pip install -r requirements.txt
 COPY --from=package /package/ ./
 COPY --from=frontend /app/frontend/dist /app/frontend/dist

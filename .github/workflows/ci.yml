@@ -48,10 +48,12 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: backend/requirements.txt
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/modules/*/requirements.txt
 
       - name: Install dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements.txt -r modules/oracle/requirements.txt
 
       # The Olist files never change (their checksums are fixed in download_olist.py).
       - name: Cache the Olist dataset
@@ -74,6 +76,36 @@ jobs:
 
       - name: Run the tests
         run: python -m pytest
+
+  oracle:
+    # The data source of the bank package against a real Oracle: the free edition, in a container.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      oracle:
+        image: gvenzl/oracle-free:23-slim-faststart
+        env:
+          ORACLE_PASSWORD: ci-only-password
+        ports: ["1521:1521"]
+        options: >-
+          --health-cmd healthcheck.sh --health-interval 10s --health-timeout 5s --health-retries 20
+    env:
+      ORACLE_ADMIN_URL: oracle://system:ci-only-password@localhost:1521/FREEPDB1
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/modules/*/requirements.txt
+      - run: pip install -r requirements.txt -r modules/oracle/requirements.txt
+      - run: python -m pytest tests/test_oracle.py
 
   frontend:
     runs-on: ubuntu-latest
@@ -108,10 +140,10 @@ jobs:
             modules: demos
           - package: bank
             build_args: --build-arg PACKAGE=bank
-            modules: ""
+            modules: oracle
           - package: bank-trial
             build_args: --build-arg PACKAGE=bank-trial
-            modules: trial_bank
+            modules: oracle trial_bank
     name: docker (${{ matrix.package }})
     steps:
       - uses: actions/checkout@v6
@@ -123,4 +155,4 @@ jobs:
         run: |
           found=$(docker run --rm analytics-${{ matrix.package }} sh -c 'ls modules 2>/dev/null || true')
           echo "modules: ${found:-none}"
-          test "$found" = "$EXPECTED"
+          test "$(echo $found)" = "$EXPECTED"

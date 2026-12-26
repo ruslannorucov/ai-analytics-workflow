@@ -88,6 +88,8 @@ class SqlGuard:
         max_rows: int,
         blocked_functions: frozenset[str] = frozenset(),
         blocked_function_prefixes: tuple[str, ...] = (),
+        functions_of_packages: bool = True,
+        free_tables: frozenset[str] = frozenset(),
         hidden_columns: Mapping[str, HiddenColumns] | None = None,
     ):
         self.dialect = dialect
@@ -95,6 +97,8 @@ class SqlGuard:
         self.allowed_tables = frozenset(t.lower() for t in allowed_tables)
         self.max_rows = max_rows
         self._hidden = {table.lower(): columns for table, columns in (hidden_columns or {}).items()}
+        self.functions_of_packages = functions_of_packages
+        self.free_tables = free_tables
         self.blocked_functions = frozenset(f.lower() for f in blocked_functions)
         self.blocked_function_prefixes = tuple(p.lower() for p in blocked_function_prefixes)
 
@@ -152,6 +156,17 @@ class SqlGuard:
             name = (func.name if isinstance(func, exp.Anonymous) else func.sql_name()).lower()
             if name in self.blocked_functions or name.startswith(self.blocked_function_prefixes):
                 raise QueryRejectedError("function_not_allowed", f"The function {name}() is not allowed.")
+        if not self.functions_of_packages:
+            # Without brackets a call looks like a column: some_package.function, some_sequence.nextval
+            sources = {source.alias_or_name.lower() for source in query.find_all(exp.Table, exp.Subquery, exp.CTE)}
+            for column in query.find_all(exp.Column):
+                if column.table and column.table.lower() not in sources:
+                    raise QueryRejectedError(
+                        "name_not_allowed", f"{column.sql(dialect=self.dialect)[:80]}: there is no {column.table} in this query.")
+            for call in query.find_all(exp.Dot):  # utl_http.request(...), owner.package.function(...), type(...).method()
+                if call.find(exp.Func):
+                    raise QueryRejectedError(
+                        "function_not_allowed", f"{call.sql(dialect=self.dialect)[:80]}: functions of packages are not allowed.")
 
     def _check_tables(self, query: exp.Expression) -> set[str]:
         used: set[str] = set()
@@ -165,6 +180,8 @@ class SqlGuard:
             name = table.name.lower()
             schema = table.db.lower()
             if not schema and not table.catalog and _is_with_query(table):
+                continue
+            if not schema and not table.catalog and name in self.free_tables:
                 continue
             qualified = ".".join(part for part in (table.catalog, table.db, table.name) if part)
             if table.catalog or (schema and schema != self.schema) or name not in self.allowed_tables:
@@ -188,11 +205,11 @@ class SqlGuard:
         self._explain_hidden(query, tables)
         for table in list(query.find_all(exp.Table)):
             columns = self._hidden.get(table.name.lower())
-            if columns is None or _is_hidden_already(table, columns.visible):
+            if columns is None or _is_hidden_already(table, self._columns(columns.visible)):
                 continue
             view = exp.Table(this=table.this.copy(), db=table.args.get("db"))
             alias = table.args.get("alias")
-            subquery = exp.select(*map(_column, columns.visible)).from_(view).subquery(
+            subquery = exp.select(*self._columns(columns.visible)).from_(view).subquery(
                 alias.copy() if alias else table.this.copy())
             for part in ("joins", "laterals", "pivots"):  # sqlglot hangs these on the table in "FROM (a JOIN b)"
                 if table.args.get(part):
@@ -201,6 +218,9 @@ class SqlGuard:
         for column in query.find_all(exp.Column):  # bank_views.customers.region: only the alias is left in front
             if column.args.get("db") is not None and column.table.lower() in self._hidden:
                 column.set("db", None)
+
+    def _columns(self, names: Sequence[str]) -> list[exp.Column]:
+        return [_column(name, self.dialect) for name in names]
 
     def _explain_hidden(self, query: exp.Expression, tables: set[str]) -> None:
         """Say it before a person approves the query. Only an explanation: what is not noticed here
@@ -250,7 +270,7 @@ def _exact_name(identifier: exp.Expression) -> str:
     return identifier.name if identifier.args.get("quoted") else identifier.name.lower()
 
 
-def _is_hidden_already(table: exp.Table, visible: Sequence[str]) -> bool:
+def _is_hidden_already(table: exp.Table, visible: Sequence[exp.Column]) -> bool:
     """SQL that passed the guard runs again, e.g. every day on a dashboard: it must not grow.
 
     Exactly what _hide_columns writes, nothing else: an alias with a list of columns, a condition or a
@@ -260,15 +280,18 @@ def _is_hidden_already(table: exp.Table, visible: Sequence[str]) -> bool:
     source = select and select.args.get("from_")
     return bool(source and source.this is table and isinstance(select.parent, exp.Subquery)
                 and _filled(table) <= {"this", "db"} and _filled(select) == {"expressions", "from_"}
-                and select.expressions == [_column(name) for name in visible])
+                and select.expressions == list(visible))
 
 
 def _filled(node: exp.Expression) -> set[str]:
     return {name for name, value in node.args.items() if value}
 
 
-def _column(name: str) -> exp.Column:
-    return exp.column(exp.to_identifier(name, quoted=not re.fullmatch(r"[a-z_][a-z0-9_]*", name) or name in _RESERVED))
+def _column(name: str, dialect: str) -> exp.Column:
+    quoted = not re.fullmatch(r"[a-z_][a-z0-9_]*", name) or name in _RESERVED
+    if quoted and dialect == "oracle" and name == name.lower():
+        name = name.upper()  # in quotes Oracle wants the name as it stores it (modules/oracle/source.py, _name)
+    return exp.column(exp.to_identifier(name, quoted=quoted))
 
 
 def _literal_limit(node: exp.Expression | None) -> int | None:

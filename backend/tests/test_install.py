@@ -33,7 +33,7 @@ def test_the_application_knows_its_settings():
     """A name in compose.yml that the application does not read would be ignored without a word."""
     block = COMPOSE.split("x-app-environment:")[1].split("\nservices:")[0]
     names = {name.lower() for name in re.findall(r"^  ([A-Z_]+):", block, re.MULTILINE)}
-    assert names - {"tz", "https_proxy"} <= set(Settings.model_fields)
+    assert names - {"tz", "https_proxy", "no_proxy"} <= set(Settings.model_fields)
 
 
 def test_the_time_of_the_next_run():
