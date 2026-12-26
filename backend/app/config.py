@@ -38,13 +38,19 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         env_ignore_empty=True,  # "GEMINI_API_KEY=" counts as not set
         populate_by_name=True,
+        env_nested_delimiter="__",  # CONNECTIONS__COLLECTIONS=... fills connections["collections"]
         extra="ignore",  # .env also holds variables for scripts (DATABASE_ADMIN_URL, ...)
     )
 
     # -- databases --
     analytics_database_url: SecretStr = Field(description="Read-only role used by the agents.")
     app_database_url: SecretStr = Field(description="Writer role for run history (schema app).")
-    # -- datasets (modules/<module>/datasets/<id>.toml): each one is a schema of the analytics database --
+    # More databases, each with a read-only user of its own, e.g. one per team: CONNECTIONS__COLLECTIONS=
+    # postgresql://user:password@host/database. A dataset template names the one it reads (connection =
+    # "collections"); a template without it reads ANALYTICS_DATABASE_URL.
+    connections: dict[str, SecretStr] = Field(default={}, repr=False)
+    # -- datasets (modules/<module>/datasets/<id>.toml): each one is a schema of a database --
+    datasets_dir: Path | None = None  # a folder with more templates: the data sources of this installation
     datasets: CommaSeparated = []  # the datasets this server offers, in this order; empty = every template
     default_dataset: str | None = None  # the dataset of a run that does not name one; empty = the module's choice
 
@@ -152,9 +158,13 @@ class Settings(BaseSettings):
         the dataset's schema and views."""
         from app.datasets.catalog import data_source_settings_for, load_templates
 
-        template = load_templates(enabled=[dataset])[0] if isinstance(dataset, str) else dataset
+        template = load_templates([dataset], self.datasets_dir)[0] if isinstance(dataset, str) else dataset
+        url = self.connections.get(template.connection) if template.connection else self.analytics_database_url
+        if url is None:  # never the usual database instead: its user reads other data
+            raise ConfigError(f"Data source {template.id} reads the connection {template.connection!r}, and "
+                              f"CONNECTIONS__{template.connection.upper()} is not set.")
         return data_source_settings_for(
-            template, self.analytics_database_url.get_secret_value(),
+            template, url.get_secret_value(),
             max_rows=self.sql_max_rows, timeout_seconds=self.sql_timeout_seconds,
         )
 

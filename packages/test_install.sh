@@ -76,6 +76,44 @@ actions="$(api "$URL/api/audit?limit=200" | json "['items'].__str__()")"
 for action in owner.created file.uploaded owner.reset login; do
   check "the activity log has $action" grep -q "'action': '$action'" <<<"$actions"
 done
+
+# -- a database of the customer --
+check "connections.env is private" test "$(stat -c %a connections.env)" = 600
+docker exec -i "$(container db)" psql -U postgres -q -v ON_ERROR_STOP=1 <<'SQL'
+CREATE DATABASE customer;
+\connect customer
+CREATE SCHEMA own_data;
+CREATE VIEW own_data.loans AS SELECT DATE '2026-01-31' AS as_of, 100 AS principal;
+COMMENT ON VIEW own_data.loans IS 'Loans at the end of a month';
+COMMENT ON COLUMN own_data.loans.as_of IS 'Day of the balance';
+COMMENT ON COLUMN own_data.loans.principal IS 'Outstanding principal';
+CREATE ROLE own_reader LOGIN PASSWORD 'own-reader-1' CONNECTION LIMIT 10;
+ALTER ROLE own_reader SET default_transaction_read_only = on;
+GRANT USAGE ON SCHEMA own_data TO own_reader;
+GRANT SELECT ON ALL TABLES IN SCHEMA own_data TO own_reader;
+SQL
+cat >data-sources/own.toml <<'TOML'
+id = "own"
+name = "Own loans"
+description = "Loans of the customer."
+domain = "banking"
+schema = "own_data"
+connection = "own"
+instructions = []
+sample_questions = ["How much is outstanding?"]
+
+[coverage]
+view = "loans"
+column = "as_of"
+TOML
+check "a data source without its connection is reported" refused ./analytics.sh check-data own
+echo 'CONNECTIONS__OWN=postgresql://own_reader:own-reader-1@db:5432/customer' >>connections.env
+check "the data source fits its database" ./analytics.sh check-data own
+./analytics.sh start
+check "people are offered it" grep -q "'own'" <<<"$(api "$URL/api/teams" | json "['datasets'].__str__()")"
+check "its password is not in the setup" refused sh -c \
+  "HOST_USER=0:0 docker compose --env-file package.env --env-file settings.env run --rm -T --entrypoint env setup | grep -q CONNECTIONS__"
+
 ./analytics.sh refresh
 ok "the dashboards can be refreshed"
 check "the nightly jobs wait for their time" sh -c \
@@ -105,8 +143,9 @@ check "the new version runs" test "$(docker inspect --format '{{.Config.Image}}'
 check "an update makes a backup and keeps the data" test "$(uploads) $(ls backups | wc -l)" = "1 2"
 ./analytics.sh stop
 docker volume rm analytics_data >/dev/null
+rm data-sources/own.toml connections.env # the customer's own database is not part of the backup of ours
 ./analytics.sh restore "$backup" --yes
 check "a new machine gets everything from the backup and settings.env" test "$(uploads)" = 1
 check "with the same access rules" sh -c \
-  "HOST_USER=0:0 docker compose --env-file package.env --env-file settings.env run --rm -T setup | grep -q '31/31 checks passed'"
+  "HOST_USER=0:0 docker compose --env-file package.env --env-file settings.env run --rm -T setup | grep -q '34/34 checks passed'"
 ./analytics.sh status

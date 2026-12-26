@@ -102,7 +102,7 @@ flowchart LR
 
 More detail: [architecture](docs/architecture.md), [agents](docs/agents.md),
 [live events](docs/live-events.md), [Data Source Layer](docs/data-source-layer.md),
-[database](docs/database.md), [restaurant demo](docs/restaurant-demo.md), [trial bank](docs/trial-bank.md), [datasets and templates](docs/datasets.md), [API](docs/api.md), [web interface](docs/frontend.md), [logins](docs/logins.md), [activity log](docs/activity-log.md),
+[database](docs/database.md), [restaurant demo](docs/restaurant-demo.md), [trial bank](docs/trial-bank.md), [datasets and templates](docs/datasets.md), [API](docs/api.md), [web interface](docs/frontend.md), [logins](docs/logins.md), [teams](docs/teams.md), [activity log](docs/activity-log.md),
 [packages](docs/packages.md), [deployment](docs/deployment.md), [quality evaluation](docs/evaluation.md).
 
 ## Repository layout

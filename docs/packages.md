@@ -81,7 +81,7 @@ the installation.
 
 What is in the file comes from [install/](../install/): `compose.yml` (the services),
 `analytics.sh` (the one command: install, update, back up, restore), `backup.sh`,
-`settings.env.example` and the [README](../install/README.md) for the customer's IT.
+`settings.env.example`, `connections.env.example`, an example of a data source and the [README](../install/README.md) for the customer's IT.
 
 Decisions behind it:
 
@@ -106,8 +106,8 @@ content, so moving a file into a module changes nothing where it was applied.
 Migration 027 gives the two roles their access rules without the demos; until then they came
 with migration 004, which also grants the Olist views and is therefore part of `demos`.
 
-A new bank database has the schema `app` and nothing else. Until its first data source is
-connected, people can log in and analyse the Excel and CSV files they upload.
+A new bank database has the schema `app` and nothing else. The bank's IT adds its data sources in two files
+([install/README.md](../install/README.md#connect-your-database)). Until the first one is connected, people can log in and analyse the Excel and CSV files they upload.
 
 ## Tests
 

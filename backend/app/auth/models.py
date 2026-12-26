@@ -4,7 +4,9 @@ import datetime as dt
 from enum import StrEnum
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.teams.scope import Scope
 
 
 class Role(StrEnum):
@@ -31,6 +33,14 @@ class User(BaseModel):
     link_expires_at: dt.datetime | None  # the open invitation or "new password" link
     created_at: dt.datetime
     last_login_at: dt.datetime | None
+    team_id: UUID
+    team_name: str
+    team_datasets: list[str] | None = Field(exclude=True)  # None: every data source
+
+    @property
+    def scope(self) -> Scope:
+        """What this person works with: the rows and the data sources of the team."""
+        return Scope(self.team_id, None if self.team_datasets is None else frozenset(self.team_datasets))
 
 
 class Invitation(BaseModel):

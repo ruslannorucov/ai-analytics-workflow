@@ -59,7 +59,7 @@ def test_the_commercial_package_has_the_demos(tmp_path):
     assert packages.build("commercial", tmp_path) == ["demos"]
     assert [module.name for module in installed_modules(tmp_path / "modules")] == ["demos"]
     # The live database gets no trial data: only the numbers of the core and the demos, in the order in which the live database got them.
-    assert [int(path.name[:3]) for path in migration_files(tmp_path)] == [*range(1, 28), 30]
+    assert [int(path.name[:3]) for path in migration_files(tmp_path)] == [*range(1, 28), 30, 32]
 
 
 def test_the_trial_package_is_the_bank_package_with_a_fictional_bank(bank, tmp_path):

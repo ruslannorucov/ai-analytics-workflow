@@ -178,6 +178,14 @@ class DataSource(ABC):
         logger.info("Query returned %d rows in %d ms", result.row_count, duration_ms)
         return result
 
+    def describe(self) -> str:
+        """Which database this is, safe to log: never the password."""
+        return self.database_type
+
+    def too_many_rights(self) -> str | None:
+        """What the user of this connection may do besides reading, for the person who sets it up; None: nothing."""
+        return None
+
     def close(self) -> None:
         """Release connections. Safe to call more than once."""
 

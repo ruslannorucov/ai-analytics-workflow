@@ -21,7 +21,7 @@ VIEW_WINDOW_SECONDS = 30 * 60  # an open page asks again and again: that is one 
 
 #: Which part of the address says what a request is about, the most exact one first.
 _TARGETS = {"run_id": "run", "analysis_id": "analysis", "dashboard_id": "dashboard", "upload_id": "file",
-            "user_id": "user"}
+            "user_id": "user", "team_id": "team"}
 
 
 class Entry:

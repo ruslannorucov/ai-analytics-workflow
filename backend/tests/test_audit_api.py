@@ -128,7 +128,7 @@ def test_logins_and_people(client, log, person):
     rows = owner.rows
     assert [row.action for row in rows] == ["user.invited", "user.changed", "user.changed", "user.link_created"]
     assert {(row.target_type, row.target_id) for row in rows} == {("user", user_id)}
-    assert (rows[0].details, rows[0].target_name) == ({"email": email, "role": "viewer"}, "Aysel")
+    assert (rows[0].details, rows[0].target_name) == ({"email": email, "role": "viewer", "team": "General"}, "Aysel")
     assert (rows[1].details["role"], rows[1].details["name"]) == ("viewer → member", "Aysel → Aysel M.")
     assert (rows[0].user_name, rows[0].user_role, rows[0].address) == (owner.user.name, "owner", "testclient")
 
