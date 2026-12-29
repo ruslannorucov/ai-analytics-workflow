@@ -14,9 +14,8 @@ import threading
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Protocol, TypeVar
+from typing import Any, Protocol, TypeVar
 
-from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from pydantic import BaseModel
 
@@ -30,6 +29,12 @@ from .limits import ProviderLimit, provider_limit
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T", bound=BaseModel)
+
+
+class ChatModel(Protocol):
+    """What the client needs from a provider. Every LangChain chat model has it, and openai_format.py."""
+
+    def with_structured_output(self, schema: type[BaseModel], *, method: str, include_raw: bool) -> Any: ...
 
 
 class StructuredLlm(Protocol):
@@ -65,15 +70,15 @@ class LlmFallback:
 class LlmClient:
     def __init__(
         self,
-        chat_model: BaseChatModel,
+        chat_model: ChatModel,
         budget: TokenBudget,
         *,
         model_name: str,
         max_attempts: int = 2,
         observer: Callable[[LlmCall | LlmFallback], None] | None = None,
-        fallbacks: Sequence[tuple[str, BaseChatModel]] = (),
+        fallbacks: Sequence[tuple[str, ChatModel]] = (),
     ):
-        self._models: list[tuple[str, BaseChatModel]] = [(model_name, chat_model), *fallbacks]
+        self._models: list[tuple[str, ChatModel]] = [(model_name, chat_model), *fallbacks]
         self._active = 0  # index of the model in use; moves forward on a fallback, never back
         self._limits: list[tuple[str, ProviderLimit]] = []  # what each busy model answered
         self.budget = budget

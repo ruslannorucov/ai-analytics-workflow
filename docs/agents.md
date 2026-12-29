@@ -401,8 +401,8 @@ event with its model, tokens and duration. Phase 5 streams these events over SSE
 
 ## LLM layer and budget guard
 
-- `create_chat_model(settings, model)` picks the LangChain class for `LLM_PROVIDER`
-  (Gemini today). Agents only see `structured(node, Schema, system, user)`.
+- `create_chat_model(settings, model)` picks the model class for `LLM_PROVIDER`: Gemini, or a
+  company's own model behind the OpenAI format ([models.md](models.md)). Agents only see `structured(node, Schema, system, user)`.
 - Structured output (`with_structured_output(method="json_schema")`): the model
   answers in the shape of a Pydantic model; an invalid answer gets one retry with
   the validation error.

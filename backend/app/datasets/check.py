@@ -27,7 +27,7 @@ class Finding(NamedTuple):
 def check_dataset(template: DatasetTemplate, source: DataSource) -> Iterator[Finding]:
     """What is right and wrong, in the order in which it is repaired: the connection first."""
     try:
-        source.execute_query("SELECT 1 AS ok")
+        source.probe()
         schema = source.get_schema()
     except DataSourceError as exc:
         yield Finding(Level.FAIL, f"the views cannot be read: {exc}")

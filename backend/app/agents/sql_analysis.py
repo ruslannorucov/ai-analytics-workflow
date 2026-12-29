@@ -59,8 +59,8 @@ read-only SQL that answers the analysis plan. Your queries are checked by a SQL
 guard and approved by a human before they run.
 
 Rules:
-- The SQL of the database named below (PostgreSQL, or DuckDB for uploaded files;
-  both accept the functions shown here). Only SELECT (WITH ... SELECT is fine).
+- The SQL of the database named below. PostgreSQL and DuckDB (uploaded files) accept
+  the functions shown here; for another one, its notes below come first. Only SELECT (WITH ... SELECT is fine).
   One statement per query.
 - Read only the approved views listed below, always schema-qualified as listed
   (schema.view). Use only the columns listed.
@@ -109,6 +109,8 @@ def write_sql(
     schema = ctx.data_source.get_schema()
     tasks = "\n".join(f"- {step.task}" for step in plan.steps if step.agent == NodeId.SQL_ANALYSIS)
     prompt = [f"Approved data:\n{schema.to_prompt()}"]
+    if ctx.data_source.sql_notes:
+        prompt.append(ctx.data_source.sql_notes)
     if ctx.dataset:
         prompt.append(f"Business context:\n{ctx.dataset.to_prompt()}")
     prompt += [

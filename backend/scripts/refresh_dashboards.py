@@ -46,9 +46,9 @@ def main() -> int:
     settings = load_settings()
     configure_logging("WARNING", "text")
     logging.getLogger("app.dashboards").setLevel(logging.INFO)
-    insights = not args.no_insights and settings.gemini_api_key is not None
+    insights = not args.no_insights and settings.has_model
     if not insights:
-        print("Insights are not written (switched off, or GEMINI_API_KEY is not set).")
+        print("Insights are not written (switched off, or no model is set up).")
 
     repository = RunRepository(settings.app_database_url.get_secret_value())
     datasets = DatasetCatalog.from_settings(settings)

@@ -52,7 +52,7 @@ Nothing below `api` knows about HTTP.
 From `backend/`, with `backend/.env` filled in (see `.env.example`):
 
 ```
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 uvicorn app.main:app --reload
 ```
 
@@ -170,6 +170,7 @@ without showing any secret.
 | `LLM_PROVIDER`, `LLM_MODEL` | `google_genai`, `gemini-flash-latest` | Default model of a run. |
 | `LLM_ALLOWED_MODELS` | only `LLM_MODEL` | Comma-separated models `POST /runs` accepts in `model`. |
 | `GEMINI_API_KEY` | none | LLM key (Phase 4). |
+| `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_ANSWER_FORMAT`, `LLM_EXTRA_BODY`, `LLM_CA_FILE` | none | A model of your own, with `LLM_PROVIDER=openai_format`. See [models.md](models.md). |
 | `LLM_MAX_TOKENS_PER_RUN`, `LLM_DAILY_TOKEN_LIMIT` | `50000`, `500000` | Budget guard (Phase 4). |
 | `LLM_PRICES` | see `app/llm/pricing.py` | JSON, USD per 1M tokens `[input, output]` per model, for `cost_estimate_usd`. A model without a price gets no estimate. |
 | `LLM_TEMPERATURE`, `LLM_MAX_OUTPUT_TOKENS` | `0`, `8192` | Per call; output includes thinking tokens. |

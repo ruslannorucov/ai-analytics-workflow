@@ -11,9 +11,9 @@ local file. Secrets are SecretStr: they print as '**********'.
 
 from functools import lru_cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
-from pydantic import AliasChoices, Field, NonNegativeFloat, PositiveInt, SecretStr, ValidationError, field_validator, model_validator
+from pydantic import AliasChoices, Field, FilePath, NonNegativeFloat, PositiveInt, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from app.datasource import DataSourceSettings
@@ -64,10 +64,18 @@ class Settings(BaseSettings):
     sql_max_attempts: PositiveInt = 3  # SQL generations per run (guard errors, rejections, failed queries)
 
     # -- LLM --
-    llm_provider: str = "google_genai"
+    llm_provider: str = "google_genai"  # or openai_format: a server that speaks the OpenAI format (app/llm)
     llm_model: str = "gemini-flash-latest"
     llm_allowed_models: CommaSeparated = []  # empty = only llm_model
     gemini_api_key: SecretStr | None = None
+    # For openai_format: the address up to /v1, a key when the server wants one, how the answer becomes
+    # JSON, more fields for every call (JSON, e.g. to switch the thinking of a model off), and the
+    # certificate of the company's own authority when it signed that of the server.
+    llm_base_url: str | None = Field(default=None, pattern=r"^https?://")
+    llm_api_key: SecretStr | None = None
+    llm_answer_format: Literal["json_schema", "json_object", "text"] = "json_schema"
+    llm_extra_body: dict[str, Any] = {}
+    llm_ca_file: FilePath | None = None
     llm_temperature: float = Field(default=0.0, ge=0.0, le=2.0)
     llm_max_output_tokens: PositiveInt = 8192  # per call, thinking tokens included
     # Gemini "thinking" tokens per call: 0 = off where the model allows it, -1 = the model decides.
@@ -97,6 +105,9 @@ class Settings(BaseSettings):
     # private: everything needs a login. public_view: anybody can look, a login is needed to work.
     # open: no logins, everybody may do everything; only for development on your own machine and tests.
     access_mode: Literal["private", "public_view", "open"] = "private"
+    # The pages that describe the API (/docs, /redoc, /openapi.json). They need no login and load their script
+    # from the internet, so an installation at a customer has them off (install/compose.yml).
+    api_docs: bool = True
     # Creates the first owner on a new installation; it opens nothing once there is one.
     # DEMO_ACCESS_CODE is its name on servers that were set up before the logins (M2).
     setup_code: SecretStr | None = Field(
@@ -133,6 +144,17 @@ class Settings(BaseSettings):
         if self.llm_allowed_models and self.llm_model not in self.llm_allowed_models:
             raise ValueError("LLM_MODEL must be one of LLM_ALLOWED_MODELS")
         return self
+
+    @model_validator(mode="after")
+    def _own_model_has_a_name(self):
+        if self.llm_provider == "openai_format" and "llm_model" not in self.model_fields_set:
+            raise ValueError("LLM_PROVIDER openai_format needs LLM_MODEL, the name of the model on that server")
+        return self
+
+    @property
+    def has_model(self) -> bool:
+        """Whether the settings of the provider are there, so that asking the model makes sense."""
+        return (self.llm_base_url if self.llm_provider == "openai_format" else self.gemini_api_key) is not None
 
     @property
     def available_models(self) -> list[str]:

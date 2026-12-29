@@ -3,13 +3,17 @@
 For the person who runs the server. The platform is one application with its own PostgreSQL,
 both in containers. Everything it stores stays on this machine.
 
+Also in this package, in `documents/`: [security.md](documents/security.md) for your security team,
+[user-guide.md](documents/user-guide.md) for the analysts, and [acceptance.md](documents/acceptance.md) with what to prepare
+and what to check at the end.
+
 ## What you need
 
 | | |
 |---|---|
 | Machine | Linux server (or a Mac with Docker Desktop), 2 processors, 4 GB memory, 20 GB disk |
 | Software | Docker 25 or newer with Docker Compose 2.24 or newer |
-| Internet | not needed to install; the application must reach the AI model (Google Gemini) to analyse |
+| Internet | not needed to install; the application must reach the AI model to analyse: Google Gemini, or your own model inside your network |
 | Package | `...-amd64.tar.gz` for Intel and AMD, `...-arm64.tar.gz` for a Mac with an Apple chip |
 
 ## Install
@@ -21,7 +25,7 @@ cd analytics-bank                         # the folder it made
 ./analytics.sh init                       # makes settings.env with new passwords
 ```
 
-Open `settings.env` and fill in its first part (the key of the model, the time zone, the
+Open `settings.env` and fill in its first part (the model, the time zone, the
 address). Then:
 
 ```
@@ -31,12 +35,28 @@ address). Then:
 Open the address it prints. The first page asks for the setup code (`SETUP_CODE` in
 `settings.env`) and creates the first owner, who invites the others.
 
-Keep a copy of `settings.env`, `connections.env` and `data-sources/` in a safe place, apart from the backups. They are not
+Keep a copy of `settings.env`, `connections.env`, `data-sources/` and `certificates/` in a safe place, apart from the backups. They are not
 in a backup, and the first two hold passwords.
+
+## Use your own AI model
+
+Any server that speaks the OpenAI format works (vLLM, Ollama, a gateway of your organisation). In `settings.env`:
+
+```
+LLM_PROVIDER=openai_format
+LLM_BASE_URL=https://models.example.internal/v1
+LLM_MODEL=name-of-the-model
+LLM_API_KEY=...
+```
+
+`./analytics.sh check-model` asks it one made-up question and says what works; `./analytics.sh start` applies it. With
+it, nothing goes to Google. The model needs a context of at least 16,000 tokens. When your own authority signed the
+certificate of the server, put the public certificate of that authority in `certificates/` and name it in `LLM_CA_FILE`.
 
 ## Connect your database
 
-Without a data source people can analyse the Excel and CSV files they upload. For a database (PostgreSQL):
+Without a data source people can analyse the Excel and CSV files they upload. For a database (PostgreSQL here; the
+same steps for Oracle are below):
 
 1. **In the database**, make a schema with views of what may be analysed. Leave out names, phone numbers
    and other personal data. Describe the views and their columns with `COMMENT ON`: the agents read that. Then
@@ -53,6 +73,18 @@ Without a data source people can analyse the Excel and CSV files they upload. Fo
 4. `./analytics.sh check-data` says what does not fit yet: the connection, rights the user should not have, names
    that do not exist, columns that look like personal data. It changes nothing.
 5. `./analytics.sh start`
+
+**Oracle** (12.1 or newer): the address is `oracle://collections_reader:...@db.example.internal:1521/SERVICE_NAME`. The
+user gets `CREATE SESSION` and `SELECT` on the views, nothing else:
+
+```sql
+CREATE USER collections_reader IDENTIFIED BY "...";
+GRANT CREATE SESSION TO collections_reader;
+GRANT SELECT ON collections_views.loans TO collections_reader;
+```
+
+SQL in the file of the data source is Oracle SQL. TLS: `?protocol=tcps` at the end of the address. A server that
+requires Oracle's native network encryption cannot be used; `check-data` says so.
 
 The server connects from inside a container: the database has to accept connections from this machine, and
 `localhost` means the container. For a database on this same machine use its name on the network, or
@@ -158,4 +190,5 @@ data for good.
 | "This machine already has the data of an installation" | use the `settings.env` of that installation |
 | somebody forgot the password | an owner makes a new link under Users |
 | the only owner forgot the password | `./analytics.sh reset-owner <e-mail>`, then the setup code again |
-| analyses fail behind a company proxy | set `HTTPS_PROXY` |
+| analyses fail | `./analytics.sh check-model` |
+| analyses fail behind a company proxy | set `HTTPS_PROXY`; for a model inside the network also `NO_PROXY` |

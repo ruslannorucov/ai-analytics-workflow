@@ -21,6 +21,7 @@ Usage: ./analytics.sh <command>
   restore <file>   replace all data with that of a backup
   refresh          bring the dashboards up to date now
   check-data [id]  check the data sources: connection, rights, template, personal data
+  check-model      ask the AI model one question and say what works
   reset-owner <e-mail>   the only owner forgot the password: ask for the setup code again
 
 Read README.md for the first installation.
@@ -67,11 +68,11 @@ load_images() {
 }
 
 # What the services expect to find. The application is another user of this machine: it has to be able to
-# read data-sources/, which holds no secrets. Docker itself reads connections.env.
+# read data-sources/ and certificates/, which hold no secrets. Docker itself reads connections.env.
 prepare_files() {
-  mkdir -p backups data-sources
+  mkdir -p backups data-sources certificates
   [ -f "$CONNECTIONS" ] || (umask 077; cp "$CONNECTIONS.example" "$CONNECTIONS")
-  chmod -R a+rX data-sources
+  chmod -R a+rX data-sources certificates
 }
 
 # When the setup is the reason, Compose only says that it failed: show what it said.
@@ -113,8 +114,8 @@ cmd_start() {
   say "Starting"
   up
   echo "[ OK ] It runs at $(address)"
-  [ -n "$(value_of "$SETTINGS" GEMINI_API_KEY)" ] ||
-    echo "[NOTE] GEMINI_API_KEY is empty in $SETTINGS: people can log in, but not analyse."
+  [ -n "$(value_of "$SETTINGS" GEMINI_API_KEY)$(value_of "$SETTINGS" LLM_BASE_URL)" ] ||
+    echo "[NOTE] No AI model in $SETTINGS (GEMINI_API_KEY or LLM_BASE_URL): people can log in, but not analyse."
   echo "       A new installation asks for the setup code: SETUP_CODE in $SETTINGS"
 }
 
@@ -181,7 +182,7 @@ command="${1:-help}"
 case "$command" in
   help | -h | --help) usage; exit 0 ;;
   init) cmd_init; exit 0 ;;
-  start | stop | status | logs | update | backup | restore | refresh | check-data | reset-owner) ;;
+  start | stop | status | logs | update | backup | restore | refresh | check-data | check-model | reset-owner) ;;
   *) usage >&2; exit 2 ;;
 esac
 need_docker
@@ -197,5 +198,6 @@ case "$command" in
   restore) cmd_restore "$@" ;;
   reset-owner) cmd_reset_owner "$@" ;;
   check-data) load_images; compose run --rm --no-TTY --no-deps app python scripts/check_data_sources.py "$@" ;;
+  check-model) load_images; compose run --rm --no-TTY --no-deps app python scripts/check_model.py ;;
   refresh) compose run --rm --no-TTY refresh python scripts/refresh_dashboards.py ;;
 esac

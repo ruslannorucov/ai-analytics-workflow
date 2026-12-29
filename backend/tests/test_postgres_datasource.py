@@ -152,8 +152,8 @@ def test_database_role_refuses_even_if_guard_is_bypassed(source, sql):
 # -- configuration and connection errors -------------------------------------------
 
 def test_unsupported_database_type():
-    with pytest.raises(DataSourceConfigError, match="'oracle' is not supported"):
-        create_data_source(DataSourceSettings(url="oracle://user:secret@host:1521/db"))
+    with pytest.raises(DataSourceConfigError, match="'mysql' is not supported yet. Supported: .*postgresql"):
+        create_data_source(DataSourceSettings(url="mysql://user:secret@host/db"))
 
 
 def test_settings_repr_hides_url(settings):

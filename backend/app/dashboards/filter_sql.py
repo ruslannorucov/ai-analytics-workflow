@@ -24,11 +24,11 @@ import datetime as dt
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
-import sqlglot
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 from sqlglot.optimizer.scope import Scope, traverse_scope
 
+from .date_sql import SHIFTS, parse, unit_of, write
 from .period import UNITS, DateInSql, Unit, date_of
 
 _COMPARISONS = (exp.EQ, exp.GT, exp.GTE, exp.LT, exp.LTE)
@@ -154,7 +154,7 @@ def _filter_rows(query: "_Query", bounds: list[tuple[Scope, list[_Bound]]], star
     query.tree.set("order", None)
     query.tree.set("limit", None)  # the SQL guard sets it again
     rows = exp.select("*").from_(query.tree.subquery("compared")).where(_within(exp.column(name), start, end))
-    return rows.order_by(exp.Ordered(this=exp.column(name), desc=descending)).sql(dialect=query.dialect, pretty=True)
+    return write(rows.order_by(exp.Ordered(this=exp.column(name), desc=descending)), query.dialect)
 
 
 def row_unit(sql: str, dialect: str, views: Views) -> Unit | None:
@@ -181,13 +181,13 @@ class _Query:
     def __init__(self, sql: str, dialect: str, views: Views):
         self.dialect, self.views = dialect, views
         try:
-            self.tree = sqlglot.parse_one(sql, read=dialect)
+            self.tree = parse(sql, dialect)
             self.scopes = traverse_scope(self.tree)
         except SqlglotError:
             raise CannotFilterError("Its query could not be read.") from None
 
     def sql(self) -> str:
-        return self.tree.sql(dialect=self.dialect, pretty=True)
+        return write(self.tree, self.dialect)
 
     def reads(self) -> Iterator[tuple[Scope, str, str]]:
         """Every place where the query reads a view: (SELECT, name of the view there, the view)."""
@@ -280,18 +280,19 @@ class _Query:
             if not isinstance(select, exp.Select):
                 continue
             joined = [on for join in select.args.get("joins") or [] if (on := join.args.get("on"))]
-            if any(on.find(exp.Add, exp.Sub) for on in joined):  # also: this.year = before.year + 1
+            if any(on.find(*SHIFTS) for on in joined):  # also: this.year = before.year + 1
                 return True
             where = select.args.get("where")
             equal = [c for c in _conditions(where.this) if isinstance(c, exp.EQ)] if where else []
             if any(self._is_shifted(scope, node) for part in (*equal, *select.expressions)
-                   for node in part.find_all(exp.Add, exp.Sub)):
+                   for node in part.find_all(*SHIFTS)):
                 return True
         return False
 
     def _is_shifted(self, scope: Scope, node: exp.Expression) -> bool:
         """month + INTERVAL '1 year', of a date that the filter knows."""
-        if not isinstance(node, (exp.Add, exp.Sub)) or not isinstance(_uncast(node.expression), exp.Interval):
+        if not isinstance(node, SHIFTS) or not (
+                isinstance(node, exp.AddMonths) or isinstance(_uncast(node.expression), exp.Interval)):
             return False
         column, unit = _date_expression(node.this)
         origin = self._origin(scope, column, unit) if column is not None else None
@@ -465,7 +466,7 @@ def _date_expression(node: exp.Expression) -> tuple[exp.Column | None, Unit]:
     unit: Unit = "day"
     while not isinstance(node, exp.Column):
         if isinstance(node, (exp.TimestampTrunc, exp.DateTrunc)):
-            cut = node.text("unit").lower()
+            cut = unit_of(node)
             if cut not in UNITS:
                 return None, unit
             unit = _coarser(unit, cut)

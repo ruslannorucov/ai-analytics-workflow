@@ -3,6 +3,9 @@
     modules/<name>/module.toml    what it is, and its default dataset
     modules/<name>/datasets/      dataset templates (app/datasets)
     modules/<name>/migrations/    its own tables, views and grants (scripts/setup_database.py)
+    modules/<name>/source.py      data sources of another database, named by `data_sources` in module.toml:
+                                  DATA_SOURCE_TYPES = {"oracle": OracleDataSource} (app/datasource/factory.py)
+    modules/<name>/requirements.txt  the Python packages that only it needs (packages/build.py)
     modules/<name>/scripts/       its own commands; `setup` in module.toml names the one that an
                                   installation runs at every start (scripts/setup_modules.py)
 
@@ -32,6 +35,8 @@ class ModuleInfo(BaseModel):
     description: str
     default_dataset: str | None = None  # used when DEFAULT_DATASET is not set
     setup: str | None = Field(default=None, pattern=r"^scripts/[a-z0-9_]+\.py$")  # loads its data
+
+    data_sources: str | None = Field(default=None, pattern=r"^[a-z0-9_]+\.py$")  # databases it can read
 
     @property
     def datasets_dir(self) -> Path:

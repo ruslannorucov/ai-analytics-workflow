@@ -26,8 +26,8 @@ backend/
       scripts/          download, load and check the data
     trial_bank/         a fictional bank: loans and debt collection
 packages/
-  bank.toml             modules = []
-  bank-trial.toml       modules = ["trial_bank"]
+  bank.toml             modules = ["oracle"]
+  bank-trial.toml       modules = ["oracle", "trial_bank"]
   commercial.toml       modules = ["demos"]
   build.py              puts one package together
 ```
@@ -40,6 +40,10 @@ Two rules keep them apart:
 2. **A package is a list of what goes in**, not of what stays out. A new file outside `app/` and
    `db/` is in no package until somebody adds it to `CORE` in
    [build.py](../packages/build.py), or puts it in a module.
+
+A module can also add a database that data sources read: `data_sources` in its `module.toml` names a file with
+`DATA_SOURCE_TYPES` ([Oracle](oracle.md) is one). Python packages that only the module needs are in its own
+`requirements.txt`; [build.py](../packages/build.py) adds them to those of the package.
 
 Working on the code, everything in `modules/` is installed. The live database must not get
 everything, so the workflows that change it (`setup-database.yml`, `daily-refresh.yml`) build the
@@ -81,7 +85,25 @@ the installation.
 
 What is in the file comes from [install/](../install/): `compose.yml` (the services),
 `analytics.sh` (the one command: install, update, back up, restore), `backup.sh`,
-`settings.env.example`, `connections.env.example`, an example of a data source and the [README](../install/README.md) for the customer's IT.
+`settings.env.example`, `connections.env.example`, an example of a data source, the [README](../install/README.md) for the
+customer's IT, and three documents: [security](../install/documents/security.md), a
+[user guide](../install/documents/user-guide.md) and the [acceptance list](../install/documents/acceptance.md).
+
+### Known vulnerabilities
+
+```
+python packages/scan.py dist/analytics-bank-*.tar.gz
+```
+
+[scan.py](../packages/scan.py) looks through both images with [Trivy](https://trivy.dev), an open-source scanner, and writes
+three files beside the package that go to the customer with it: a list of the known vulnerabilities, and the parts list
+(SBOM) of each image. A bank's security team asks for both. It fails when an update would fix a serious one.
+
+**Actions > Install package** runs it for every package, and every Monday, because new vulnerabilities become known
+without a change here. When the run on Monday fails: update, and hand over a new package.
+
+So that there is less to find, the image has neither the test tools ([requirements-dev.txt](../backend/requirements-dev.txt))
+nor `pip`.
 
 Decisions behind it:
 
@@ -122,5 +144,5 @@ CI builds every image and checks which modules are in them.
 
 ## Not built yet
 
-Each comes as a module of one package: Oracle and the bank's single sign-on (`bank`), the customer
+Each comes as a module of one package: the bank's single sign-on (`bank`), the customer
 panel, limits and billing (`commercial`).

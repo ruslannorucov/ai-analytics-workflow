@@ -33,7 +33,7 @@ def test_the_application_knows_its_settings():
     """A name in compose.yml that the application does not read would be ignored without a word."""
     block = COMPOSE.split("x-app-environment:")[1].split("\nservices:")[0]
     names = {name.lower() for name in re.findall(r"^  ([A-Z_]+):", block, re.MULTILINE)}
-    assert names - {"tz", "https_proxy"} <= set(Settings.model_fields)
+    assert names - {"tz", "https_proxy", "no_proxy"} <= set(Settings.model_fields)
 
 
 def test_the_time_of_the_next_run():
@@ -47,3 +47,16 @@ def test_a_wrong_time_ends_the_job():
     for arguments in ([], ["25:00", "true"], ["03:00"]):
         done = subprocess.run([sys.executable, script, *arguments], capture_output=True, text=True, timeout=30)
         assert done.returncode == 2 and "Usage" in done.stderr
+
+
+def test_the_documents_name_real_commands_files_and_settings():
+    commands = set(re.findall(r"^  ([a-z-]+)\)", (REPO_DIR / "install" / "analytics.sh").read_text(encoding="utf-8"), re.MULTILINE))
+    documents = [REPO_DIR / "install" / "README.md", *(REPO_DIR / "install" / "documents").glob("*.md")]
+    assert len(documents) == 4
+    for document in documents:
+        text = document.read_text(encoding="utf-8")
+        assert set(re.findall(r"analytics\.sh ([a-z-]+)", text)) <= commands, document.name
+        for link in re.findall(r"\]\((?!https?:)([^)#]+)", text):
+            assert (document.parent / link).is_file(), f"{document.name}: {link}"
+        settings = set(re.findall(r"`([A-Z]+(?:_[A-Z]+)+)[=`]", text))
+        assert settings <= set(re.findall(r"^(?:# )?([A-Z][A-Z0-9_]+)=", TEMPLATE, re.MULTILINE)), document.name

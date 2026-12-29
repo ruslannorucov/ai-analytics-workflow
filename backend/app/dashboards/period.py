@@ -26,9 +26,10 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Literal
 
-import sqlglot
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
+
+from .date_sql import parse, unit_of, write
 
 Unit = Literal["day", "week", "month", "quarter", "year"]
 UNITS: tuple[Unit, ...] = ("day", "week", "month", "quarter", "year")  # finest first
@@ -116,7 +117,7 @@ class Move:
 @lru_cache(maxsize=512)
 def read_period(sql: str, dialect: str) -> SqlPeriod:
     try:
-        tree = sqlglot.parse_one(sql, read=dialect)
+        tree = parse(sql, dialect)
     except SqlglotError:
         return SqlPeriod(fixed_because="Its query could not be read.")
     grain = _grain(tree)
@@ -167,7 +168,7 @@ def _is_midnight(time: str | None) -> bool:
 def _grain(tree: exp.Expression) -> Unit:
     found: set[str] = set()
     for node in tree.find_all(exp.TimestampTrunc, exp.DateTrunc):
-        found.add(node.text("unit").lower())
+        found.add(unit_of(node))
     for node in tree.find_all(exp.Extract):
         found.add(node.name.lower())
     for node in tree.find_all(exp.TimeToStr):
@@ -235,7 +236,7 @@ def moved_span(period: SqlPeriod, move: Move, data_end: dt.date) -> tuple[dt.dat
 
 def move_sql(sql: str, dialect: str, move: Move, data_end: dt.date) -> str:
     """The query with every date moved; the SQL as it is when nothing moves."""
-    tree = sqlglot.parse_one(sql, read=dialect)
+    tree = parse(sql, dialect)
     changed = False
     for literal in list(tree.find_all(exp.Literal)):
         date = date_of(literal)
@@ -247,7 +248,7 @@ def move_sql(sql: str, dialect: str, move: Move, data_end: dt.date) -> str:
         old = literal.this.strip()
         literal.replace(exp.Literal.string(f"{day:%Y-%m}" if date.whole_month else day.isoformat() + old[10:]))
         changed = True
-    return tree.sql(dialect=dialect, pretty=True) if changed else sql
+    return write(tree, dialect) if changed else sql
 
 
 # -- the calendar --------------------------------------------------------------------------------------

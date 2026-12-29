@@ -15,7 +15,7 @@ FastAPI backend ------------------------+
    +-- LangGraph workflow: Orchestrator -> SQL & Data Analysis -> Insight  (see agents.md)
    |        |   pauses for human approval before any generated SQL runs
    |        |
-   |        +-- LLM layer (provider-independent, budget guard) --> Gemini API
+   |        +-- LLM layer (provider-independent, budget guard) --> Gemini API, or an own model (models.md)
    |
    +-- Data Source Layer (DataSource interface, SQL guard, read-only role)
    |        see data-source-layer.md

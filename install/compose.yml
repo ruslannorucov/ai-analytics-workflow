@@ -29,8 +29,16 @@ x-app-environment: &app-environment
   APP_DATABASE_URL: postgresql://app_writer:${APP_DB_PASSWORD:?missing in settings.env}@db:5432/analytics
   TZ: ${TIME_ZONE:-UTC}
   # Everything below is optional: a value that is missing in settings.env keeps the default.
+  API_DOCS: "false"
   SETUP_CODE: ${SETUP_CODE:-}
   GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+  LLM_PROVIDER: ${LLM_PROVIDER:-}
+  LLM_BASE_URL: ${LLM_BASE_URL:-}
+  LLM_API_KEY: ${LLM_API_KEY:-}
+  LLM_ANSWER_FORMAT: ${LLM_ANSWER_FORMAT:-}
+  LLM_EXTRA_BODY: ${LLM_EXTRA_BODY:-}
+  LLM_CA_FILE: ${LLM_CA_FILE:-}
+  LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-}
   LLM_MODEL: ${LLM_MODEL:-}
   LLM_ALLOWED_MODELS: ${LLM_ALLOWED_MODELS:-}
   LLM_FALLBACK_MODELS: ${LLM_FALLBACK_MODELS:-}
@@ -45,13 +53,14 @@ x-app-environment: &app-environment
   CLIENT_IP_HEADER: ${CLIENT_IP_HEADER:-}
   AUDIT_KEEP_MONTHS: ${AUDIT_KEEP_MONTHS:-}
   HTTPS_PROXY: ${HTTPS_PROXY:-}
+  NO_PROXY: ${NO_PROXY:-}
   LOG_LEVEL: ${LOG_LEVEL:-}
   LOG_FORMAT: ${LOG_FORMAT:-}
 
 # The databases to analyse: their addresses and what is in them. Not for setup, which never needs them.
 x-data-sources: &data-sources
   env_file: [connections.env]
-  volumes: ["./data-sources:/data-sources:ro"]
+  volumes: ["./data-sources:/data-sources:ro", "./certificates:/certificates:ro"]
 
 services:
   db:

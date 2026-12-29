@@ -1,0 +1,3 @@
+# Reads Oracle databases: a connection with an oracle:// address (docs/oracle.md).
+description = "Oracle as a data source"
+data_sources = "source.py"

@@ -27,6 +27,7 @@ CORE = (
     "scripts/check_connections.py",
     "scripts/check_data_sources.py",
     "scripts/check_database_urls.py",
+    "scripts/check_model.py",
     "scripts/db_common.py",
     "scripts/is_healthy.py",
     "scripts/refresh_dashboards.py",
@@ -74,6 +75,11 @@ def build(package: str, target: Path, backend: Path = REPO_DIR / "backend") -> l
             shutil.copytree(source, copy, ignore=IGNORED)
         else:
             shutil.copy2(source, copy)
+    # What the image installs: the Python packages of the core and of these modules.
+    extra = [target / "modules" / module / "requirements.txt" for module in modules]
+    with (target / "requirements.txt").open("a", encoding="utf-8") as requirements:
+        for file in filter(Path.is_file, extra):
+            requirements.write(f"\n# Module {file.parent.name}\n{file.read_text(encoding='utf-8')}")
     return modules
 
 
