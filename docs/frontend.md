@@ -245,6 +245,7 @@ frontend/
       plan.js           the plan from a brief without React: what each item says, tested
       useDashboardPlan.js the plan of the open dashboard and how far it is
       personalData.js   hidden and undecided personal columns in words, tested
+      teams.js          teams and their data sources in words, tested
       useStoredFlag.js  a yes/no choice, remembered in localStorage
       useTheme.js       light/dark, remembered in localStorage
       useDataset.js     the dataset of the next analysis, remembered in localStorage

@@ -46,6 +46,7 @@ description = "..."
 domain = "restaurant"
 schema = "restaurant_analytics"   # the views the agents may read
 currency = "AZN"
+# connection = "collections"      # optional: another database or user (CONNECTIONS__COLLECTIONS)
 # allowed_views = ["orders", ...] # optional: narrow the allowlist (default: every readable view)
 # personal_columns = ["customers.full_name", "customers.phone"]   # hidden from everything, see below
 # not_personal_columns = ["orders.customer_state"]                # looks personal and is not: no warning
@@ -156,16 +157,18 @@ approved by a person, and the numbers are still computed by code.
 
 ## Isolation
 
-Each dataset has its own `DataSource` (same read-only role, its own schema). The
+Each dataset has its own `DataSource`: its schema, read with the read-only role of `ANALYTICS_DATABASE_URL` or of
+the connection its template names. An owner decides which [team](teams.md) may use it. The
 SQL guard of a restaurant run refuses `analytics.*` views and the guard of an
-e-commerce run refuses `restaurant_analytics.*`. A future multi-company version
-gives each dataset its own stored connection; the agents do not change.
+e-commerce run refuses `restaurant_analytics.*`.
 
 ## Settings
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `DATASETS` | every template | Comma-separated dataset ids this server offers, in this order. |
+| `DATASETS_DIR` | none | A folder with more templates, the data sources of this installation. |
+| `CONNECTIONS__<NAME>` | none | The address of a database that templates name with `connection = "<name>"`. |
 | `DEFAULT_DATASET` | the module's (`restaurant`) | Dataset of a run that names none (`POST /runs` without `dataset`). |
 
 A package without any template starts too: `GET /datasets` is empty, its `default` is `null`, and
@@ -175,6 +178,11 @@ people analyse the files they upload. A run that names no dataset is then refuse
 optional allowlist are now part of each template.
 
 ## Adding a dataset
+
+To an installation, without touching the code: [install/README.md](../install/README.md#connect-your-database).
+`scripts/check_data_sources.py` (`app/datasets/check.py`) then checks the template against the database.
+
+To a module of this repository:
 
 1. Create the schema with approved views and grant `SELECT` to `analytics_reader`
    (as in migrations 002 and 008).

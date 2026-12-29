@@ -52,6 +52,16 @@ SCHEMA_QUERY = text(
 )
 
 
+RIGHTS_QUERY = text("""
+    SELECT (SELECT rolsuper FROM pg_roles WHERE rolname = current_user) AS superuser,
+           count(*) AS writable, min(n.nspname || '.' || c.relname) AS example
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+      AND n.nspname NOT LIKE 'pg\\_%' AND has_schema_privilege(n.oid, 'USAGE')
+      AND has_table_privilege(c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE')
+""")
+
+
 class PostgresDataSource(DataSource):
     database_type = "PostgreSQL"
     sql_dialect = "postgres"
@@ -82,6 +92,19 @@ class PostgresDataSource(DataSource):
         """Host, database and user, safe to log (no password)."""
         url = self._engine.url
         return f"{url.username}@{url.host}:{url.port or 5432}/{url.database}"
+
+    def too_many_rights(self) -> str | None:
+        try:
+            with self._engine.connect() as conn:
+                row = conn.execute(RIGHTS_QUERY).one()
+        except DBAPIError as exc:
+            raise _translate(exc.orig, exc.connection_invalidated) from None
+        if row.superuser:
+            return "it is a superuser"
+        if row.writable:
+            more = f" and {row.writable - 1} more" if row.writable > 1 else ""
+            return f"it may change {row.example}{more}"
+        return None
 
     def close(self) -> None:
         self._engine.dispose()

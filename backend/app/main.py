@@ -24,6 +24,7 @@ from app.datasets import DatasetCatalog
 from app.history import RunHistoryError, RunRepository
 from app.logging_config import configure_logging
 from app.personal_data import PersonalDataCheck
+from app.teams import TeamRepository, every_team, working_for
 from app.workflow.checkpoints import close_checkpointer, create_postgres_checkpointer
 from app.workflow.executor import RunExecutor
 from app.workflow.runner import WorkflowRunner
@@ -39,11 +40,12 @@ from .api import (
     health,
     reports,
     runs,
+    teams,
     uploads,
     users,
     workflow,
 )
-from .api.deps import RECORDED, forbid_cross_site, require_owner, require_viewer
+from .api.deps import RECORDED, enter_team, forbid_cross_site, require_owner, require_viewer
 from .api.errors import register_error_handlers
 from .web import ApiPrefixMiddleware, SecurityHeadersMiddleware, mount_frontend
 
@@ -69,6 +71,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                      setup_code=code.get_secret_value() if code else None,
                                      session_idle=dt.timedelta(hours=app_settings.session_idle_hours),
                                      session_max=dt.timedelta(hours=app_settings.session_max_hours))
+        app.state.teams = TeamRepository(app.state.run_repository.transaction)
         app.state.activity = ActivityLog(AuditRepository(app.state.run_repository.transaction))
         if app_settings.access_mode == "open":
             logger.warning("ACCESS_MODE=open: everybody who reaches this server may do everything")
@@ -91,7 +94,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app_settings, app.state.run_repository, app.state.dashboards, app.state.datasets,
             start_run=executor.start, cancel_run=executor.cancel)
         executor.on_finished = app.state.dashboard_builder.run_finished
-        executor.submit(_continue_dashboards, app.state.dashboard_builder)
+        executor.submit(_continue_dashboards, app.state.dashboard_builder, app.state.teams)
         logger.info("AI Analytics Workflow API %s started (default model %s)", __version__, app_settings.llm_model)
         yield
         # Shutdown: stop taking runs, then release the connection pools.
@@ -113,8 +116,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(health.router)  # open: the hosting and the monitor ask it
     app.include_router(auth.router, dependencies=[RECORDED])  # open: the login itself
     for module in (workflow, datasets, dashboards, analyses, runs, reports, events, capability_gaps, uploads):
-        app.include_router(module.router, dependencies=[RECORDED, Depends(require_viewer)])
-    for module in (users, audit):
+        app.include_router(module.router, dependencies=[RECORDED, Depends(require_viewer), Depends(enter_team)])
+    for module in (users, teams, audit):
         app.include_router(module.router, dependencies=[RECORDED, Depends(require_owner)])
     # One address for everything (Phase 7): /api/... reaches the routes above,
     # every other path is the built web interface, when there is one.
@@ -132,14 +135,17 @@ def _recover_interrupted_runs(runner: WorkflowRunner) -> None:
     is down; GET /health reports it.
     """
     try:
-        runner.recover_interrupted_runs()
+        with every_team():
+            runner.recover_interrupted_runs()
     except RunHistoryError as exc:
         logger.warning("Could not check for interrupted runs: %s", exc)
 
 
-def _continue_dashboards(builder: DashboardBuilder) -> None:
+def _continue_dashboards(builder: DashboardBuilder, teams: TeamRepository) -> None:
     try:
-        builder.resume()
+        for team in teams.all():
+            with working_for(team.scope):
+                builder.resume()
     except RunHistoryError as exc:
         logger.warning("Could not check for dashboards that were being built: %s", exc)
 

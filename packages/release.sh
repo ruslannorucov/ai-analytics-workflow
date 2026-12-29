@@ -38,7 +38,9 @@ for image in "$APP_IMAGE" "$DB_IMAGE"; do
 done
 docker save "$APP_IMAGE" "$DB_IMAGE" | gzip >"$WORK/$NAME/images.tar.gz"
 
-cp install/analytics.sh install/backup.sh install/compose.yml install/settings.env.example install/README.md "$WORK/$NAME/"
+cp install/analytics.sh install/backup.sh install/compose.yml install/settings.env.example \
+  install/connections.env.example install/README.md "$WORK/$NAME/"
+cp -r install/data-sources "$WORK/$NAME/"
 {
   echo "# What this package is. Written by packages/release.sh; not for editing."
   echo "APP_IMAGE=$APP_IMAGE"

@@ -31,7 +31,37 @@ address). Then:
 Open the address it prints. The first page asks for the setup code (`SETUP_CODE` in
 `settings.env`) and creates the first owner, who invites the others.
 
-Keep a copy of `settings.env` in a safe place, apart from the backups. It holds the passwords.
+Keep a copy of `settings.env`, `connections.env` and `data-sources/` in a safe place, apart from the backups. They are not
+in a backup, and the first two hold passwords.
+
+## Connect your database
+
+Without a data source people can analyse the Excel and CSV files they upload. For a database (PostgreSQL):
+
+1. **In the database**, make a schema with views of what may be analysed. Leave out names, phone numbers
+   and other personal data. Describe the views and their columns with `COMMENT ON`: the agents read that. Then
+   a user who can only read them:
+
+   ```sql
+   CREATE ROLE collections_reader LOGIN PASSWORD '...' CONNECTION LIMIT 10;
+   ALTER ROLE collections_reader SET default_transaction_read_only = on;
+   GRANT USAGE ON SCHEMA collections_views TO collections_reader;
+   GRANT SELECT ON ALL TABLES IN SCHEMA collections_views TO collections_reader;
+   ```
+2. **`connections.env`**: one line with its address. If the file is not there yet, copy `connections.env.example`.
+3. **`data-sources/<id>.toml`**: what the data means. Copy `data-sources/example.toml.txt` and change it.
+4. `./analytics.sh check-data` says what does not fit yet: the connection, rights the user should not have, names
+   that do not exist, columns that look like personal data. It changes nothing.
+5. `./analytics.sh start`
+
+The server connects from inside a container: the database has to accept connections from this machine, and
+`localhost` means the container. For a database on this same machine use its name on the network, or
+`host.docker.internal` with Docker Desktop.
+
+**Several teams:** one database user, one line in `connections.env` and one file in `data-sources/` for each. The
+owner makes the teams in the menu at the top right (**Teams**), ticks their data sources, and chooses the team of
+each person under **Users**. A team sees only its own analyses, dashboards and files. Take the tick
+"All" away from the team General when it should not see every data source.
 
 ## Other people on the network
 
@@ -54,7 +84,7 @@ location / {
 and set `CLIENT_IP_HEADER=X-Real-IP` in `settings.env`. `BIND_ADDRESS=0.0.0.0` opens the port to
 the network without HTTPS: passwords then travel unencrypted, so use it only for a short test.
 
-After every change of `settings.env`: `./analytics.sh start`.
+After every change of a setting or a data source: `./analytics.sh start`.
 
 ## Every day
 
@@ -79,8 +109,8 @@ platform. It is kept for ever; `AUDIT_KEEP_MONTHS` in `settings.env` sets a limi
 
 ## Update
 
-Unpack the new package over the same folder. Your `settings.env` and `backups/` are not in it, so
-they stay.
+Unpack the new package over the same folder. Your `settings.env`, `connections.env`, `backups/` and the files you
+made in `data-sources/` are not in it, so they stay.
 
 ```
 tar -xzf analytics-bank-<new version>.tar.gz
@@ -99,17 +129,17 @@ To go back: unpack the older package again and restore the backup that the updat
 It replaces all data with that of the backup. The current data is kept until the backup is read
 completely. Use the package version that made the backup, or a newer one.
 
-On a new machine: unpack the package, put your `settings.env` and the backup (in `backups/`) into
-its folder, and run the same command.
+On a new machine: unpack the package, put your `settings.env`, `connections.env`, `data-sources/` and the backup (in
+`backups/`) into its folder, and run the same command.
 
 ## What runs
 
 | Service | What | Network |
 |---|---|---|
-| `app` | the interface and the API | port 8080; reaches the AI model |
+| `app` | the interface and the API | port 8080; reaches the AI model and your databases |
 | `db` | PostgreSQL 16, in the volume `analytics_data` | only the other services |
 | `setup` | creates and updates the tables at every start, then ends | only `db` |
-| `refresh` | the dashboards, every night | reaches the AI model |
+| `refresh` | the dashboards, every night | reaches the AI model and your databases |
 | `backup` | the backup, every night | only `db` |
 
 The application runs without root rights and never gets the owner password of the database. Docker
@@ -121,6 +151,7 @@ data for good.
 | You see | Do |
 |---|---|
 | "It did not start" | read the lines above it, then `./analytics.sh logs` |
+| it stops after a change in `data-sources/` or `connections.env` | `./analytics.sh check-data` |
 | "address already in use" | another program uses 8080: change `PORT` |
 | "the database refused the password" | `DB_ADMIN_PASSWORD` was changed: put back the one that `init` made |
 | analyses fail, the rest works | the key or the way to the model: `./analytics.sh logs app` |

@@ -22,7 +22,7 @@ FOR_VIEWERS = {
     ("POST", "/dashboards/period"), ("POST", "/dashboards/{dashboard_id}/filtered"),
     ("POST", "/dashboards/{dashboard_id}/refresh"), ("POST", "/dashboards/{dashboard_id}/insights"),
 }
-FOR_OWNERS = ("/users", "/audit", "/datasets/personal-data")
+FOR_OWNERS = ("/users", "/teams", "/audit", "/datasets/personal-data")
 
 
 @pytest.fixture(scope="module")

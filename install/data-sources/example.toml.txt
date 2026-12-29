@@ -1,0 +1,64 @@
+# A data source: one schema of approved views, and what the agents have to know about it.
+# Copy this file to data-sources/<id>.toml (the name is the id), change it, then run
+#
+#   ./analytics.sh check-data     says what is missing or wrong; changes nothing
+#   ./analytics.sh start          offers it to the people
+#
+# The comments of the views and columns in the database matter as much as this file: the agents read
+# them to understand the data (COMMENT ON VIEW ..., COMMENT ON COLUMN ...).
+
+id = "collections"                 # the same as the file name
+name = "Debt collection"           # what people see
+description = "Overdue loans and the work of the collection team."
+domain = "banking"
+schema = "collections_views"       # the schema with the approved views
+connection = "collections"         # the line CONNECTIONS__COLLECTIONS in connections.env
+currency = "EUR"
+# allowed_views = ["loans", "calls"]   # only these; without it, every view the user can read
+
+# Personal data: view.column. Nobody sees their values, neither the AI model nor a person or an export.
+# Best is a view without them. The owner sees a warning about columns that look personal and are in
+# neither list.
+personal_columns = ["loans.customer_name", "loans.phone"]
+# not_personal_columns = ["loans.product_name"]
+
+# Rules that are not visible in the data. Short sentences; the agents follow them.
+instructions = [
+    "Overdue means more than 0 days past due. PAR30 means more than 30 days.",
+    "Compare a period with the same period before it, and name both with dates.",
+]
+sample_questions = ["How did PAR30 change in the last six months, by product?"]
+
+# Which days the data covers: the first and last value of one date column.
+[coverage]
+view = "loans"
+column = "as_of"
+
+# When a row happened: for the date filter of the dashboards. Once for each view that has a date.
+[[dates]]
+view = "loans"
+column = "as_of"
+
+# How a number is calculated, so that everybody gets the same one.
+[[metrics]]
+name = "par30_pct"
+description = "Outstanding principal of loans more than 30 days past due, as a share of all."
+view = "loans"
+expression = "100.0 * sum(principal) FILTER (WHERE days_past_due > 30) / sum(principal)"
+unit = "%"
+synonyms = ["PAR30", "portfolio at risk"]
+
+# A column people filter and group by.
+[[dimensions]]
+name = "product"
+view = "loans"
+column = "product"
+description = "The kind of loan."
+
+# A question with SQL that is known to be right. The agents learn from it.
+[[verified_queries]]
+question = "PAR30 at every month end"
+sql = """
+SELECT as_of, 100.0 * sum(principal) FILTER (WHERE days_past_due > 30) / sum(principal) AS par30_pct
+FROM collections_views.loans GROUP BY as_of ORDER BY as_of
+"""

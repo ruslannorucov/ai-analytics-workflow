@@ -30,6 +30,8 @@ _NAMES = {
             "       jsonb_build_object('file', u.filename) AS details FROM app.uploads u WHERE u.id = :id",
     "user": "SELECT 'user' AS type, u.id::text AS id, u.name AS name, "
             "       jsonb_build_object('email', u.email) AS details FROM app.users u WHERE u.id = CAST(:id AS uuid)",
+    "team": "SELECT 'team' AS type, t.id::text AS id, t.name AS name, '{}'::jsonb AS details "
+            "FROM app.teams t WHERE t.id = CAST(:id AS uuid)",
 }
 
 

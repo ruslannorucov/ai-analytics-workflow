@@ -14,6 +14,7 @@ backend/app/
     auth.py          /auth: session, login, logout, setup, password, one-time links (M2)
     users.py         /users: who has access (owners only) (M2)
     audit.py         /audit: the activity log (owners only)
+    teams.py         /teams: who shares work, and with which data (owners only)
     deps.py          shared objects, every permission check, and the entry in the activity log
     datasets.py      GET /datasets, and its personal columns for owners
     dashboards.py    GET, POST /dashboards, GET, PATCH, DELETE /dashboards/{id},
@@ -32,6 +33,7 @@ backend/app/
                      GET /runs/{id}/report.{pdf,pptx,xlsx}
     events.py        GET /runs/{id}/events (SSE, Phase 5)
   auth/              users, passwords, sessions, invitations (M2)
+  teams/             whose rows and data sources a request may see (teams.md)
   audit/             the activity log: which request is which action, and the table (activity-log.md)
   workflow/          workflow definition, LangGraph graph, runner, background executor
   models/            statuses, node ids and structured agent outputs
@@ -76,6 +78,8 @@ role is not enough. "Needs the role Member" also includes an owner. See [logins.
 | `POST /users` | Invites a person: `{"email": "...", "name": "...", "role": "member"}`. Returns `user` and, only this time, the `token` of the link. | 201, 409, 422 |
 | `PATCH /users/{id}` | `{"name": "...", "role": "viewer", "active": false}`, every field optional. | 200, 404, 409 the last owner, 422 |
 | `POST /users/{id}/link` | A new link (forgotten password, lost invitation); the earlier one stops working. | 201, 404, 409 switched off |
+| `GET /teams` | The [teams](teams.md) with their data sources (`datasets`; null: all) and the number of people, and every data source of the server. Owners only. | 200, 401, 403 |
+| `POST /teams`, `PUT /teams/{id}` | Makes a team or changes it: `name` and `datasets`. Owners only. Who is in a team: `team_id` of `POST /users` and `PATCH /users/{id}`. | 201 or 200, 401, 403, 404, 409 the name is taken, 422 unknown data source |
 | `GET /audit` | The [activity log](activity-log.md), newest first: `items` and `more`. Filters: `since`, `until` (with a time zone), `user_id`, `area`, `text`; `limit`, and `before_id` for the next page. Owners only. | 200, 401, 403, 422 |
 | `GET /audit/export.xlsx` | The entries of the same filters as an Excel file, the newest 20,000 at most; `time_zone` for its times. Owners only. | 200, 401, 403, 422 |
 | `GET /datasets` | The datasets a question can be asked about, with sample questions, and the default. From the templates only. See [datasets.md](datasets.md). | 200 |
@@ -156,6 +160,7 @@ without showing any secret.
 | `ANALYTICS_DATABASE_URL` | required | Read-only role for the agents (Data Source Layer). |
 | `APP_DATABASE_URL` | required | Writer role for run history (schema `app`). |
 | `DATASETS`, `DEFAULT_DATASET` | every template, `restaurant` | Datasets the server offers. See [datasets.md](datasets.md). |
+| `DATASETS_DIR`, `CONNECTIONS__<NAME>` | none | More templates, and more databases. See [datasets.md](datasets.md#settings). |
 | `SQL_MAX_ROWS`, `SQL_TIMEOUT_SECONDS` | `1000`, `30` | Query limits (also for uploaded files). |
 | `UPLOAD_MAX_BYTES` | `10485760` (10 MB) | Largest file `POST /uploads` accepts. |
 | `PLAN_APPROVAL` | `true` | A new analysis shows its plan and waits for approval before any SQL is written (M1). Runs started from the analysis chat skip it. |

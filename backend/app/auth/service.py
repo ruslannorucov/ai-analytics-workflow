@@ -13,6 +13,8 @@ import logging
 from enum import StrEnum
 from uuid import UUID
 
+from app.teams.scope import FIRST_TEAM
+
 from .models import Invitation, Role, User
 from .password_rules import password_problem
 from .passwords import hash_password, hash_token, new_token, verify_password
@@ -141,8 +143,8 @@ class AuthService:
 
     # -- people --------------------------------------------------------------------
 
-    def invite(self, email: str, name: str, role: Role) -> Invitation:
-        user = self.users.create(email, name, role)
+    def invite(self, email: str, name: str, role: Role, team_id: UUID = FIRST_TEAM) -> Invitation:
+        user = self.users.create(email, name, role, team_id)
         logger.info("User %s invited as %s", user.id, role)
         return self.new_link(user.id)
 
@@ -167,8 +169,8 @@ class AuthService:
         return self._open_session(user_id)
 
     def update(self, user_id: UUID, *, name: str | None = None, role: Role | None = None,
-               active: bool | None = None) -> User:
-        user = self.users.update(user_id, name=name, role=role, active=active)
+               active: bool | None = None, team_id: UUID | None = None) -> User:
+        user = self.users.update(user_id, name=name, role=role, active=active, team_id=team_id)
         if user is None:
             raise LastOwnerError("This is the only owner. Make somebody else an owner first.")
         logger.info("User %s is now %s, %s", user.id, user.role, "active" if user.active else "switched off")

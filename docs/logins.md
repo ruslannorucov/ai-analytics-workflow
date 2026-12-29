@@ -7,7 +7,7 @@ depends on their role:
 |---|---|---|---|
 | Open analyses and dashboards, filter, export reports | yes | yes | yes |
 | Ask, approve plans and SQL, upload files, build and change dashboards | | yes | yes |
-| Invite people, change roles, switch people off | | | yes |
+| Invite people, change roles, switch people off, make [teams](teams.md) | | | yes |
 | Read the [activity log](activity-log.md) | | | yes |
 
 The logins are part of the platform (table `app.users`), not an outside service, because it must also
@@ -106,5 +106,5 @@ This is not a certificate; an independent test belongs before the first real cus
 ## Not built yet
 
 A second factor; logging in with a company account (LDAP, Active Directory or SSO), which a bank will want
-in place of passwords here; which data sources a person may use. Who did what is in the
-[activity log](activity-log.md).
+in place of passwords here. Which data sources a person may use depends on the [team](teams.md); who did what is
+in the [activity log](activity-log.md).

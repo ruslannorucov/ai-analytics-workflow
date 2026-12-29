@@ -13,6 +13,7 @@ and answers immediately; the browser follows the run through its SSE events.
 The pool has MAX_CONCURRENT_RUNS worker threads. More runs wait in its queue with
 status "pending" until a worker is free; that also caps LLM spending per moment.
 A paused run holds no thread: graph.invoke() returns at the interrupt.
+The work belongs to the team of the request that handed it over (app/teams).
 
 Threads, not asyncio: the agents, the LLM client and the database code are
 synchronous, and a thread per active run is simple and enough for an MVP.
@@ -24,6 +25,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from uuid import UUID
 
 from app.agents import ApprovalDecision
+from app.teams.scope import in_this_scope
 
 from .runner import RunOutcome, WorkflowRunner
 
@@ -39,12 +41,12 @@ class RunExecutor:
 
     def start(self, run_id: UUID) -> Future:
         """Queue a pending run."""
-        return self._pool.submit(self._execute, self.runner.start, run_id)
+        return self._pool.submit(in_this_scope(self._execute), self.runner.start, run_id)
 
     def submit_decision(self, run_id: UUID, decision: ApprovalDecision) -> Future:
         """Accept a reviewer's decision now (raises RunNotResumableError) and continue the run in the background."""
         self.runner.accept_decision(run_id, decision)
-        return self._pool.submit(self._execute, self.runner.continue_run, run_id)
+        return self._pool.submit(in_this_scope(self._execute), self.runner.continue_run, run_id)
 
     def cancel(self, run_id: UUID) -> None:
         """Stop a run (raises RunNotCancellableError). A queued one ends now; its worker finds it cancelled."""
@@ -54,7 +56,7 @@ class RunExecutor:
     def submit(self, work: Callable[..., object], *args: object) -> None:
         """Other work for the background, e.g. going on with the dashboards that were being built."""
         try:
-            self._pool.submit(work, *args)
+            self._pool.submit(in_this_scope(work), *args)
         except RuntimeError:  # shutting down: the next start picks it up
             logger.info("The server stops: %s is left for the next start", getattr(work, "__name__", work))
 

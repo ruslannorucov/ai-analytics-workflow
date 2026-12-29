@@ -48,6 +48,11 @@ x-app-environment: &app-environment
   LOG_LEVEL: ${LOG_LEVEL:-}
   LOG_FORMAT: ${LOG_FORMAT:-}
 
+# The databases to analyse: their addresses and what is in them. Not for setup, which never needs them.
+x-data-sources: &data-sources
+  env_file: [connections.env]
+  volumes: ["./data-sources:/data-sources:ro"]
+
 services:
   db:
     <<: *service
@@ -78,15 +83,17 @@ services:
       db: {condition: service_healthy}
 
   app:
-    <<: *app
+    <<: [*app, *data-sources]
     environment:
       <<: *app-environment
+      DATASETS_DIR: /data-sources
     ports: ["${BIND_ADDRESS:-127.0.0.1}:${PORT:-8080}:8000"]
     networks: [private, outside]
     depends_on:
       setup: {condition: service_completed_successfully}
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:8000/api/health', timeout=10)"]
+      # Only the platform itself: it also runs while one of the databases to analyse is down.
+      test: ["CMD", "python", "scripts/is_healthy.py"]
       interval: 30s
       timeout: 15s
       retries: 3
@@ -94,10 +101,11 @@ services:
       start_interval: 2s
 
   refresh:
-    <<: *app
+    <<: [*app, *data-sources]
     command: ["python", "scripts/run_daily.py", "${REFRESH_TIME:-03:00}", "python", "scripts/refresh_dashboards.py"]
     environment:
       <<: *app-environment
+      DATASETS_DIR: /data-sources
     networks: [private, outside]
     depends_on:
       setup: {condition: service_completed_successfully}

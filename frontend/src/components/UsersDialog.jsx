@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 
-import { inviteUser, listUsers, newUserLink, updateUser } from '../api/client';
+import { inviteUser, listTeams, listUsers, newUserLink, updateUser } from '../api/client';
 import { linkAddress, roleName, ROLES, userState, useSession } from '../state/session';
 import { Field, useForm } from './AccessPages';
 import CopyButton from './CopyButton';
@@ -16,6 +16,7 @@ import { PlusIcon } from './icons';
 export default function UsersDialog({ onClose }) {
   const { user: me, reload: reloadSession } = useSession();
   const [users, setUsers] = useState(null);
+  const [teams, setTeams] = useState([]); // chosen here only when there is more than one
   const [adding, setAdding] = useState(false);
   const [link, setLink] = useState(null); // { user, token } to send now
   const [busy, setBusy] = useState(false);
@@ -24,6 +25,7 @@ export default function UsersDialog({ onClose }) {
   const load = useCallback(() => listUsers().then((page) => setUsers(page.items)).catch((err) => setError(err.message)), []);
   useEffect(() => {
     load();
+    listTeams().then((page) => setTeams(page.items)).catch((err) => setError(err.message));
   }, [load]);
 
   const act = async (call) => {
@@ -40,14 +42,16 @@ export default function UsersDialog({ onClose }) {
   };
   const change = (user, changes) => act(async () => {
     await updateUser(user.id, changes);
-    if (user.id === me.id) await reloadSession(); // no longer an owner: this window closes with the menu
+    if (user.id !== me.id) return;
+    if (changes.team_id) window.location.assign(window.location.pathname); // everything on the page is of the old team
+    else await reloadSession(); // no longer an owner: this window closes with the menu
   });
 
   return (
     <Dialog wide title="Users" subtitle="Who can open this workspace" onClose={onClose}>
       {link && <LinkToSend link={link} />}
       {adding ? (
-        <Invite onCancel={() => setAdding(false)} onInvited={async (invitation) => {
+        <Invite teams={teams} onCancel={() => setAdding(false)} onInvited={async (invitation) => {
           setLink(invitation);
           setAdding(false);
           await load();
@@ -73,6 +77,12 @@ export default function UsersDialog({ onClose }) {
               </span>
             </div>
             <div className="user-tools">
+              {teams.length > 1 && (
+                <select className="field" aria-label={`Team of ${user.name}`} value={user.team_id} disabled={busy || !user.active}
+                  onChange={(event) => change(user, { team_id: event.target.value })}>
+                  {teams.map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}
+                </select>
+              )}
               <select className="field" aria-label={`Role of ${user.name}`} value={user.role} disabled={busy || !user.active}
                 onChange={(event) => change(user, { role: event.target.value })}>
                 {ROLES.map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}
@@ -115,7 +125,7 @@ function LinkToSend({ link }) {
   );
 }
 
-function Invite({ onInvited, onCancel }) {
+function Invite({ teams, onInvited, onCancel }) {
   const [person, setPerson] = useState({ name: '', email: '', role: 'member' });
   const set = (name) => (event) => setPerson({ ...person, [name]: event.target.value });
   const [submit, sending, error] = useForm(async () => onInvited(await inviteUser(person)));
@@ -123,6 +133,14 @@ function Invite({ onInvited, onCancel }) {
     <form className="access-form user-invite" onSubmit={submit}>
       <Field label="Name" autoFocus maxLength={80} value={person.name} onChange={set('name')} />
       <Field label="E-mail" type="email" autoComplete="off" value={person.email} onChange={set('email')} />
+      {teams.length > 1 && (
+        <label className="access-field">
+          <span className="field-label">Team</span>
+          <select className="field" value={person.team_id ?? teams[0].id} onChange={set('team_id')}>
+            {teams.map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}
+          </select>
+        </label>
+      )}
       <fieldset className="role-choice">
         <legend className="field-label">Role</legend>
         {ROLES.map((role) => (

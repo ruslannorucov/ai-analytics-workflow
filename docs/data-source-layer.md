@@ -111,6 +111,7 @@ company connection instead.
 
 ## Adding another database
 
+0. Another PostgreSQL needs no code: a connection and a template ([teams.md](teams.md#a-database-user-for-each-team)).
 1. Write a subclass of `DataSource` (e.g. `OracleDataSource`) with `database_type`,
    `sql_dialect` (sqlglot dialect, e.g. `oracle`), its blocked functions,
    `_load_schema` and `_run`.

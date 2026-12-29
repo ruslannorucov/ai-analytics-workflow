@@ -9,10 +9,14 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
+from app.teams.scope import FIRST_TEAM
+
 from .models import Role, User
 
 _USER_COLUMNS = """u.id, u.email, u.name, u.role, u.active, u.password_hash IS NOT NULL AS has_password, u.created_at,
-    u.last_login_at,
+    u.last_login_at, u.team_id,
+    (SELECT t.name FROM app.teams t WHERE t.id = u.team_id) AS team_name,
+    (SELECT t.datasets FROM app.teams t WHERE t.id = u.team_id) AS team_datasets,
     (SELECT l.expires_at FROM app.user_links l WHERE l.user_id = u.id AND l.expires_at > now()) AS link_expires_at"""
 _OWNERS_LOCK = 26_001  # changes to who is an owner wait for each other
 
@@ -46,18 +50,19 @@ class UserRepository:
         with self._transaction() as conn:
             return _user(conn, user_id)
 
-    def create(self, email: str, name: str, role: Role) -> User:
+    def create(self, email: str, name: str, role: Role, team_id: UUID = FIRST_TEAM) -> User:
         with self._transaction() as conn:
             user_id = conn.execute(
-                text("INSERT INTO app.users (email, name, role) VALUES (:email, :name, :role) "
+                text("INSERT INTO app.users (email, name, role, team_id) VALUES (:email, :name, :role, :team) "
                      "ON CONFLICT (email) DO NOTHING RETURNING id"),
-                {"email": email, "name": name, "role": role},
+                {"email": email, "name": name, "role": role, "team": team_id},
             ).scalar_one_or_none()
             if user_id is None:
                 raise UserExistsError(f"{email} is already a user.")
             return _user(conn, user_id)
 
-    def update(self, user_id: UUID, *, name: str | None, role: Role | None, active: bool | None) -> User | None:
+    def update(self, user_id: UUID, *, name: str | None, role: Role | None, active: bool | None,
+               team_id: UUID | None = None) -> User | None:
         """Change what is not None. Returns None, and changes nothing, when no active owner would be left.
 
         Somebody who is switched off is logged out everywhere, and an open link ends.
@@ -69,9 +74,9 @@ class UserRepository:
             if _can_own(user) and not stays_owner and _count_owners(conn) == 1:
                 return None
             conn.execute(
-                text("UPDATE app.users SET name = :name, role = :role, active = :active WHERE id = :id"),
+                text("UPDATE app.users SET name = :name, role = :role, active = :active, team_id = :team WHERE id = :id"),
                 {"id": user_id, "name": name or user.name, "role": role or user.role,
-                 "active": user.active if active is None else active},
+                 "active": user.active if active is None else active, "team": team_id or user.team_id},
             )
             if active is False:
                 conn.execute(text("DELETE FROM app.sessions WHERE user_id = :id"), {"id": user_id})
